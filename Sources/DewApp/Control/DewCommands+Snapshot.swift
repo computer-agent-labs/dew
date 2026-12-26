@@ -1328,9 +1328,27 @@ extension DewCommands {
   }
 
   /// How a page is looked at: over DevTools (a WebKit page's too, `WebKitDevTools`); nil when it has none.
+  /// Caches Dew's isolated world context for the watch so each sample is a single `Runtime.evaluate` round-trip,
+  /// refreshing the context if a navigation invalidates it.
   static func look(_ commands: DewCommands, _ browser: any BrowserHandle) -> (@MainActor (String) async throws -> Any?)? {
     guard browser.capabilities.hasDevTools else { return nil }
-    return { [commands] in try await commands.evaluateInDewWorld(browser, $0) }
+    var cachedContext: Int?
+    return { [commands] script in
+      if let context = cachedContext {
+        do {
+          return try await commands.evaluate(browser, script, inContext: context)
+        } catch is CancellationError {
+          throw CancellationError()
+        } catch let failure as DewCommands.Failure where failure.pageMoved {
+          throw failure
+        } catch {
+          cachedContext = nil
+        }
+      }
+      let context = try await commands.dewWorld(browser)
+      cachedContext = context
+      return try await commands.evaluate(browser, script, inContext: context)
+    }
   }
 
   static func begin(_ commands: DewCommands, _ browser: any BrowserHandle) async throws -> ScriptedSettling {
@@ -1410,9 +1428,11 @@ extension DewCommands {
       sample.downloadAt = DewCaller.current?.downloads.first.map { max(0, $0.startedAt.timeIntervalSince(started)) }
       let pending = DewSettle.pending(sample, rules: rules)
       if pending.isEmpty || Date() >= deadline {
+        let quietSince = max(sample.lastNetwork, sample.lastMutation ?? 0, sample.lastShift ?? 0)
+        let frameDrawn = !sample.hidden && (sample.lastFrame ?? -1) > quietSince
         // Without `Network` events, the requests are those that finished while it watched (still running: not seen).
         return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: networkKnown ? requests.seen : resources, mutations: mutations, pending: pending,
-                                longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden,
+                                longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden, frameDrawn: frameDrawn,
                                 engine: browser.pageEngine, rules: rules, downloaded: sample.downloadAt != nil)
       }
       try await Task.sleep(for: .milliseconds(50))

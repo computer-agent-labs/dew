@@ -17,6 +17,9 @@ public enum DewSettle {
     public var shiftQuiet: TimeInterval = 0.3
     /// A request running this long is a stream or a long poll: reported, not waited for.
     public var longRequest: TimeInterval = 5
+    /// Once everything else is quiet and the page is answering, wait at most this long for a frame draw before
+    /// settling without one (e.g. a background tab whose compositor isn't drawing).
+    public var frameTimeout: TimeInterval = 1.0
     public init() {}
   }
 
@@ -94,7 +97,9 @@ public enum DewSettle {
     // A page that is only a file draws nothing.
     if !s.hidden, s.downloadAt == nil {
       let quietSince = max(s.lastNetwork, s.lastMutation ?? 0, s.lastShift ?? 0)
-      if (s.lastFrame ?? -1) <= quietSince { pending.append(.frame) }
+      if (s.lastFrame ?? -1) <= quietSince, !(pending.isEmpty && s.at - quietSince >= rules.frameTimeout) {
+        pending.append(.frame)
+      }
     }
     return pending
   }
@@ -160,6 +165,8 @@ public enum DewSettle {
     public var pending: [Pending]
     public var longRequests: Int
     public var hidden: Bool
+    /// Whether a frame was drawn after the page went quiet (false when settled after `frameTimeout` with no frame).
+    public var frameDrawn: Bool
     /// The page's engine. A WebKit page has no DevTools `Network` events and no layout-shift entries: its requests are
     /// seen only as they finish (resource timing), and its layout shifts not at all (`unseen`).
     public var engine: PageEngine
@@ -168,10 +175,11 @@ public enum DewSettle {
     public var downloaded: Bool
 
     public init(settled: Bool, waited: TimeInterval, requests: Int = 0, mutations: Int = 0, pending: [Pending] = [],
-                longRequests: Int = 0, hidden: Bool = false, engine: PageEngine = .chromium, rules: Rules = Rules(), downloaded: Bool = false) {
+                longRequests: Int = 0, hidden: Bool = false, frameDrawn: Bool = true, engine: PageEngine = .chromium, rules: Rules = Rules(),
+                downloaded: Bool = false) {
       self.settled = settled; self.waited = waited; self.requests = requests; self.mutations = mutations
-      self.pending = pending; self.longRequests = longRequests; self.hidden = hidden; self.engine = engine; self.rules = rules
-      self.downloaded = downloaded
+      self.pending = pending; self.longRequests = longRequests; self.hidden = hidden; self.frameDrawn = frameDrawn
+      self.engine = engine; self.rules = rules; self.downloaded = downloaded
     }
 
     /// What the wait couldn't watch on this page.
@@ -188,7 +196,11 @@ public enum DewSettle {
         // Without the requests, "nothing happened" would claim more than was seen.
         let none = unseen.isEmpty ? "nothing happened" : "no DOM changes"
         var text = "settled after \(Self.seconds(waited)): " + (saw.isEmpty ? none : saw.joined(separator: ", ") + ", then quiet")
-        text += hidden ? " (the page is hidden: no frame to wait for, and its timers are slowed, so this may be early)" : downloaded ? "" : ", and a frame drawn"
+        if hidden {
+          text += " (the page is hidden: no frame to wait for, and its timers are slowed, so this may be early)"
+        } else if !downloaded {
+          text += frameDrawn ? ", and a frame drawn" : " (no frame drawn)"
+        }
         if longRequests > 0 { text += "; \(longRequests) long request\(longRequests == 1 ? "" : "s") (a stream or long poll) not waited for" }
         return text + unseenNote
       }

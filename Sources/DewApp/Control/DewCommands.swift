@@ -759,7 +759,7 @@ final class DewCommands {
       // The address was a file: no page comes.
       if !state.isLoading, DewCaller.current?.downloads.isEmpty == false { return app.tab(summary.id) ?? summary }
       if !began, Date().timeIntervalSince(started) > startsWithin { return app.tab(summary.id) ?? summary }
-      try? await Task.sleep(for: .milliseconds(began ? 100 : 50))
+      try? await Task.sleep(for: .milliseconds(25))
     }
     // A limit under `startsWithin`: nothing began, so nothing is loading.
     if !began { return app.tab(summary.id) ?? summary }
@@ -784,7 +784,7 @@ final class DewCommands {
       if let mark, !began { began = state.isLoading || state.url != mark.url }
       if began, !state.isLoading, state.url != nil { return try refreshed() }
       if !began, Date().timeIntervalSince(started) > startsWithin { return try refreshed() }
-      try? await Task.sleep(for: .milliseconds(began ? 100 : 50))
+      try? await Task.sleep(for: .milliseconds(25))
     }
     if !began { return try refreshed() }
     throw Failure("the \(popup.kind) was still loading after \(timeout.formatted()) s", code: 6)

@@ -489,4 +489,18 @@ final class DewSnapshotTests: XCTestCase {
                    "settled after 0.6 s: 3 DOM changes, then quiet, and a frame drawn")
   }
 
+  /// A quiet, responsive page that never draws a frame (e.g. a background tab woken for timers) settles after
+  /// `frameTimeout` instead of waiting out the full 10 s limit, while a loading, busy, or changing page still waits.
+  func testQuietPageWithoutFrameSettlesAfterFrameTimeout() {
+    let rules = DewSettle.Rules()
+    XCTAssertEqual(DewSettle.pending(.init(at: 0.8, lastFrame: nil), rules: rules), [.frame], "still waits before frameTimeout")
+    XCTAssertEqual(DewSettle.pending(.init(at: 1.0, lastFrame: nil), rules: rules), [], "settles once quiet for frameTimeout")
+    XCTAssertEqual(DewSettle.pending(.init(at: 1.5, lastMutation: 0.9, lastFrame: 0.8), rules: rules), [.frame], "counted from quietSince, not 0")
+    XCTAssertEqual(DewSettle.pending(.init(at: 2.0, lastMutation: 0.9, lastFrame: 0.8), rules: rules), [], "settled once past frameTimeout after lastMutation")
+    XCTAssertEqual(DewSettle.pending(.init(at: 5.0, loading: true, lastFrame: nil), rules: rules), [.loading, .frame], "still loading never settles early")
+    XCTAssertEqual(DewSettle.pending(.init(at: 5.0, lastFrame: nil, unresponsive: true), rules: rules), [.unresponsive, .frame], "busy main thread never settles early")
+    XCTAssertEqual(DewSettle.pending(.init(at: 5.0, recentMutations: 5, lastMutation: 4.9, lastFrame: nil), rules: rules), [.dom(5), .frame], "mutating DOM never settles early")
+    XCTAssertEqual(DewSettle.Report(settled: true, waited: 1.0, frameDrawn: false).text,
+                   "settled after 1.0 s: nothing happened (no frame drawn)")
+  }
 }
