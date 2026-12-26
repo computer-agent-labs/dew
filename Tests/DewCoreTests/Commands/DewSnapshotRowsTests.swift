@@ -146,6 +146,22 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertEqual(DewSnapshotText.addresses(in: cut.text), (0..<rows.count).map { "/things/\($0)" })
   }
 
+  /// Rows alike only in their boxes (a label, then a field, a list or a button) are lines, not a table of empty cells.
+  func testAFormOfDifferentFieldsStaysLines() {
+    func field(_ ref: Int, _ name: String, role: String) -> Item { Item(kind: .control, depth: 1, ref: ref, role: role, name: name, value: "", states: ["required"]) }
+    let page = snapshot(placed([
+      [text("First name *"), nil, nil, nil, field(1, "First name *", role: "textbox")],
+      [text("Last name *"), nil, nil, nil, field(2, "Last name *", role: "textbox")],
+      [text("Email *"), nil, nil, nil, field(3, "Email *", role: "textbox")],
+      [text("Type of service *"), nil, nil, field(4, "Type of service *", role: "combobox")],
+      [text("Preferred time"), nil, field(5, "Preferred time", role: "button")],
+      [text("Details"), field(6, "Details", role: "searchbox")],
+    ]), groups: [.init()])
+    let said = page.text(maxChars: 10_000).text
+    XCTAssertTrue(said.contains(#"@4 combobox "Type of service *" = "" (required)"#), said)
+    XCTAssertFalse(said.contains("rows:"), said)
+  }
+
   func testTextsCutShortAreSaid() {
     var long = text("The first words of a long paragraph…")
     long.clipped = 1_240

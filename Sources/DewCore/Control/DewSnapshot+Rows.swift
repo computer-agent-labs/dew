@@ -240,6 +240,10 @@ extension DewSnapshot {
       for column in columns where column.everywhere == nil { signs.formUnion(column.signs) }
       let shown = columns.filter { $0.everywhere == nil }, everywhere = columns.filter { $0.everywhere != nil }
       guard !shown.isEmpty else { return nil }
+      // Mostly empty cells: rows alike only in their boxes (a form's fields, each of its own kind). A table's headings say what
+      // an empty one means.
+      let filled = shown.reduce(0) { $0 + $1.cells.filter { !$0.isEmpty }.count }
+      guard filled * 2 >= shown.count * rows.count || !said.headings.isEmpty else { return nil }
       // `{2}` in a head is the words of the head's second column.
       let numbers = Dictionary(uniqueKeysWithValues: columns.indices.filter { columns[$0].everywhere == nil }.enumerated().map { ($1, $0 + 1) })
       let blank = said.headings.filter { heading in !order.contains { $0.column == heading.key } }.sorted { $0.key < $1.key }.map(\.value)
