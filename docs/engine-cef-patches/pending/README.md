@@ -27,6 +27,12 @@ Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
   ahead of time, before the embedder is asked for its own menu, and no feature switch stops it: with `LensStandalone`
   off, the setting falls back to its default, which is on. With CEF the call is left out. A Lens search someone asks for
   still works. No export: the app does nothing differently. Without it the connection is made, as before.
+- `0115-private-media-metadata.patch` (Chromium's media session, and the Mac's system media controls): what plays in a
+  private window no longer shows its title, artist, album, chapters or artwork in Control Center or the menu bar's Now
+  Playing; it reads "Dew". Chromium hides these only for its own incognito profile, which CEF's private profiles aren't.
+  They are hidden where the media session builds them, so the artwork isn't downloaded for this either, and a title or
+  picture still waiting to be sent goes when another session takes over. Play and pause work as before, and so do
+  ordinary windows. No export: the app does nothing differently. Without it private titles show, as before.
 
 On 2026-12-26: 0113 (an extension's offscreen document can open a window, as in Chrome) moved to the top level, with the
 official 158 engine that holds it (`4C4C440A-5555-3144-A1D6-72273C08834A`, and `4C4C44CA-5555-3144-A1FC-9AA7870DC6A9`

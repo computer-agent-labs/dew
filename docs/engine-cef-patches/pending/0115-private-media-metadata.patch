@@ -1,0 +1,481 @@
+diff --git a/chrome/browser/media/BUILD.gn b/chrome/browser/media/BUILD.gn
+index a434178044..ad6af4920e 100644
+--- a/chrome/browser/media/BUILD.gn
++++ b/chrome/browser/media/BUILD.gn
+@@ -415,6 +415,7 @@ source_set("impl") {
+ 
+   deps = [
+     ":media_engagement_preload_proto",
++    "//cef/libcef/features:buildflags",
+     "//chrome/app:generated_resources",
+     "//chrome/app/theme:theme_resources",
+     "//chrome/browser:browser_process",
+diff --git a/chrome/browser/media/chrome_media_session_client.cc b/chrome/browser/media/chrome_media_session_client.cc
+index 8ccf1bc44c..d1cd91b06f 100644
+--- a/chrome/browser/media/chrome_media_session_client.cc
++++ b/chrome/browser/media/chrome_media_session_client.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome_media_session_client.h"
+ 
++#include "cef/libcef/features/features.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/theme_resources.h"
+@@ -19,13 +20,25 @@ ChromeMediaSessionClient* ChromeMediaSessionClient::GetInstance() {
+ 
+ bool ChromeMediaSessionClient::ShouldHideMetadata(
+     content::BrowserContext* browser_context) const {
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: CEF creates off-the-record profiles with CreateUniqueForCEF() (not
++  // PrimaryID), including per-profile OTR contexts from patch 0010, so
++  // IsPrimaryOTRProfileWithRegularParent() is false for Dew's private windows.
++  return browser_context &&
++         Profile::FromBrowserContext(browser_context)->IsOffTheRecord();
++#else
+   return Profile::FromBrowserContext(browser_context)
+       ->IsPrimaryOTRProfileWithRegularParent();
++#endif
+ }
+ 
+ std::u16string ChromeMediaSessionClient::GetTitlePlaceholder() const {
++#if BUILDFLAG(ENABLE_CEF)
++  return u"Dew";
++#else
+   return l10n_util::GetStringUTF16(
+       IDS_MEDIA_CONTROLS_TITLE_PLACEHOLDER_INCOGNITO);
++#endif
+ }
+ 
+ std::u16string ChromeMediaSessionClient::GetSourceTitlePlaceholder() const {
+@@ -41,7 +54,16 @@ std::u16string ChromeMediaSessionClient::GetAlbumPlaceholder() const {
+ }
+ 
+ SkBitmap ChromeMediaSessionClient::GetThumbnailPlaceholder() const {
++#if BUILDFLAG(ENABLE_CEF)
++  // SystemMediaControls::SetThumbnail takes a non-nullable MediaImageBitmap
++  // over Mojo; an empty SkBitmap fails validation and closes the bridge.
++  SkBitmap bitmap;
++  bitmap.allocN32Pixels(1, 1);
++  bitmap.eraseARGB(0, 0, 0, 0);
++  return bitmap;
++#else
+   return *ui::ResourceBundle::GetSharedInstance()
+               .GetImageSkiaNamed(IDR_INCOGNITO_WHITE_CIRCLE)
+               ->bitmap();
++#endif
+ }
+diff --git a/content/browser/media/session/media_session_browsertest.cc b/content/browser/media/session/media_session_browsertest.cc
+index 6966319c03..bf90a2909f 100644
+--- a/content/browser/media/session/media_session_browsertest.cc
++++ b/content/browser/media/session/media_session_browsertest.cc
+@@ -383,7 +383,7 @@ IN_PROC_BROWSER_TEST_F(MediaSessionBrowserTest, GetMediaImageBitmap) {
+ // We hide the media image from CrOS' media controls by replacing the image in
+ // the MediaSessionImpl with a placeholder image. These changes are gated to
+ // only affect ChromeOS, hence why the testing for this is also ChromeOS only.
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
+ IN_PROC_BROWSER_TEST_F(MediaSessionBrowserTest, HideMediaMetadataImageInCrOS) {
+   client_.SetShouldHideMetadata(true);
+ 
+@@ -408,7 +408,7 @@ IN_PROC_BROWSER_TEST_F(MediaSessionBrowserTest, HideMediaMetadataImageInCrOS) {
+   // As we are replacing the image, we should not visit the original's URL.
+   EXPECT_FALSE(WasURLVisited(GetTestImageURL()));
+ }
+-#else  // !BUILDFLAG(IS_CHROMEOS)
++#else  // !(BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC))
+ IN_PROC_BROWSER_TEST_F(MediaSessionBrowserTest,
+                        DontHideMediaMetadataImageInNonCrOS) {
+   client_.SetShouldHideMetadata(true);
+diff --git a/content/browser/media/session/media_session_impl.cc b/content/browser/media/session/media_session_impl.cc
+index 98a051632b..b8b0def699 100644
+--- a/content/browser/media/session/media_session_impl.cc
++++ b/content/browser/media/session/media_session_impl.cc
+@@ -1448,9 +1448,9 @@ void MediaSessionImpl::GetMediaImageBitmap(
+     int minimum_size_px,
+     int desired_size_px,
+     GetMediaImageBitmapCallback callback) {
+-// We want to hide the media image from ChromeOS' media controls.
+-#if BUILDFLAG(IS_CHROMEOS)
+-  if (session_info_ && session_info_->hide_metadata) {
++// We want to hide the media image from ChromeOS' and macOS' media controls.
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
++  if (ShouldHideMetadata()) {
+     MediaSessionClient* media_session_client = MediaSessionClient::Get();
+     CHECK(media_session_client);
+     std::move(callback).Run(media_session_client->GetThumbnailPlaceholder());
+@@ -1601,14 +1601,14 @@ void MediaSessionImpl::RebuildAndNotifyMediaSessionInfoChanged() {
+ 
+   session_info_ = std::move(current_info);
+ 
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
+   // If we need to hide the metadata, then we need to notify the metadata
+   // observers with the hidden metadata. They might have received the metadata
+   // before the info has been updated.
+   if (session_info_->hide_metadata) {
+     RebuildAndNotifyMetadataChanged();
+   }
+-#endif  // BUILDFLAG(IS_CHROMEOS)
++#endif  // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
+ }
+ 
+ bool MediaSessionImpl::AddOneShotPlayer(MediaSessionPlayerObserver* observer,
+@@ -2039,26 +2039,39 @@ void MediaSessionImpl::RebuildAndNotifyMetadataChanged() {
+   }
+ }
+ 
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
++bool MediaSessionImpl::ShouldHideMetadata() const {
++  if (session_info_ && session_info_->hide_metadata) {
++    return true;
++  }
++  MediaSessionClient* media_session_client = MediaSessionClient::Get();
++  return media_session_client &&
++         media_session_client->ShouldHideMetadata(
++             web_contents()->GetBrowserContext());
++}
++
+ void MediaSessionImpl::BuildPlaceholderMetadata(
+     media_session::MediaMetadata& metadata,
+     std::vector<media_session::MediaImage>& artwork) {
+-  if ((routed_service_ && routed_service_->metadata()) ||
+-      !metadata_.IsEmpty()) {
+-    MediaSessionClient* media_session_client = MediaSessionClient::Get();
+-    CHECK(media_session_client);
++#if BUILDFLAG(IS_CHROMEOS)
++  if (!((routed_service_ && routed_service_->metadata()) ||
++        !metadata_.IsEmpty())) {
++    return;
++  }
++#endif
++  MediaSessionClient* media_session_client = MediaSessionClient::Get();
++  CHECK(media_session_client);
+ 
+-    metadata.title = media_session_client->GetTitlePlaceholder();
+-    metadata.artist = media_session_client->GetArtistPlaceholder();
+-    metadata.album = media_session_client->GetAlbumPlaceholder();
+-    metadata.source_title = media_session_client->GetSourceTitlePlaceholder();
++  metadata.title = media_session_client->GetTitlePlaceholder();
++  metadata.artist = media_session_client->GetArtistPlaceholder();
++  metadata.album = media_session_client->GetAlbumPlaceholder();
++  metadata.source_title = media_session_client->GetSourceTitlePlaceholder();
+ 
+-    // Always make sure the metadata replacement is accompanied by the thumbnail
+-    // replacement.
+-    // An empty `MediaImage` so `GetMediaImageBitmap` is eventually triggered.
+-    // That is where we replace the artwork with the placeholder `Bitmap`.
+-    artwork.push_back(media_session::MediaImage());
+-  }
++  // Always make sure the metadata replacement is accompanied by the thumbnail
++  // replacement.
++  // An empty `MediaImage` so `GetMediaImageBitmap` is eventually triggered.
++  // That is where we replace the artwork with the placeholder `Bitmap`.
++  artwork.push_back(media_session::MediaImage());
+ }
+ #endif
+ 
+@@ -2067,14 +2080,14 @@ void MediaSessionImpl::BuildMetadata(
+     std::vector<media_session::MediaImage>& artwork) {
+   // We need to hide the metadata for ChromeOS here because the
+   // `MediaNotificationItem` lives in //components which cannot depend on
+-  // //content. For other platforms, metadata is hidden in the
+-  // `SystemMediaControlsNotifier`.
+-#if BUILDFLAG(IS_CHROMEOS)
+-  if (session_info_ && session_info_->hide_metadata) {
++  // //content. On macOS we also scrub at the source so private metadata,
++  // chapters, and artwork URLs never leave MediaSessionImpl.
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
++  if (ShouldHideMetadata()) {
+     BuildPlaceholderMetadata(metadata, artwork);
+     return;
+   }
+-#endif  // BUILDFLAG(IS_CHROMEOS)
++#endif  // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
+ 
+   if (routed_service_ && routed_service_->metadata()) {
+     metadata.title = routed_service_->metadata()->title;
+diff --git a/content/browser/media/session/media_session_impl.h b/content/browser/media/session/media_session_impl.h
+index 41ef57c623..a45cea0a4b 100644
+--- a/content/browser/media/session/media_session_impl.h
++++ b/content/browser/media/session/media_session_impl.h
+@@ -512,7 +512,8 @@ class MediaSessionImpl : public MediaSession,
+   // changed.
+   void RebuildAndNotifyMetadataChanged();
+ 
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
++  bool ShouldHideMetadata() const;
+   void BuildPlaceholderMetadata(
+       media_session::MediaMetadata& metadata,
+       std::vector<media_session::MediaImage>& artwork);
+diff --git a/content/browser/media/session/media_session_impl_service_routing_unittest.cc b/content/browser/media/session/media_session_impl_service_routing_unittest.cc
+index 9fc5a15b39..dee641e1e3 100644
+--- a/content/browser/media/session/media_session_impl_service_routing_unittest.cc
++++ b/content/browser/media/session/media_session_impl_service_routing_unittest.cc
+@@ -759,7 +759,7 @@ TEST_F(MediaSessionImplServiceRoutingTest,
+ 
+ // We hide the media metadata only from CrOS' media controls by replacing the
+ // metadata in the MediaSessionImpl with some placeholder metadata.
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
+ TEST_F(MediaSessionImplServiceRoutingTest, HideMediaMetadataInCrOS) {
+   client_.SetShouldHideMetadata(true);
+ 
+@@ -787,7 +787,7 @@ TEST_F(MediaSessionImplServiceRoutingTest, HideMediaMetadataInCrOS) {
+     observer.WaitForExpectedMetadata(expected_metadata);
+   }
+ }
+-#else  // !BUILDFLAG(IS_CHROMEOS)
++#else  // !(BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC))
+ TEST_F(MediaSessionImplServiceRoutingTest, DontHideMediaMetadataInNonCrOS) {
+   client_.SetShouldHideMetadata(true);
+ 
+@@ -1114,14 +1114,14 @@ TEST_F(MediaSessionImplServiceRoutingTest,
+ 
+   services_[main_frame_]->SetMetadata(std::move(spec_metadata));
+ 
+-#if BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
+   // We hide the image only from CrOS' media controls by replacing the it with a
+   // default image in the MediaSessionImpl.
+   std::vector<media_session::MediaImage> images_with_default;
+   images_with_default.push_back(media_session::MediaImage());
+   observer.WaitForExpectedImagesOfType(MediaSessionImageType::kArtwork,
+                                        images_with_default);
+-#else  // !BUILDFLAG(IS_CHROMEOS)
++#else  // !(BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC))
+   observer.WaitForExpectedImagesOfType(MediaSessionImageType::kArtwork,
+                                        expected_images);
+ #endif
+diff --git a/content/browser/media/session/media_session_impl_unittest.cc b/content/browser/media/session/media_session_impl_unittest.cc
+index d2cf53835f..b467441829 100644
+--- a/content/browser/media/session/media_session_impl_unittest.cc
++++ b/content/browser/media/session/media_session_impl_unittest.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "base/command_line.h"
+ #include "base/memory/ptr_util.h"
++#include "base/test/bind.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "build/build_config.h"
+ #include "content/browser/media/session/mock_media_session_player_observer.h"
+@@ -24,12 +25,15 @@
+ #include "content/test/test_web_contents.h"
+ #include "media/base/media_content_type.h"
+ #include "media/base/media_switches.h"
++#include "services/media_session/public/cpp/chapter_information.h"
+ #include "services/media_session/public/cpp/features.h"
++#include "services/media_session/public/cpp/media_image.h"
+ #include "services/media_session/public/cpp/test/audio_focus_test_util.h"
+ #include "services/media_session/public/cpp/test/mock_media_session.h"
+ #include "services/media_session/public/mojom/audio_focus.mojom.h"
+ #include "services/media_session/public/mojom/media_session.mojom.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ 
+ using ::testing::_;
+ using testing::Return;
+@@ -1687,6 +1691,65 @@ TEST_F(MediaSessionImplWithMediaSessionClientTest, SessionInfoHideMetadata) {
+                   ->hide_metadata);
+ }
+ 
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
++TEST_F(MediaSessionImplWithMediaSessionClientTest,
++       HideMetadataClearsChaptersAndSkipsArtworkDownload) {
++  client_.SetShouldHideMetadata(true);
++  client_.SetTitlePlaceholder(u"Dew");
++  client_.SetArtistPlaceholder(u"");
++  client_.SetAlbumPlaceholder(u"");
++  client_.SetSourceTitlePlaceholder(u"");
++  SkBitmap placeholder_bitmap;
++  placeholder_bitmap.allocN32Pixels(1, 1);
++  placeholder_bitmap.eraseARGB(0, 0, 0, 0);
++  client_.SetThumbnailPlaceholder(placeholder_bitmap);
++
++  StartNewPlayer();
++
++  media_session::MediaImage secret_artwork;
++  secret_artwork.src = GURL("https://private.example/secret-art.png");
++
++  media_session::ChapterInformation secret_chapter(
++      /*title=*/u"SECRET_CHAPTER_ONE", /*startTime=*/base::Seconds(5),
++      /*artwork=*/{secret_artwork});
++
++  blink::mojom::SpecMediaMetadataPtr spec_metadata(
++      blink::mojom::SpecMediaMetadata::New());
++  spec_metadata->title = u"SECRET_TITLE";
++  spec_metadata->artist = u"SECRET_ARTIST";
++  spec_metadata->album = u"SECRET_ALBUM";
++  spec_metadata->chapterInfo.push_back(secret_chapter);
++  spec_metadata->artwork.push_back(secret_artwork);
++
++  media_session::MediaMetadata expected_metadata;
++  expected_metadata.title = u"Dew";
++  expected_metadata.artist = u"";
++  expected_metadata.album = u"";
++  expected_metadata.source_title = u"";
++
++  {
++    MockMediaSessionMojoObserver observer(*GetMediaSession());
++    mock_media_session_service().SetMetadata(std::move(spec_metadata));
++    observer.WaitForExpectedMetadata(expected_metadata);
++    ASSERT_TRUE(observer.session_metadata().has_value());
++    ASSERT_TRUE(observer.session_metadata()->has_value());
++    EXPECT_TRUE((*observer.session_metadata())->chapters.empty());
++  }
++
++  bool callback_called = false;
++  SkBitmap result_bitmap;
++  GetMediaSession()->GetMediaImageBitmap(
++      secret_artwork, /*minimum_size_px=*/71, /*desired_size_px=*/150,
++      base::BindLambdaForTesting([&](const SkBitmap& bitmap) {
++        callback_called = true;
++        result_bitmap = bitmap;
++      }));
++  EXPECT_TRUE(callback_called);
++  EXPECT_EQ(result_bitmap.width(), 1);
++  EXPECT_EQ(result_bitmap.height(), 1);
++}
++#endif  // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
++
+ // Tests for throttling duration updates.
+ // TODO (jazzhsu): Remove these tests once media session supports livestream.
+ class MediaSessionImplDurationThrottleTest : public MediaSessionImplTest {
+diff --git a/content/browser/media/system_media_controls/system_media_controls_notifier.cc b/content/browser/media/system_media_controls/system_media_controls_notifier.cc
+index 8d14e2bb10..ed61b6452c 100644
+--- a/content/browser/media/system_media_controls/system_media_controls_notifier.cc
++++ b/content/browser/media/system_media_controls/system_media_controls_notifier.cc
+@@ -91,7 +91,18 @@ void SystemMediaControlsNotifier::MediaSessionInfoChanged(
+ 
+   bool is_playing = false;
+ 
++  const bool was_hidden = session_info_ptr_ && session_info_ptr_->hide_metadata;
+   session_info_ptr_ = std::move(session_info_ptr);
++  if (was_hidden && !(session_info_ptr_ && session_info_ptr_->hide_metadata)) {
++    metadata_update_timer_.Stop();
++    delayed_position_update_ = std::nullopt;
++    delayed_metadata_update_ = std::nullopt;
++    delayed_playback_status_ = std::nullopt;
++    if (delayed_icon_update_ && !delayed_icon_update_->empty()) {
++      icon_update_timer_.Stop();
++      delayed_icon_update_ = std::nullopt;
++    }
++  }
+   if (session_info_ptr_) {
+     is_playing = session_info_ptr_->playback_state ==
+                  media_session::mojom::MediaPlaybackState::kPlaying;
+@@ -152,6 +163,16 @@ void SystemMediaControlsNotifier::MediaSessionActionsChanged(
+ 
+ void SystemMediaControlsNotifier::MediaSessionChanged(
+     const std::optional<base::UnguessableToken>& request_id) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  metadata_update_timer_.Stop();
++  delayed_position_update_ = std::nullopt;
++  delayed_metadata_update_ = std::nullopt;
++  delayed_playback_status_ = std::nullopt;
++  if (delayed_icon_update_ && !delayed_icon_update_->empty()) {
++    icon_update_timer_.Stop();
++    delayed_icon_update_ = std::nullopt;
++  }
++
+   if (!request_id.has_value()) {
+     system_media_controls_->SetID(nullptr);
+     return;
+@@ -349,10 +370,12 @@ void SystemMediaControlsNotifier::UpdateIcon() {
+ void SystemMediaControlsNotifier::ClearAllMetadata() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   metadata_update_timer_.Stop();
++  icon_update_timer_.Stop();
+ 
+   delayed_position_update_ = std::nullopt;
+   delayed_metadata_update_ = std::nullopt;
+   delayed_playback_status_ = std::nullopt;
++  delayed_icon_update_ = std::nullopt;
+ 
+   system_media_controls_->ClearMetadata();
+ }
+diff --git a/content/browser/media/system_media_controls/system_media_controls_notifier_unittest.cc b/content/browser/media/system_media_controls/system_media_controls_notifier_unittest.cc
+index 15e0e4c19a..d19a047360 100644
+--- a/content/browser/media/system_media_controls/system_media_controls_notifier_unittest.cc
++++ b/content/browser/media/system_media_controls/system_media_controls_notifier_unittest.cc
+@@ -564,6 +564,78 @@ TEST_F(SystemMediaControlsNotifierTest, HideMediaImageIfNeeded) {
+   icon_update_timer().FireNow();
+ }
+ 
++TEST_F(SystemMediaControlsNotifierTest, ClearAllMetadataCancelsPendingIconUpdate) {
++  EXPECT_CALL(mock_system_media_controls(), SetThumbnail(_)).Times(0);
++  EXPECT_CALL(mock_system_media_controls(),
++              SetPlaybackStatus(PlaybackStatus::kStopped));
++  EXPECT_CALL(mock_system_media_controls(), ClearMetadata());
++
++  SimulateImageChanged(1);
++  EXPECT_TRUE(icon_update_timer().IsRunning());
++
++  notifier().MediaSessionInfoChanged(nullptr);
++  EXPECT_FALSE(icon_update_timer().IsRunning());
++}
++
++TEST_F(SystemMediaControlsNotifierTest,
++       SessionSwitchCancelsPendingHiddenTimers) {
++  EXPECT_CALL(mock_system_media_controls(), SetTitle(_)).Times(0);
++  EXPECT_CALL(mock_system_media_controls(), SetArtist(_)).Times(0);
++  EXPECT_CALL(mock_system_media_controls(), SetAlbum(_)).Times(0);
++  EXPECT_CALL(mock_system_media_controls(), SetThumbnail(_)).Times(0);
++  EXPECT_CALL(mock_system_media_controls(), SetID(_));
++  EXPECT_CALL(mock_system_media_controls(),
++              SetPlaybackStatus(PlaybackStatus::kPlaying));
++
++  SimulateHidden();
++  SimulateMetadataChanged(u"secret", u"artist", u"album");
++  SimulateImageChanged(1);
++  EXPECT_TRUE(metadata_update_timer().IsRunning());
++  EXPECT_TRUE(icon_update_timer().IsRunning());
++
++  auto new_id = base::UnguessableToken::Create();
++  notifier().MediaSessionChanged(new_id);
++  EXPECT_FALSE(metadata_update_timer().IsRunning());
++  EXPECT_FALSE(icon_update_timer().IsRunning());
++
++  MediaSessionInfoPtr not_hidden(MediaSessionInfo::New());
++  not_hidden->playback_state = MediaPlaybackState::kPlaying;
++  not_hidden->hide_metadata = false;
++  notifier().MediaSessionInfoChanged(std::move(not_hidden));
++  EXPECT_FALSE(icon_update_timer().IsRunning());
++  if (metadata_update_timer().IsRunning()) {
++    metadata_update_timer().FireNow();
++  }
++}
++
++TEST_F(SystemMediaControlsNotifierTest,
++       SessionSwitchPreservesPendingEmptyIconClear) {
++  EXPECT_CALL(mock_system_media_controls(), SetID(_));
++  EXPECT_CALL(mock_system_media_controls(),
++              SetPlaybackStatus(PlaybackStatus::kPlaying));
++  EXPECT_CALL(mock_system_media_controls(), ClearThumbnail());
++
++  SimulateHidden();
++  notifier().MediaControllerImageChanged(
++      media_session::mojom::MediaSessionImageType::kArtwork, SkBitmap());
++  EXPECT_TRUE(icon_update_timer().IsRunning());
++
++  auto new_id = base::UnguessableToken::Create();
++  notifier().MediaSessionChanged(new_id);
++  EXPECT_TRUE(icon_update_timer().IsRunning());
++
++  MediaSessionInfoPtr not_hidden(MediaSessionInfo::New());
++  not_hidden->playback_state = MediaPlaybackState::kPlaying;
++  not_hidden->hide_metadata = false;
++  notifier().MediaSessionInfoChanged(std::move(not_hidden));
++  EXPECT_TRUE(icon_update_timer().IsRunning());
++
++  icon_update_timer().FireNow();
++  if (metadata_update_timer().IsRunning()) {
++    metadata_update_timer().FireNow();
++  }
++}
++
+ #if BUILDFLAG(IS_WIN)
+ TEST_F(SystemMediaControlsNotifierTest, DisablesOnLockAndEnablesOnUnlock) {
+   EXPECT_CALL(mock_system_media_controls(), SetEnabled(false));
