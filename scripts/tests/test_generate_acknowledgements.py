@@ -1,5 +1,5 @@
 """Tests for scripts/generate-acknowledgements.py: the Rust crate list must be for the Convex Swift that SwiftPM resolved,
-its version and the commit its tag named when the list was made.
+its version and the commit its tag named when the list was made; and a bundled part's own notices go in a list already made.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+import zlib
 
 SCRIPT = Path(__file__).resolve().parent.parent / "generate-acknowledgements.py"
 spec = importlib.util.spec_from_file_location("dew_acknowledgements", SCRIPT)
@@ -61,6 +63,40 @@ class ConvexRevisionTests(unittest.TestCase):
 
     def test_another_version_is_refused(self):
         self.assertIn("is for Convex Swift 0.8.2,", self.refused("0.8.2", RESOLVED))
+
+
+class AddedNoticesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out, self.notices = Path(tmp.name) / "Acknowledgements.deflate", Path(tmp.name) / "notices.json"
+        gen.write({"version": 1, "sections": [
+            {"id": "dew", "title": "Dew's components", "entries": [{"name": "Sparkle", "texts": [0]}]},
+            {"id": "cef", "title": "CEF", "entries": [{"name": "CEF", "texts": [1]}]}], "texts": ["MIT", "BSD"]}, str(self.out))
+
+    def add(self, *entries):
+        self.notices.write_text(json.dumps({"entries": list(entries)}))
+        with mock.patch("sys.argv", ["generate", "--add", str(self.notices), "--out", str(self.out)]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            gen.main()
+        return json.loads(zlib.decompress(self.out.read_bytes(), -15))
+
+    def test_a_part_s_notices_join_dew_s_components_once(self):
+        part = {"name": "alpha", "version": "1.2.0", "license": "MIT", "texts": ["MIT", "NOTICE of alpha"]}
+        for _ in range(2):  # a second build over the same app
+            data = self.add(part)
+            self.assertEqual(data["sections"][0]["entries"], [
+                {"name": "alpha", "version": "1.2.0", "license": "MIT", "texts": [0, 2]}, {"name": "Sparkle", "texts": [0]}])
+            self.assertEqual(data["sections"][1]["entries"], [{"name": "CEF", "texts": [1]}])
+            self.assertEqual(data["texts"], ["MIT", "BSD", "NOTICE of alpha"])
+
+    def test_one_with_no_notice_is_refused_and_the_list_stays(self):
+        before = self.out.read_bytes()
+        for texts in ([], ["  \n"]):
+            with self.assertRaises(SystemExit) as stop:
+                self.add({"name": "alpha", "texts": texts})
+            self.assertIn("alpha", str(stop.exception.code))
+        self.assertEqual(self.out.read_bytes(), before)
 
 
 if __name__ == "__main__":

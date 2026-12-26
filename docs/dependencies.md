@@ -10,6 +10,8 @@ made at every build by `scripts/generate-acknowledgements.py`. Most of it needs 
 - **Chromium and CEF:** read from the CEF the build links (`CREDITS.html`, `LICENSE.txt`). A CEF update brings its own.
 - **Swift packages:** read from SwiftPM's resolved packages and the license file in each checkout. A new package
   needs nothing, but the build fails if it has no license file.
+- **The notices a bundled part brings with it:** the step that puts the part in the app adds them
+  (`scripts/generate-acknowledgements.py --add <notices.json> --out <the app's list>`).
 
 Two need a hand when they change:
 - **Convex Swift's Rust crates.** Its library (`libconvexmobile-rs.xcframework`) is built from

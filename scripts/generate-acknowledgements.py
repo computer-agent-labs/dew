@@ -14,8 +14,11 @@ It reads, every build, so nothing here is a hand-kept list of someone else's:
   resolved: the version's tag can't have moved since;
 - Licenses/manual.json: code ported into Dew and data files bundled from elsewhere.
 
+`--add FILE` puts the notices a bundled part brings with it in a list already made (Dew's components), once however often
+it's run: {"entries": [{"name", "version", "license", "homepage", "texts": [the whole notices]}]}.
+
 It fails rather than ship notices short: a Chromium list under 300 components (a changed format), a package with no
-license file, a Rust list for another Convex version or commit. Writes JSON, raw-deflate compressed (Foundation's `.zlib`):
+license file, a Rust list for another Convex version or commit, an added part with no notice. Writes JSON, raw-deflate compressed (Foundation's `.zlib`):
 sections of entries, each pointing at license texts kept once (492 Chromium components share 273).
 """
 import argparse
@@ -164,14 +167,58 @@ def manual(path, texts):
   return out
 
 
+def add(path, data):
+  """The entries of the notices file at `path` into `data`'s own section; one that's there already isn't added again."""
+  with open(path, encoding='utf-8') as f:
+    added = json.load(f)['entries']
+  texts = Texts()
+  for text in data['texts']:
+    texts.add(text)
+  own = next(s for s in data['sections'] if s['id'] == 'dew')
+  for e in added:
+    if not e.get('name') or not any(t.strip() for t in e.get('texts', [])):
+      fail(f"{e.get('name') or 'an entry with no name'} in {path} has no license text")
+    entry = {k: e[k] for k in ('name', 'version', 'license', 'homepage', 'note') if e.get(k)}
+    entry['texts'] = [texts.add(t) for t in e['texts'] if t.strip()]
+    if entry not in own['entries']:
+      own['entries'].append(entry)
+  own['entries'].sort(key=lambda e: e['name'].lower())
+  data['texts'] = texts.texts
+  return data
+
+
+def write(data, out, plain=False):
+  data = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+  if not plain:
+    deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
+    data = deflate.compress(data) + deflate.flush()
+  os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+  tmp = out + '.tmp'
+  with open(tmp, 'wb') as f:
+    f.write(data)
+  os.replace(tmp, out)
+  return len(data)
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
   parser.add_argument('--cef', default=os.path.join(ROOT, 'ThirdParty', 'cef', 'current'))
-  parser.add_argument('--packages', required=True, help="SwiftPM's SourcePackages folder for this build")
+  parser.add_argument('--packages', help="SwiftPM's SourcePackages folder for this build")
   parser.add_argument('--licenses', default=os.path.join(ROOT, 'Licenses'))
   parser.add_argument('--out', required=True)
   parser.add_argument('--json', action='store_true', help='write plain JSON (for a look), not compressed')
+  parser.add_argument('--add', metavar='FILE', help='put the notices in FILE in the list already at --out')
   args = parser.parse_args()
+  if args.add:
+    if not os.path.isfile(args.out):
+      fail(f'no list at {args.out} to add {args.add} to')
+    with open(args.out, 'rb') as f:
+      data = add(args.add, json.loads(zlib.decompress(f.read(), -15)))
+    write(data, args.out)
+    print(f"Acknowledgements: {len(data['sections'][0]['entries'])} of Dew's components with {os.path.basename(args.add)}")
+    return
+  if not args.packages:
+    parser.error('--packages is required')
 
   texts = Texts()
   swift, versions, revisions = packages(args.packages, texts)
@@ -185,18 +232,9 @@ def main():
     {'id': 'chromium', 'title': 'Chromium', 'entries': chromium(args.cef, texts),
      'source': 'https://source.chromium.org/chromium'},
   ]
-  data = json.dumps({'version': 1, 'sections': sections, 'texts': texts.texts}, ensure_ascii=False,
-                    separators=(',', ':')).encode('utf-8')
-  if not args.json:
-    deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
-    data = deflate.compress(data) + deflate.flush()
-  os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-  tmp = args.out + '.tmp'
-  with open(tmp, 'wb') as f:
-    f.write(data)
-  os.replace(tmp, args.out)
+  size = write({'version': 1, 'sections': sections, 'texts': texts.texts}, args.out, plain=args.json)
   counts = ', '.join(f"{s['id']} {len(s['entries'])}" for s in sections)
-  print(f'Acknowledgements: {counts}; {len(texts.texts)} license texts, {len(data) // 1024} KB')
+  print(f'Acknowledgements: {counts}; {len(texts.texts)} license texts, {size // 1024} KB')
 
 
 if __name__ == '__main__':
