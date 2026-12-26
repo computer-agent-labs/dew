@@ -1481,6 +1481,21 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   static let pictureWidth: CGFloat = 256
   static let pictureInterval: TimeInterval = 15
 
+  /// `image` at most `pictureWidth` pixels wide. WebKit's snapshot width is in points, so its bitmap can come back at
+  /// twice that (or more), four times the memory a picture behind the frost needs.
+  static func small(_ image: CGImage) -> CGImage {
+    let width = Int(pictureWidth)
+    guard image.width > width else { return image }
+    let height = max(1, Int((CGFloat(image.height) * CGFloat(width) / CGFloat(image.width)).rounded()))
+    guard let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return image }
+    context.interpolationQuality = .medium
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage() ?? image
+  }
+
   /// A new picture when the page has none of its address, or its last is 15 s old (`force`: whatever its age).
   private func takePictureIfDue(force: Bool = false) {
     guard !closed, !state.isDiscarded, !state.isCrashed, !state.hasProtectedVideo, !takingPicture, painted, !webView.isLoading,
@@ -1498,8 +1513,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       // Still of that page, in that web view (not freed or crashed meanwhile), and no protected video came.
       guard !self.closed, shot === self.webView, !self.state.isCrashed, !self.state.hasProtectedVideo,
             (self.committedURL ?? self.state.url) == url, let image,
-            let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-      self.lastPicture = PagePicture(image: picture, url: url)
+            let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+      self.lastPicture = PagePicture(image: Self.small(bitmap), url: url)
       self.lastPictureAt = Date()
     }
   }
