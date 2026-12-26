@@ -20,17 +20,11 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
+Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
 
-- `0113-offscreen-documents-open-windows.patch` (one CEF file, which 0057 touches elsewhere): an extension's offscreen
-  document, and a site framed in one, can open a window, as in Chrome. An offscreen document has no CEF browser, and
-  CEF's `CefBrowserInfoManager::CanCreateWindow` cancelled every window whose opener has none, so `window.open` gave
-  null and a sign-in that opens its provider from there showed nothing. Now an opener whose page is an offscreen
-  document (`extensions::mojom::ViewType::kOffscreenDocument`, which its frames share) is left to Chromium: its
-  `ExtensionHost` puts the new page in a Browser of its own, whose CEF browser reaches the app as one made with
-  `chrome.windows.create` does, and the opener keeps its window. Every other opener without a CEF browser is still
-  refused. No export: the app does nothing differently, and the E2E that covers it (`ui/offscreen windows*`) reads the
-  patch's name from the engine. Without it those windows don't open, as before.
+On 2026-12-26: 0113 (an extension's offscreen document can open a window, as in Chrome) moved to the top level, with the
+official 158 engine that holds it (`4C4C440A-5555-3144-A1D6-72273C08834A`, and `4C4C44CA-5555-3144-A1FC-9AA7870DC6A9`
+for Intel); its story is in `../README.md`.
 
 On 2026-12-22: 0032's update (Chrome's ask to reload a page for an extension goes to the app,
 `dew_extension_prompts_v3`), 0105 (Chrome's safety tip asks the embedder, `dew_set_safety_tip_hook_v1`), 0106 (no crash

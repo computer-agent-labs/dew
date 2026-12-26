@@ -919,3 +919,19 @@ os_crypt, the cookie store's code nor saved passwords. One file is under `r1-sto
   | CVE-2026-153134 (Use after free in Tint) | Dawn 0628d9c29 |
   | CVE-2026-147933 (Buffer overflow in ANGLE) | ANGLE a9dc0a6e1, cce5cf747 |
   | CVE-2026-147913 (Use after free in ANGLE) | ANGLE 0f0b90f0b |
+
+0113 joined the 158 release engine (2026-12-26): engine `4C4C440A-5555-3144-A1D6-72273C08834A`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C44CA-5555-3144-A1FC-9AA7870DC6A9` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C44F2`
+and `4C4C44E8`, built `--official` with all 87 patches applied in name order: `4C4C44F2`'s 86 unchanged, and 0113. It
+changes no feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0113-offscreen-documents-open-windows.patch` (one CEF file, which 0057 touches elsewhere: an extension's offscreen
+  document, and a site framed in one, can open a window, as in Chrome). An offscreen document has no CEF browser, and
+  CEF's `CefBrowserInfoManager::CanCreateWindow` cancelled every window whose opener has none, so `window.open` gave
+  null and a sign-in that opens its provider from there showed nothing. Now an opener whose page is an offscreen
+  document (`extensions::mojom::ViewType::kOffscreenDocument`, which its frames share) is left to Chromium: its
+  `ExtensionHost` puts the new page in a Browser of its own, whose CEF browser reaches the app as one made with
+  `chrome.windows.create` does, and the opener keeps its window. Every other opener without a CEF browser is still
+  refused. No export: the app does nothing differently, and the E2E that covers it (`ui/offscreen windows*`) reads the
+  patch's name from the engine. Release engines have it from `4C4C440A` on.
