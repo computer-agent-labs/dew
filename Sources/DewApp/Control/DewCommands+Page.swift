@@ -797,6 +797,9 @@ extension DewCommands {
         // Counted as it goes, with nothing awaited between the last check and the event: a page that opens an alert on
         // mousedown holds this call until it's answered, and the press has reached it by then.
         try Task.checkCancellation()
+        if let expect = Self.clickExpectation, expect.checksForm, expect.mayPress?() != true {
+          throw Failure("The approval for this save has expired. Nothing was pressed.")
+        }
         progress.presses += 1
         report?.pressed += 1
         // The page still the one allowed, right before the press (the frame check above can wait on DevTools).

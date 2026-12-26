@@ -79,6 +79,8 @@ extension DewCommands {
     var sameNode: Bool
     /// The gate also pinned the contents of this form. Run its check in the same world, after hover.
     var checksForm = false
+    /// Approval may expire while waiting for the button to become actionable.
+    var mayPress: (@MainActor @Sendable () -> Bool)?
   }
 
   /// Set around a click Dew Agent's gate judged.
