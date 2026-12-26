@@ -39,6 +39,8 @@ extension AppDelegate {
     // The launch's later steps (`LaunchAfterShow`) run for the data they were made for before it closes.
     cancelDeferredExternalLinkGate()
     afterShow?.runNow(.accountSwitch)
+    // Nothing more is paid ahead for the data that closes (`WindowOpenPrewarm`): its steps hold its command system.
+    WindowOpenPrewarm.shared.cancel()
     isSwitchingAccountData = true
     // The pages hidden as the data closes don't float.
     services?.autoPictureInPicture.stop()

@@ -817,6 +817,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       // Local pages' projects: chains the load hooks too, then looks at the local pages already loaded.
       later.add("localProjects") { [weak services] in services?.localProjects.install() }
+      // What a new window's first open would pay once (`WindowOpenPrewarm`): armed here, it waits for the saved windows and
+      // an idle main thread, then goes in small steps.
+      if firstLaunch { later.add("windowOpenPrewarm") { [weak services] in if let services { WindowOpenPrewarm.shared.arm(services) } } }
       // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
       // pipeline's monitor sees a key before anything could run these.
       later.inTurn("userCommands") { [weak services, weak commands] in
@@ -2244,6 +2247,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     quickSearchHotKey?.stop()
     commandSystem?.monitor.stopFollowingKeyboardLayout()
     cancelDeferredExternalLinkGate()
+    // No step of the window-open prewarm runs while the engine shuts down.
+    WindowOpenPrewarm.shared.cancel()
     QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
     IntroStage.quitting = true

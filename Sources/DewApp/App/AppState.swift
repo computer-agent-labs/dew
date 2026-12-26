@@ -184,6 +184,9 @@ final class AppState {
   var shownWorkspace: Workspace?
   /// The private workspace New Private Window opened this window on (`isPrivateWindowOnItsWorkspace`). In memory only.
   var privateWindowWorkspaceID: UUID?
+  /// A new window's New Page shows its search at rest until the window's first frame is out (`NewPageSearchHost`):
+  /// the live bar is made then (`BrowserWindows.openNewWindow`).
+  var newPageSearchWaitsForFirstCommit = false
   /// The favorite this window shows in its main pane (the active window's is the library's `activeFavorite`).
   var activeFavorite: BrowserTab?
   /// The browser window the user works in now (the last one made key): commands, the command bar, extension popups

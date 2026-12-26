@@ -343,7 +343,8 @@ final class NewPageSearchHost: NSView {
 
   /// The New Page's own session for this page, presented in this (the active) window.
   private func wantedSession() -> (id: UUID, request: LazySearchRequest)? {
-    guard let env = app.commandSystem?.env, app.isActiveWindow, window != nil, let tabID else { return nil }
+    guard let env = app.commandSystem?.env, app.isActiveWindow, window != nil, let tabID,
+          !app.newPageSearchWaitsForFirstCommit else { return nil }
     let modals = env.modals
     guard env.isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal,
           (request.modifiers?.contains(.side) == true) == inSide, request.newPageID == tabID else { return nil }
@@ -552,6 +553,7 @@ final class NewPageSearchHost: NSView {
     }
     if let bar = keptSearch { return bar.reopen(model: model, sessionID: id) }
     let bar = LazySearch(system: system, app: app, model: model, sessionID: id, embedded: spec)
+    system.lazySearchBarBuilt()
     bar.onEmbeddedHeightChange = { [weak self] modeChanged in
       if modeChanged { self?.layOutAtOnce = true }
       self?.needsLayout = true
