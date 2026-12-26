@@ -333,12 +333,10 @@ public final class AgentGrantStore {
   /// agent on every site.
   /// A password manager's own pages (`AgentSite.isPasswordManager`) are never covered by an allow on every site: each
   /// asks on its own, with its card's line about logins.
-  /// An agent Dew can't confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`) is never allowed on every
-  /// site, whatever the file says.
   public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {
     adoptLegacyAnswers(for: agent)
     let now = now()
-    let noEverySite = AgentSite.isPasswordManager(site) || agent.isUnverifiedAgent
+    let noEverySite = AgentSite.isPasswordManager(site)
     let current = grants.filter {
       $0.applies(to: agent, site: site, kind: kind) && $0.isCurrent(now: now, isAlive: isAlive) && !(noEverySite && $0.everySite && $0.allowed)
     }
@@ -425,7 +423,8 @@ public final class AgentGrantStore {
       return (agentKey: key, agentName: shown.isEmpty ? AgentIdentity.shown(path: key) : shown, signer: latest?.signer, grants: grants.sorted { order($0) < order($1) })
     }
     let names = Dictionary(grouping: named, by: { $0.agentName.lowercased() })
-    let labels = Dictionary(names.values.filter { $0.count > 1 }.flatMap { Self.signedBy($0.map { ($0.agentKey, $0.signer) }) },
+    let unconfirmed = named.filter { $0.agentKey.hasPrefix("cmd:") && !KnownAgent.isVerified(key: $0.agentKey) }.map { [$0] }
+    let labels = Dictionary((names.values.filter { $0.count > 1 } + unconfirmed).flatMap { Self.signedBy($0.map { ($0.agentKey, $0.signer) }) },
                             uniquingKeysWith: { first, _ in first })
     return named.map { group in
       (group.agentKey, labels[group.agentKey].map { "\(group.agentName) (\($0))" } ?? group.agentName, group.grants)

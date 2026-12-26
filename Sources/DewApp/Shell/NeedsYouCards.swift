@@ -336,7 +336,7 @@ final class CornerCard: NSView {
   private let iconLayer = StillLayer()
   private let icon: Icon
   private let title = WrapLabel(wrappingLabelWithString: "")
-  private let titleText: String
+  private var titleText: String
   private let titleLines: Int
   private let close: CornerClose
   /// On the title's line just before the ✕ (a needs-you card's ↗ Go to it).
@@ -432,6 +432,15 @@ final class CornerCard: NSView {
   }
 
   private var ink: HintInk { NeedsYouCornerLook.ink(colors) }
+
+  /// A new title (an agent's question once its place changes: "… control every site?"), measured again.
+  func retitle(_ text: String) {
+    guard text != titleText else { return }
+    titleText = text
+    title.stringValue = text
+    setAccessibilityLabel(text)
+    needsLayout = true
+  }
 
   func restyle() {
     let ink = self.ink
@@ -562,7 +571,9 @@ enum CornerCards {
     let needsYou = app.services.needsYou
     // A permission's task on a line of its own, cut alone, and what it needs whole under it. A T3 Code thread's: its
     // name, then "Waiting for you in T3 Code" in the quiet ink.
-    let split = entry.keepsNeedWhole
+    // An agent's permission: its question is the title ("Let Claude Code control github.com?"), its task the line.
+    let permission = needsYou.agentAsk(entry) is AgentQuestion
+    let split = entry.keepsNeedWhole && !permission
     let t3 = entry.kind == .t3Box
     // Encrypted sync's cards (another device's key request, this Mac's own ask): their line and digits are drawn with
     // their answers (`NeedsYouKeyAnswers`), and there's nowhere else to go.
@@ -573,11 +584,14 @@ enum CornerCards {
       || entry.kind == .passwordConnect
     let here = needsYou.answersInCard(entry)
     let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split || t3 ? entry.need : nil, quiet: t3, here: here)
+    let question = needsYou.agentAsk(entry) as? AgentQuestion
     // A T3 Code thread's card has one button, Open T3: no Go to it.
     let arrow = here && !t3 && !key && !passwords ? NeedsYouGoToArrow(app: app, id: "needsYou.goTo.\(entry.id)") { [weak needsYou] in needsYou?.goTo(entry) } : nil
-    let card = CornerCard(app: app, id: entry.id, icon: .symbol(key ? "lock.fill" : passwords ? "key.fill" : "hand.raised.fill"), title: entry.title,
-                              titleLines: key || passwords ? 2 : 1,
-                              body: key ? nil : t3 ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : here ? 3 : 2,
+    let card = CornerCard(app: app, id: entry.id, icon: .symbol(key ? "lock.fill" : passwords ? "key.fill" : "hand.raised.fill"),
+                              title: question.map { AgentPermissionModalView.question($0) } ?? entry.title,
+                              titleLines: key || passwords || permission ? 2 : 1,
+                              body: key ? nil : t3 || permission ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line,
+                              bodyLines: split || permission ? 1 : here ? 3 : 2,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below, accessory: arrow) { [weak needsYou] in
       guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
       if entry.kind == .passwordApp {
@@ -625,7 +639,7 @@ enum CornerCards {
     }
     let below = CornerStack([CornerAgentBox(app: app, modal: modal, answers: answers, settle: settle)], spacing: 8, top: 3)
     let card = CornerCard(app: app, id: guardID, icon: .symbol("hand.raised.fill"), title: CornerPageCopy.title(modal),
-                              titleLines: 1, titleID: "corner.title.\(modal.id)", body: CornerPageCopy.text(modal, app: app),
+                              titleLines: CornerPageCopy.titleLines(modal), titleID: "corner.title.\(modal.id)", body: CornerPageCopy.text(modal, app: app),
                               closeID: "corner.dismiss.\(modal.id)", below: below) {
       guard !AgentInput.refuse(NeedsYou.onlyYouAnswer), answers(), settle() else { return }
       ModalPresenter.answerDefault(modal)
@@ -651,16 +665,25 @@ enum CornerPageCopy {
     }
   }
 
-  /// "<Agent> needs you".
+  /// An agent's permission: its question ("Let Claude Code control github.com?"); any other ask: "<Agent> needs you".
   static func title(_ modal: ModalPresenter.Modal) -> String {
-    agentAsk(modal).map { "\(AppExtras.needsYouAgents?.agentName($0) ?? "An agent") needs you" } ?? ""
+    if case .agentPermission(let question) = modal { return AgentPermissionModalView.question(question) }
+    return agentAsk(modal).map { "\(AppExtras.needsYouAgents?.agentName($0) ?? "An agent") needs you" } ?? ""
   }
 
-  /// What it wants, as a needs-you card's line, under its task where it has one.
+  /// A question wraps to two lines (a long site); "<Agent> needs you" keeps one.
+  static func titleLines(_ modal: ModalPresenter.Modal) -> Int {
+    if case .agentPermission = modal { return 2 }
+    return 1
+  }
+
+  /// What it wants, as a needs-you card's line, under its task where it has one. An agent's permission: its task alone
+  /// (its title asks the question).
   static func text(_ modal: ModalPresenter.Modal, app: AppState) -> String? {
     guard let ask = agentAsk(modal) else { return nil }
     var task: String?
     if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
+    if case .agentPermission = modal { return task }
     let need = AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)
     return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: need).line
   }
@@ -958,6 +981,10 @@ final class CornerAgentBox: NSView, CornerPart {
   private let answers: () -> Bool
   private let settle: () -> Bool
   private var everySite = false
+  /// At the Always step (`AgentPermissionModalView.alwaysIsAStep`): Always chosen, its main button grants it.
+  private var always = false
+  /// Holds the main button just after a step change (`AgentStepGuard`).
+  private let step = AgentStepGuard()
   private var parts: [NSView] = []
   private var decline: PromptCard.ActionButton?
   private var main: (any PromptCardButtonView)?
@@ -996,36 +1023,21 @@ final class CornerAgentBox: NSView, CornerPart {
     parts = []
     gaps = []
     tips = []
-    var notice: String?, text: String?, list: AgentDialogList?, footnote: String?
+    var notice: String?, text: String?, list: AgentDialogList?, footnote: String?, warnings: [String] = [], fact: String?
     var buttons: [PromptCard.Button] = []
     switch modal {
     case .agentPermission(let question):
       let only = AgentPermissionModalView.onlyYou
       let asksScope = question.allowsLastingAnswers && question.allowsEverySite
       let wide = everySite && question.allowsEverySite
-      let lengths = AgentPermissionModalView.lengths(question, everySite: wide)
-      let mainLength = AgentPermissionModalView.mainLength(lengths)
       let dewAgent = AgentPermissions.isDewAgent(question.agent)
       let answer: (AgentAnswer, Bool) -> Void = { [weak self] answer, every in self?.go { self?.permissions?.answer(question, answer, everySite: every) } }
-      let row = { (length: AgentPermissionModalView.Length) in
-        AgentDialogDropdown.item(AgentPermissionModalView.allowTitle(length, everySite: wide, dewAgent: dewAgent, inList: true),
-                                     checked: length == mainLength) { answer(AgentPermissionModalView.answer(length), wide) }
-      }
-      let lengthRows = lengths.count < 2 ? [] : [row(mainLength)] + lengths.filter { $0 != mainLength && $0 != .always }.map(row)
-        + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
+      let (mainLength, lengthRows) = AgentPermissionModalView.answers(question, everySite: wide, always: always, dewAgent: dewAgent,
+                                                                      answer: { answer(AgentPermissionModalView.answer($0), wide) },
+                                                                      choose: { [weak self] in self?.choose(always: $0) })
       let scope = [
-        AgentDialogDropdown.item("This site", checked: !wide) { [weak self] in
-          guard let self, !AgentInput.refuse(only) else { return }
-          self.everySite = false
-          self.build()
-          self.cornerCardResized()
-        },
-        AgentDialogDropdown.item("Every site", checked: wide) { [weak self] in
-          guard let self, !AgentInput.refuse(only) else { return }
-          self.everySite = true
-          self.build()
-          self.cornerCardResized()
-        },
+        AgentDialogDropdown.item("This site", checked: !wide) { [weak self] in self?.choose(everySite: false) },
+        AgentDialogDropdown.item("Every site", checked: wide) { [weak self] in self?.choose(everySite: true) },
       ]
       // Where it applies ends the list ("Where": this site or every site), ticked as its button was.
       let more = asksScope ? lengthRows + (lengthRows.isEmpty ? [] : [.divider]) + [DewMenuItem.section("Where", scope)] : lengthRows
@@ -1033,12 +1045,18 @@ final class CornerAgentBox: NSView, CornerPart {
       buttons = [
         PromptCard.Button(title: AgentPermissionModalView.allowTitle(mainLength, everySite: wide, dewAgent: dewAgent), role: .mainAction,
                               shortcutEnabled: false, more: more, moreLabel: "More ways to allow", morePersonOnly: more.isEmpty ? nil : only,
-                              toolTip: hint, hint: hint) { answer(AgentPermissionModalView.answer(mainLength), wide) },
+                              toolTip: hint, hint: hint) { [weak self] in
+          guard self?.step.settled != false else { return }
+          answer(AgentPermissionModalView.answer(mainLength), wide)
+        },
         PromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: false) { answer(.deny, false) },
       ]
-      notice = AgentPermissionModalView.noticeText(question)
-      text = AgentPermissionModalView.allowsText(question, everySite: wide)
-      footnote = AgentPermissionModalView.durationText(question)
+      fact = AgentPermissionModalView.fact(question, everySite: wide, always: always)
+      warnings = AgentPermissionModalView.warnings(question, everySite: wide, always: always)
+      list = AgentPermissionModalView.box(question)
+      footnote = AgentPermissionModalView.footnote(question, everySite: wide)
+      // The card's title asks the question, every site said once it's chosen.
+      enclosingCard?.retitle(AgentPermissionModalView.question(question, everySite: wide, always: always))
     case .agentFiles(let question):
       buttons = [
         PromptCard.Button(title: question.files.count == 1 ? "Send 1 file" : "Send \(question.files.count) files", role: .mainAction,
@@ -1065,6 +1083,9 @@ final class CornerAgentBox: NSView, CornerPart {
     if let notice {
       add(CornerText(notice, font: DewType.font(12, weight: .medium), color: .textPrimary), gap: 0, id: "agentDialog.notice")
     }
+    // An agent's permission: how long a yes lasts, red lines, the box, the footnote, 10 apart.
+    if let fact { add(CornerText(fact, font: DewType.font(12), color: .textSecondary), gap: 0, id: "agentDialog.fact") }
+    if !warnings.isEmpty { add(AgentWarningLines(warnings), gap: parts.isEmpty ? 0 : 10, id: "agentDialog.warnings") }
     if let text {
       // Made again at a new Text size (`CornerText` reads it each time).
       let marked = { () -> NSAttributedString in
@@ -1085,11 +1106,13 @@ final class CornerAgentBox: NSView, CornerPart {
       add(words, gap: notice == nil ? 0 : 6, id: "agentDialog.text")
     }
     if let list {
-      let view = CornerAgentList(list: list, levels: app.palette.levels)
-      add(view, gap: text == nil ? 14 : 10, id: "agentDialog.list")
+      let view = CornerAgentList(list: list, levels: app.palette.levels, app: app)
+      add(view, gap: parts.isEmpty ? 0 : text == nil && warnings.isEmpty ? 14 : 10, id: "agentDialog.list")
     }
     if let footnote {
-      add(CornerText(footnote, font: DewType.font(12), color: .textSecondary), gap: 12, id: "agentDialog.footnote")
+      // Markdown (**bold** for the broad part), made again at a new Text size.
+      let words = CornerText(Self.footnoteWords(footnote))
+      add(words, gap: parts.isEmpty ? 0 : 10, id: "agentDialog.footnote")
     }
     // Raised keys, as every corner card's (`CornerButtonRow`): the way out gray, the main one on its fill, a split one
     // (its ⌄ list) too, as a modal's.
@@ -1114,6 +1137,50 @@ final class CornerAgentBox: NSView, CornerPart {
       main = nil
     }
     needsLayout = true
+  }
+
+  /// The card this box sits in, for its title.
+  private var enclosingCard: CornerCard? {
+    var view = superview
+    while let current = view {
+      if let card = current as? CornerCard { return card }
+      view = current.superview
+    }
+    return nil
+  }
+
+  /// Where it applies, the person's alone: back to this site, Always is no longer chosen.
+  private func choose(everySite: Bool) {
+    guard !AgentInput.refuse(AgentPermissionModalView.onlyYou) else { return }
+    self.everySite = everySite
+    if !everySite { always = false }
+    step.changed()
+    build()
+    cornerCardResized()
+  }
+
+  /// At the Always step: which length the main button grants, the person's alone.
+  private func choose(always: Bool) {
+    guard !AgentInput.refuse(AgentPermissionModalView.onlyYou) else { return }
+    self.always = always
+    step.changed()
+    build()
+    cornerCardResized()
+  }
+
+  /// The footnote's 12 pt gray runs, **bold** semibold.
+  static func footnoteWords(_ text: String) -> NSAttributedString {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = 1
+    let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(text, strong: .bold))
+    let all = NSRange(location: 0, length: marked.length)
+    marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
+    marked.addAttribute(.foregroundColor, value: NSColor.textSecondary, range: all)
+    marked.enumerateAttribute(.font, in: all) { value, range, _ in
+      let strong = (value as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
+      marked.addAttribute(.font, value: DewType.font(12, weight: strong ? .semibold : .regular), range: range)
+    }
+    return marked
   }
 
   private func add(_ part: NSView & CornerPart, gap: CGFloat, id: String) {
@@ -1169,7 +1236,9 @@ final class CornerAgentList: NSView, CornerPart {
   private let hasHeading: Bool
   var levels: ThemeLevels { didSet { if levels != oldValue { needsLayout = true } } }
 
-  init(list: AgentDialogList, levels: ThemeLevels = .fixed) {
+  private var tips: [ToolTip] = []
+
+  init(list: AgentDialogList, levels: ThemeLevels = .fixed, app: AppState? = nil) {
     hasHeading = list.heading != nil
     self.levels = levels
     super.init(frame: .zero)
@@ -1178,17 +1247,19 @@ final class CornerAgentList: NSView, CornerPart {
     well.cornerCurve = .continuous
     well.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(well)
-    func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool) {
+    func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool, code: Bool = false) {
       let label = Label(labelWithString: words)
-      DewType.track(label, size)
+      DewType.track(label, size, design: code ? .monospaced : .default)
       label.textColor = gray ? .textSecondary : .textPrimary
       label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
       label.maximumNumberOfLines = 1
       addSubview(label)
       labels.append(label)
+      // A path cut in the middle: whole in its tooltip.
+      if code { tips.append(ToolTip(on: label, app: app, text: { words })) }
     }
     if let heading = list.heading { add(heading, size: 12, gray: true, middle: false) }
-    for item in list.items { add(item, size: 13, gray: false, middle: true) }
+    for item in list.items { add(item, size: list.code ? 12 : 13, gray: false, middle: true, code: list.code) }
     if let more = list.more { add(more, size: 12, gray: true, middle: false) }
   }
 

@@ -122,6 +122,14 @@ enum AgentDialogE2E {
       ? [.session, .once, nil, .always] : [.session, nil, .always]
     let index = try ctx.unwrap(rows.firstIndex(of: length), "\(title) offered")
     try await pick(ctx, w, control: "promptModal.button.\(main).more", row: "promptModal.button.\(main).list.\(index)")
+    // An agent Dew can't confirm, on every site: its Always row only chooses Always (the card then says what Always lets
+    // in), and its main button grants it: "Always allow" beside a Where dropdown, else the row's own words.
+    let granting = [title, AgentPermissionModalView.allowTitle(.always, everySite: false)]
+    if length == .always, everySite, let main = granting.first(where: { E2EViewFrames.frame("promptModal.button.\($0)", in: w) != nil }) {
+      await pastStepGuard(ctx)
+      let button = try await ctx.visibleControl("promptModal.button.\(main)", in: w, main)
+      await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+    }
   }
 
   /// Whether the list `list` (opened from its button, `<list without .list>.more` or the scope's) has a row at `index`;
@@ -130,7 +138,8 @@ enum AgentDialogE2E {
   /// site" row that ends its main answer's list (a box at a window's top right: one list, as on the corner cards).
   @MainActor static func pickEverySite(_ ctx: E2EContext, _ w: NSWindow) async throws {
     if E2EViewFrames.frame("agentPermission.scope", in: w) != nil {
-      return try await pick(ctx, w, control: "agentPermission.scope", row: "agentPermission.scope.list.1")
+      try await pick(ctx, w, control: "agentPermission.scope", row: "agentPermission.scope.list.1")
+      return await pastStepGuard(ctx)
     }
     // Already chosen: its main answer says every site.
     if E2EViewFrames.frame("promptModal.button.\(AgentPermissionModalView.allowTitle(.session, everySite: true))", in: w) != nil { return }
@@ -147,6 +156,46 @@ enum AgentDialogE2E {
     await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: window)
     try await ctx.waitUntil("the list closes", timeout: 3) { listWindow("\(list).0") == nil }
     await ctx.sleep(0.3)
+    await pastStepGuard(ctx)
+  }
+
+  /// Past a card's step guard (`AgentStepGuard`): its main button answers again a double-click's time after where it
+  /// applies, or Always, was chosen, as a person who reads it first presses it.
+  @MainActor static func pastStepGuard(_ ctx: E2EContext) async {
+    await ctx.sleep(AgentStepGuard.hold + 0.1)
+  }
+
+  /// Picks `row` of `control`'s list, then presses again as fast as a double-click's second click, in `w` where the
+  /// pointer is then (the list's window has gone): at the row's place, or at `second`'s point (read once the first click
+  /// is handled). Returns the second press's point in `w`. Rows act on mouse-up, so a card the pick changed is what's
+  /// under that second press.
+  @MainActor @discardableResult
+  static func doubleClick(_ ctx: E2EContext, _ w: NSWindow, control: String, row: String,
+                          second: (() -> NSPoint?)? = nil) async throws -> NSPoint {
+    try await ctx.env.ensureForeground(w)
+    await pastCornerGuard(ctx)
+    let frame = try ctx.unwrap(E2EViewFrames.frame(control, in: w), control)
+    await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+    try await ctx.waitUntil("\(control)'s list opens", timeout: 3) { listWindow(row) != nil }
+    let list = try ctx.unwrap(listWindow(row), "the list's window")
+    let rowFrame = try ctx.unwrap(E2EViewFrames.frame(row, in: list), row)
+    let inList = NSPoint(x: rowFrame.midX, y: rowFrame.midY)
+    let started = Date()
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      if let e = E2EInput.mouseEvent(type, at: inList, in: list, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) { E2EInput.dispatch(e) }
+      await E2EInput.settle(0.04)
+    }
+    await E2EInput.settle(0.06)
+    w.contentView?.layoutSubtreeIfNeeded()
+    let point = second?() ?? w.convertPoint(fromScreen: list.convertPoint(toScreen: inList))
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      if let e = E2EInput.mouseEvent(type, at: point, in: w, clickCount: 2, pressure: type == .leftMouseDown ? 1 : 0) { E2EInput.dispatch(e) }
+      await E2EInput.settle(0.04)
+    }
+    ctx.log("double-click on \(row): the second press \(Int(Date().timeIntervalSince(started) * 1000)) ms after the first, at \(point)")
+    try await ctx.waitUntil("the list closes", timeout: 3) { listWindow(row) == nil }
+    await ctx.sleep(0.3)
+    return point
   }
 
   @MainActor static func listHasRow(_ ctx: E2EContext, _ w: NSWindow, list: String, _ index: Int) async throws -> Bool {

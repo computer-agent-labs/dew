@@ -710,7 +710,7 @@ extension AgentIdentity {
 
   /// An agent found by its command's name that Dew can't confirm is that agent: a script an interpreter runs, a program
   /// no team signed, or one signed by a team other than the agent's (`KnownAgent.isVerified(key:)`). Its card says so,
-  /// and it's never allowed on every site (`AgentQuestion.allowsEverySite`, `AgentGrantStore.access`).
+  /// and on every site says what an Always lets in (anything later from its place or signer) before it's chosen.
   public var isUnverifiedAgent: Bool { kind == .agent && key.hasPrefix("cmd:") && !KnownAgent.isVerified(key: key) }
 
   /// Where an unverified agent's command runs from (`KnownAgent.commandKey(place:)`), as the person reads it.
