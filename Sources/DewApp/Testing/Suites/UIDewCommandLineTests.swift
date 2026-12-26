@@ -1069,14 +1069,31 @@ extension UISuites {
         "@\(try ctx.unwrap(DewSnapshotText.controls(in: text).first { $0.name == name }?.ref, "\(name) is listed: \(text)"))"
       }
 
+      // An extension's box: made by a script in a world of its own (Dew's here), which listens in it. The page's `Object`
+      // calls everything its own, and would get hold of what it's asked about.
+      let commands = try ctx.unwrap(delegate.dewCommands, "the dew commands")
+      let browser = try await commands.browser(try commands.tab(nil))
+      _ = await dew("js", "window.asked = 0; Object.defineProperty(Object, Symbol.hasInstance, { value: () => { asked++; return true; } }); 1")
+      _ = try await commands.evaluateInDewWorld(browser, """
+        (() => {
+          const host = document.body.appendChild(document.createElement('div'));
+          host.style.cssText = 'width: 320px; height: 40px';
+          const root = host.attachShadow({ mode: 'closed' });
+          root.innerHTML = '<button>Helper that listens</button>';
+          root.querySelector('button').addEventListener('click', () => {});
+        })()
+        """)
+
       // Chromium hands Dew what a closed shadow root holds, and a press on it lands there: in the page's content, and
       // right under its body when the page made the component.
       let search = (await dew("snapshot", "--all")).stdout
-      for name in ["Remember me", "Dismiss the notice"] {
+      for name in ["Remember me", "Dismiss the notice", "Send feedback"] {
         let pressed = await dew("click", try ref(name, in: search))
         ctx.expect(pressed.status == 0 && pressed.stdout.contains("+pressed"), "\(name), in a closed component, is pressed", pressed.stdout + pressed.stderr)
       }
       ctx.expect(!search.contains("Helper"), "what may be an extension's isn't read", search)
+      ctx.expect(search.contains("3 closed boxes aren't read"), "but it's said to be there", search)
+      ctx.expectEqual(await dew("js", "window.asked").stdout.trimmingCharacters(in: .whitespacesAndNewlines), "0", "the page isn't asked whose they are")
 
       // The same view: its changes, the page's message first, and nothing that stayed.
       let check = await dew("click", try ref("Check the card", in: search))

@@ -96,6 +96,8 @@ public struct DewSnapshot: Equatable, Sendable {
   /// Rows of one shape, by `Place.group`; texts past the most one look takes.
   public var groups: [RowGroup] = []
   public var textsLost = 0
+  /// Closed components right under the page's body that may be an extension's: there, and not read.
+  public var closedBoxes = 0
   /// The one part of the page this is, as its line says it (`part(holding:)`).
   public var part: String?
 
@@ -139,6 +141,7 @@ public struct DewSnapshot: Equatable, Sendable {
     devicePixelRatio = (json["dpr"] as? NSNumber)?.doubleValue ?? 1
     scrollX = int(json["scrollX"]) ?? 0
     textsLost = int(json["lost"]) ?? 0
+    closedBoxes = int(json["closed"]) ?? 0
     groups = (json["groups"] as? [[String: Any]] ?? []).map { group in
       let heads = (group["heads"] as? [[Any]] ?? []).compactMap { pair in int(pair.first).flatMap { column in (pair.last as? String).map { (column, $0) } } }
       return RowGroup(total: int(group["of"]) ?? 0, headings: Dictionary(heads, uniquingKeysWith: { first, _ in first }))
@@ -282,6 +285,10 @@ public struct DewSnapshot: Equatable, Sendable {
       let words = (cut.isEmpty ? [] : ["\(cut.count) \(cut.count == 1 ? "text ends" : "texts end") in … (\(cut.reduce(0) { $0 + $1.clipped }) more characters)"])
         + (textsLost > 0 ? ["\(textsLost) more texts aren't listed"] : [])
       lines.append(words.joined(separator: " and ") + ": dew text has all the words")
+    }
+    if closedBoxes > 0 {
+      lines.append("\(closedBoxes) closed \(closedBoxes == 1 ? "box isn't" : "boxes aren't") read (a browser extension's, or one the page doesn't show to be its own): "
+                   + "dew screenshot shows \(closedBoxes == 1 ? "it" : "them")")
     }
     if dropped > 0 {
       lines.append("left out \(dropped) lines past \(maxChars) characters (off screen first, then text, headings, controls, from the end): \(more)")
@@ -584,12 +591,14 @@ public struct DewSnapshot: Equatable, Sendable {
 
   /// `--json`: the page, and the kept items. Page text is untrusted: an agent shouldn't follow what it says.
   public func data(kept: [Item], dropped: Int) -> [String: Any] {
-    [
+    var data: [String: Any] = [
       "document": document, "url": url, "title": title, "viewport": viewport, "scrollY": scrollY, "scrollHeight": scrollHeight,
       // lastRef: the highest ref the document has given; firstRef: the lowest listed here (nil when none is).
       "all": all, "lastRef": nextRef - 1, "firstRef": Self.refRange(kept).map { $0.lowerBound } as Any? ?? NSNull(), "items": kept.map(Self.data), "leftOut": dropped,
       "moreControls": moreControls, "untrusted": "names, values and text are the page's own words", "cost": (["ms": milliseconds, "nodes": visited] as [String: Any]).merging(engineCost.isEmpty ? [:] : ["engine": engineCost]) { a, _ in a },
     ]
+    if closedBoxes > 0 { data["closedBoxes"] = closedBoxes }
+    return data
   }
 
   public static func data(_ diff: Diff) -> [String: Any] {

@@ -9,15 +9,16 @@
 <style>
 main > * { margin: 24px 0; }
 #results > div { height: 220px; }
-#settings, note-bar, x-helper, #helper { display: block; width: 320px; height: 40px; }
+#settings, note-bar, x-helper, #helper, #feedback { display: block; width: 320px; height: 40px; }
 </style>
 </head>
 <body>
 <header><a href="#/search">Tool library home</a> <a href="/nav/a.html">Opening hours</a></header>
 <main></main>
-<!-- Closed components right under the body: the page's own (a custom element it defines), and two as an extension's script
-     puts there (a tag nobody defined, a plain box). -->
+<!-- Closed components right under the body: the page's own (a custom element it defines, and a plain box its script
+     listens in), and two that nothing says are the page's (a tag nobody defined, a plain box). -->
 <note-bar></note-bar>
+<div id="feedback"></div>
 <x-helper></x-helper>
 <div id="helper"></div>
 <script>
@@ -25,6 +26,9 @@ const inside = (host, text) => {
   host.attachShadow({ mode: 'closed' }).innerHTML = `<button onclick="this.setAttribute('aria-pressed', 'true')">${text}</button>`;
 };
 customElements.define('note-bar', class extends HTMLElement { connectedCallback() { inside(this, 'Dismiss the notice'); } });
+const feedback = document.getElementById('feedback').attachShadow({ mode: 'closed' });
+feedback.innerHTML = '<button>Send feedback</button>';
+feedback.querySelector('button').addEventListener('click', event => event.currentTarget.setAttribute('aria-pressed', 'true'));
 inside(document.querySelector('x-helper'), 'Helper tag');
 inside(document.getElementById('helper'), 'Helper box');
 

@@ -153,6 +153,9 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertTrue(page.text(maxChars: 1_000).text.contains("1 text ends in … (1240 more characters): dew text has all the words"))
     page.textsLost = 12
     XCTAssertTrue(page.text(maxChars: 1_000).text.contains("and 12 more texts aren't listed: dew text"))
+    page.closedBoxes = 1
+    XCTAssertTrue(page.text(maxChars: 1_000).text.contains("1 closed box isn't read (a browser extension's, or one the page doesn't show to be its own): dew screenshot shows it"))
+    XCTAssertEqual(page.data(kept: [], dropped: 0)["closedBoxes"] as? Int, 1)
   }
 
   // MARK: Lists that go on

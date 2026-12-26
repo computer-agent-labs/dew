@@ -533,17 +533,14 @@ extension DewCommands {
       if (el === active) s.push('focused');
       return s;
     };
-    // Extensions put their own boxes right under the page's root or body, so a closed one there is read only when the page
-    // made it: a custom element that's defined. Only the page's scripts can define one (an extension's own can't).
-    const maybeExtensions = el => (el.parentElement === document.body || el.parentElement === document.documentElement)
-      && !(el.localName.includes('-') && el.matches(':defined'));
+    \#(DewCommands.maybeExtensions)
     // An element's shadow root: an open one, or a closed one Dew was given (`openClosedRoots`), rechecked in case an
     // extension frame was added or the host moved directly under the page's root or body.
     const shadowOf = el => {
       if (el.shadowRoot) return el.shadowRoot;
       const closed = self.__dewShadow && self.__dewShadow.get(el);
       if (!closed) return null;
-      if (closed.host !== el || maybeExtensions(el) ||
+      if (closed.host !== el || (maybeExtensions(el) && !(self.__dewShadowPages && self.__dewShadowPages.has(closed))) ||
           [...closed.querySelectorAll('iframe')].some(f => /^[a-z-]*-extension:/i.test(f.src))) {
         self.__dewShadow.delete(el);
         return null;
@@ -910,7 +907,7 @@ extension DewCommands {
       return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh], dpr: devicePixelRatio,
                scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive, lost,
                groups: groups.map(saidGroup),
-               hosts: askShadows(\#(Self.shadowHostsAsked)), visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
+               closed: mayHide.filter(el => unread && unread.has(el)).length, hosts: askShadows(\#(Self.shadowHostsAsked)), visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
     })(\#(all), \#(previous))
     """#
   }

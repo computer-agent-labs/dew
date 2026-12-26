@@ -607,6 +607,7 @@ extension DewSnapshot {
     }
     part.part = Self.line(items[start])
     part.textsLost = 0
+    part.closedBoxes = 0
     return part
   }
 }
