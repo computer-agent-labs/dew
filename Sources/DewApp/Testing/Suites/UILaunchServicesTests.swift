@@ -130,7 +130,8 @@ extension UISuites {
 
     /// The services' steps, in the order they started before.
     var order = ["services.sync", "services.backend", "services.analytics", "services.creditWaits", "services.hindsight",
-                 "services.suspension", "services.developer", "services.flightRecorder", "services.memoryWatch", "services.agentSweep", "services.connectivity",
+                 "services.suspension", "services.developer", "services.flightRecorder", "services.memoryWatch", "services.keyColors",
+                 "services.agentSweep", "services.connectivity",
                  "services.historyIndex", "services.fonts", "services.crashLook",
                  "services.dockIcon", "services.missionControl"]
     if QuickSearchHotKey.isEnabled { order.append("services.quickSearchHotKey") }
