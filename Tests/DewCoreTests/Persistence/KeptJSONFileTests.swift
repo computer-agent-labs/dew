@@ -73,6 +73,15 @@ final class KeptJSONFileTests: XCTestCase {
     XCTAssertEqual(try setAside("commands.json").count, 1)
     XCTAssertNotNil(JSONFileSettingsPersistence(url: commands).load(), "and this build's settings are written")
 
+    // One that can't even be opened isn't written over either, and reads as the account's to give again.
+    let closed = try file("closed.json", #"{"expertMode": true}"#)
+    try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: closed.path)
+    let unopened = JSONFileSettingsPersistence(url: closed)
+    XCTAssertEqual(unopened.load()?.takesAccountAgain, true)
+    unopened.save(CommandSettings())
+    XCTAssertEqual(try setAside("closed.json").count, 1)
+    XCTAssertNil(JSONFileSettingsPersistence(url: dir.appendingPathComponent("none.json")).load(), "no file: a new profile")
+
     let grants = try file(AgentGrantStore.fileName, #"{"aNewerShape": true}"#)
     let store = AgentGrantStore(file: grants, isAlive: { _ in true })
     store.record(grant("claude-code"), session: AgentSession(pid: 1, started: 1))

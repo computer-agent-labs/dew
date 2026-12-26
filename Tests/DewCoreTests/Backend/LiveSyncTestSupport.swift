@@ -847,7 +847,7 @@ final class LiveMac {
   let sync: SyncService
   let preferences: Preferences
   /// Its `commands.json` (kept across relaunches), and the shortcuts built from it.
-  let commandsFile = InMemorySettingsPersistence()
+  var commandsFile: any CommandSettingsPersistence = InMemorySettingsPersistence()
   private(set) var shortcuts: ShortcutStore!
   /// A build from before the command settings synced: live sync has no store for them, nor knows the records
   /// `v9-command-settings` and the migrations after it apply again (`AppDatabase.learnedRecordSets`). `relaunch` to switch.

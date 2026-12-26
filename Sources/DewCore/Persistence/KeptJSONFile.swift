@@ -6,7 +6,7 @@ import Foundation
 /// - an object keeps the keys this build doesn't know, and the value of a known key it couldn't read (a newer enum value,
 ///   kept by `KeyedDecodingContainer.lenient`), unless this build changed that setting since;
 /// - a list keeps the entries this build can't read, after its own;
-/// - a file that isn't JSON at all, or not this build's shape, is set aside beside it (`<name>.unreadable-<time>`),
+/// - a file that can't be read, isn't JSON at all, or not this build's shape, is set aside beside it (`<name>.unreadable-<time>`),
 ///   never written over.
 /// Reading takes what it can (`decodeList`, `lenient`): one entry or value a build doesn't know never empties the file.
 public enum KeptJSONFile {
@@ -123,7 +123,9 @@ public enum KeptJSONFile {
 
   private static func existing(_ url: URL) -> Data? {
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return try? Data(contentsOf: url)
+    if let data = try? Data(contentsOf: url) { return data }
+    setAside(url)
+    return nil
   }
 
   private static func write(_ data: Data, to url: URL, permissions: Int?) throws {

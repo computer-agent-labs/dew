@@ -33,6 +33,10 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   /// Macs. Live sync sends none of it (a new profile's defaults never replace the keyboard the person set up on another
   /// Mac), and the account's values replace it when they arrive. Any change to what syncs (`accountSettings`) clears it.
   public var untouched = true
+  /// The settings file was there and couldn't be read, so these started over as the defaults: what's missing was never
+  /// removed by the person. Live sync takes the account's again before it compares anything
+  /// (`LiveSyncRecords.holdUnreadCommands`), and applying them clears it. Saved, for a Mac whose sync is off meanwhile.
+  public var takesAccountAgain = false
   /// Lazy Search's own Site Search keywords: keyword → search address with `[searchTerms]` or `%s` ("yt" then Tab).
   public var siteSearchShortcuts: [String: String] = [:]
   /// Dew's own Site Search keywords (`SiteSearch.builtIn`) turned off in Settings › General › Site Search: each does
@@ -60,6 +64,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     out.pageKeptShortcutToastDay = d.pageKeptShortcutToastDay
     out.pageKeptShortcutToastKeys = d.pageKeptShortcutToastKeys
     out.untouched = d.untouched
+    out.takesAccountAgain = d.takesAccountAgain
     out.keysSavedSinceAnywhere = d.keysSavedSinceAnywhere
     return out
   }
@@ -118,7 +123,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
     case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched, siteSearchShortcuts, siteSearchOff
-    case pageKeptShortcutToastDay, pageKeptShortcutToastKeys, keysSavedSinceAnywhere
+    case pageKeptShortcutToastDay, pageKeptShortcutToastKeys, keysSavedSinceAnywhere, takesAccountAgain
   }
 
   public init(from decoder: any Decoder) throws {
@@ -144,6 +149,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     siteSearchShortcuts = c.lenient([String: String].self, forKey: .siteSearchShortcuts, in: decoder) ?? d.siteSearchShortcuts
     siteSearchOff = c.lenient(Set<String>.self, forKey: .siteSearchOff, in: decoder) ?? d.siteSearchOff
     keysSavedSinceAnywhere = c.lenient(Set<String>.self, forKey: .keysSavedSinceAnywhere, in: decoder) ?? []
+    takesAccountAgain = c.lenient(Bool.self, forKey: .takesAccountAgain, in: decoder) ?? d.takesAccountAgain
   }
 }
 
@@ -161,8 +167,12 @@ public final class JSONFileSettingsPersistence: CommandSettingsPersistence, @unc
 
   public func load() -> CommandSettings? {
     lock.lock(); defer { lock.unlock() }
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return try? JSONDecoder().decode(CommandSettings.self, from: data)
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    if let data = try? Data(contentsOf: url), let settings = try? JSONDecoder().decode(CommandSettings.self, from: data) { return settings }
+    // There, and not readable: not a new profile's.
+    var settings = CommandSettings()
+    settings.takesAccountAgain = true
+    return settings
   }
 
   public func save(_ settings: CommandSettings) {

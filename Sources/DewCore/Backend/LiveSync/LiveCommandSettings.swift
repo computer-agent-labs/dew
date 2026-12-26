@@ -107,6 +107,25 @@ public extension LiveSyncRecords {
     return out
   }
 
+  /// After a settings file that couldn't be read (`CommandSettings.takesAccountAgain`): the account's remaps and keywords
+  /// this Mac no longer has, and those made here and not sent yet, wait to be applied again, instead of going up as removed
+  /// here, and of the settings only what was changed since the defaults is this Mac's. `local`: this Mac's command records now, under the state's names.
+  /// Returns the keys that wait.
+  static func holdUnreadCommands(local: [LiveRecordKey: LiveFields], defaults: LiveFields, state: inout LiveSyncState) -> Set<String> {
+    var waiting = Set<String>()
+    for k in Set(state.base.keys).union(state.pending.keys) {
+      let pending = state.pending[k]
+      guard pending?.delete == nil, state.base[k]?.isDeleted == false || pending?.create == true,
+            let key = LiveRecordKey(string: k), commandCollections.contains(key.collection) else { continue }
+      // One set here again since is the person's own.
+      if key.collection != commandSettings, local[key] != nil { continue }
+      state.unapplied.insert(k)
+      state.shown[k] = key.collection == commandSettings ? defaults : nil
+      waiting.insert(k)
+    }
+    return waiting
+  }
+
   static func commandRecord(for key: LiveRecordKey, in sources: LiveSyncSources) -> LiveFields? {
     guard let store = sources.shortcuts?.settings, !store.settings.untouched else { return nil }
     let settings = store.settings
@@ -326,6 +345,7 @@ extension LiveSyncApplier {
     guard took else { return (0, declined, failed) }
     // The account's now: what goes up from here is this Mac's changes to it.
     settings.untouched = false
+    settings.takesAccountAgain = false
     let rebuild = settings.shortcutMappingMode != shortcuts.settings.settings.shortcutMappingMode
       || settings.remappedCommands != shortcuts.settings.settings.remappedCommands
       || settings.keysSavedSinceAnywhere != shortcuts.settings.settings.keysSavedSinceAnywhere

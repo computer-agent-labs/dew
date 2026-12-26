@@ -411,6 +411,7 @@ public final class LiveSyncService: LiveSyncTap {
         }
         self.writeState()
       }
+      self.holdUnreadCommands()
       // Agents' threads checked and stamped with this Mac before anything is compared.
       self.settleAgentThreads()
       // What changed while live sync was off (after a join that stopped half-way, or corrupt ledger `base`: once it's done).
@@ -1016,6 +1017,25 @@ public final class LiveSyncService: LiveSyncTap {
     let commands = keepingUnknown(LiveSyncNames.wire(LiveSyncRecords.commandRecords(sources), format: wire))
     ledger.mutate { LiveSyncEngine.diffAll(commands, collections: LiveSyncRecords.commandCollections, state: &$0, now: nowMS, moves: movesReady) }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
+  }
+
+  /// The settings file couldn't be read: the account's shortcuts and keywords are taken again before anything here is
+  /// compared with them (`LiveSyncRecords.holdUnreadCommands`). A join takes them anyway.
+  private func holdUnreadCommands() {
+    guard let ledger, !ledger.state.joining, let store = sources.shortcuts?.settings, store.settings.takesAccountAgain else { return }
+    let local = LiveSyncNames.wire(LiveSyncRecords.commandRecords(sources), format: wire)
+    let defaults = LiveSyncNames.wire(LiveSyncRecords.commandSettingsRecord(CommandSettings(), local: store.searchFromAnyAppIsLocal),
+                                      in: LiveSyncRecords.commandSettings, format: wire)
+    var waiting = Set<String>()
+    ledger.mutate { state -> Set<String> in
+      waiting = LiveSyncRecords.holdUnreadCommands(local: local, defaults: defaults, state: &state)
+      return waiting
+    }
+    writeState()
+    guard waiting.isEmpty else { return }
+    var settings = store.settings
+    settings.takesAccountAgain = false
+    store.restore(settings)
   }
 
   /// Site Search rows (keywords, built-ins turned off) an earlier build took in on a sealed account

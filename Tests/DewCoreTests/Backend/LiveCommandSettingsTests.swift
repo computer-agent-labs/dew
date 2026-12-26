@@ -295,6 +295,60 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     XCTAssertNotNil(server.row(LiveSyncRecords.remap, CommandID.tidyWorkspace.rawValue)?.deletedAt)
   }
 
+  /// A settings file that can't be read loads as the defaults: the shortcuts and keywords missing from them aren't
+  /// removed on the account, and come back here. A change made before sync runs again stays, and goes up.
+  func testAnUnreadableSettingsFileNeverRemovesTheAccountsShortcutsAndKeywords() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("unread-commands-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("commands.json")
+    a.commandsFile = JSONFileSettingsPersistence(url: file)
+    try await a.relaunch(autoSync: [])
+    customize(a)
+    a.shortcuts.setShortcuts([Shortcut("y", .command)], for: .tidyWorkspace)
+    add(a, "gh", "https://github.com/search?q=%s")
+    turn(a, "yt", on: false)
+    try await a.relaunch()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(keywords(b), ["gh": "https://github.com/search?q=%s"])
+
+    // One more, made offline and not sent when the file breaks.
+    server.offline = true
+    add(a, "hn", "https://hn.algolia.com/?q=%s")
+    try await noted()
+    try await a.round()
+    XCTAssertNil(server.row(LiveSyncRecords.siteSearch, "hn"))
+    try Data("{not json".utf8).write(to: file)
+    try await a.relaunch(autoSync: [])
+    XCTAssertEqual(keywords(a), [:], "started over")
+    a.shortcuts.settings.settings.preferredSearchEngine = .bing
+    a.clock += 5
+    server.offline = false
+    try await a.relaunch()
+    try await a.round()
+    try await b.round()
+
+    for mac in [a!, b!] {
+      let settings = mac.shortcuts.settings.settings
+      XCTAssertEqual(settings.remappedCommands[CommandID.tidyWorkspace.rawValue], [Shortcut("y", .command)], mac.deviceID)
+      XCTAssertEqual(keywords(mac), ["gh": "https://github.com/search?q=%s", "hn": "https://hn.algolia.com/?q=%s"], mac.deviceID)
+      XCTAssertEqual(off(mac), ["yt"], mac.deviceID)
+      XCTAssertEqual(settings.shortcutMappingMode, .classic, mac.deviceID)
+      XCTAssertEqual(settings.preferredSearchEngine, .bing, "changed since: \(mac.deviceID)")
+      XCTAssertFalse(settings.takesAccountAgain, mac.deviceID)
+    }
+
+    // Read well again, a removal is the person's.
+    a.shortcuts.settings.settings.removeSiteSearch(keyword: "gh")
+    a.clock += 5
+    try await a.relaunch()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(keywords(b), ["hn": "https://hn.algolia.com/?q=%s"])
+  }
+
   func testRemapsMergeCommandByCommand() async throws {
     customize(a)
     try await a.start()
