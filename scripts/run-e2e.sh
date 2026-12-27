@@ -41,6 +41,8 @@
 #                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
 #                   microphone Never kept in a separate-cookies workspace's profile only), then media-merge-verify
 #                   (that workspace's page shown: the Never is the site's row)
+#                   after-show-restored = two launches on one profile: after-show-restored-seed (a web page in front),
+#                   then "ui/after show: a restored web page*", which restores it
 #                   webkit-blocker-relaunch = two launches on one profile: webkit-blocker-relaunch-seed (uBlock Origin
 #                   Lite installed, blocking on a WebKit page), then webkit-blocker-relaunch-back (it blocks again, and a
 #                   pause and resume of a site take effect at once)
@@ -253,6 +255,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASE_EXTRA=(webkit-held-pause-seed "--e2e-drm-routes=localhost,127.0.0.1"
                    webkit-held-pause-restored "--e2e-drm-routes=localhost,127.0.0.1") ;;
     webkit-blocker-relaunch) PHASES=("webkit-blocker-relaunch-seed:1" "webkit-blocker-relaunch-back:0") ;;   # WebKitBlockerRelaunchE2ESuites
+    after-show-restored) PHASES=("after-show-restored-seed:1" "ui/after show: a restored web page*:0") ;;   # UILaunchAfterShowTests
     extension-pages-relaunch)   # ExtensionPagesRelaunchE2ESuites, with Tips on
       PHASES=("extension-pages-held:1" "extension-pages-back:0")
       PHASE_EXTRA=(extension-pages-held "--hints" extension-pages-back "--hints") ;;

@@ -30,6 +30,8 @@ enum E2ELaunchInputs {
   /// first wait, when they run, so this may be false; the tests only log it).
   private(set) static var keyDowns: [(characters: String, windowNumber: Int, firstResponder: String, afterShowHadRun: Bool)] = []
   private static var keyMonitor: Any?
+  /// The web page in front as the launch shows its window (a restored one), if it was one.
+  private(set) static var launchedOnWebPage: UUID?
   /// The link from another app at launch.
   private(set) static var url: URL?
   /// `dew open` at launch: its arguments, exit status once it's done, and what it said.
@@ -64,6 +66,7 @@ enum E2ELaunchInputs {
   /// At `didFinishLaunching`, after the delegate's (the window is shown): the keys, queued at the end of the app's event
   /// queue, as keys typed while it launched would be.
   static func atDidFinishLaunching(options: LaunchOptions, appDelegate: AppDelegate) {
+    if let tab = appDelegate.appState?.displayedPrimaryTab, !tab.isNewPage, !tab.isNativePage { launchedOnWebPage = tab.id }
     let flags = options.passthroughSwitches
     let newTab = flags.keys.contains("e2e-launch-new-tab")
     let text = flags["e2e-launch-type"].flatMap { $0 } ?? ""

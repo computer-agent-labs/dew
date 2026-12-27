@@ -17,6 +17,8 @@ import DewCore
 ///   ui/after show: a link*  --e2e-launch-url=/nav/a.html
 ///   ui/after show: a report's link*  --e2e-launch-url=/mock-api/reports/DEW-7K2M
 ///   ui/after show: dew*     --e2e-launch-dew-open=/nav/b.html
+/// "a restored web page*" needs a launch that restores a web page in front: `scripts/run-e2e.sh after-show-restored` (a
+/// seed launch leaves one, then a launch restores it).
 extension UISuites {
   func addLaunchAfterShowTests(_ s: E2ESuite) {
     /// The steps' names in the old order (in the turn, after the show).
@@ -91,6 +93,28 @@ extension UISuites {
                  "a view in the window has the keyboard (the page's, or a field)", down.firstResponder)
     }
 
+    s.test("after show: a restored web page has the keyboard once the window is built, and takes a key", timeout: 30,
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      guard E2ELaunchInputs.keys == nil else { try ctx.skip("a launch with no key typed as it shows") }
+      guard let id = E2ELaunchInputs.launchedOnWebPage else {
+        try ctx.skip("needs a launch that restores a web page in front: scripts/run-e2e.sh after-show-restored")
+      }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")
+      let tab = try ctx.unwrap(app.runtime.anyTab(withID: id), "the restored page")
+      let browser = try ctx.unwrap(app.runtime.browser(for: tab), "its browser")
+      try await ctx.waitUntil("the window built", timeout: 5) { w.windowController is MainWindowController }
+      let has = await ctx.poll(timeout: 3) { (w.firstResponder as? NSView)?.isDescendant(of: browser.view) == true }
+      ctx.expect(has, "the page has the keyboard", w.firstResponder.map { String(describing: type(of: $0)) } ?? "none")
+      // `q`: no shortcut of Dew's.
+      await E2EInput.press("q", in: w)
+      let typed = await ctx.poll(timeout: 3, interval: 0.1) {
+        let log = (try? await ctx.js(browser, "JSON.stringify((window.__result && window.__result.keyLog || []).filter(function (k) { return k.type === 'keydown'; }).map(function (k) { return k.key; }))"))
+        return log.flatMap { $0.string }.map { $0.contains("\"q\"") } ?? false
+      }
+      ctx.expect(typed, "a key typed then reaches the page")
+    }
+
     s.test("after show: a link from another app during the launch opens, and the first window shows it", timeout: 40,
            requires: [.shellDriver, .fixtures]) { ctx in
       guard let url = E2ELaunchInputs.url else { try ctx.skip("needs --e2e-launch-url=<url or /fixture path>") }
@@ -145,6 +169,26 @@ extension UISuites {
       let run = try ctx.unwrap(E2ELaunchInputs.dewOpen, "dew open")
       ctx.expectEqual(run.status, 0, "dew open succeeded (\(run.stderr))")
       try await ctx.waitUntil("a page at its address", timeout: 15) { page(at: run.url, app) != nil }
+    }
+  }
+}
+
+extension UISuites {
+  /// `scripts/run-e2e.sh after-show-restored`'s first launch: a web page in front, restored by the launch after it.
+  func afterShowRestoredSeed() -> E2ESuite {
+    E2ESuite("after-show-restored-seed", explicitOnly: true) { s in
+      s.summary = "A page that logs its keys left in front for the next launch to restore (scripts/run-e2e.sh after-show-restored)."
+      s.test("after show: a web page in front for the next launch", timeout: 30, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (d, _) = try await ctx.shell()
+        let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app")
+        let ws = try ctx.unwrap(app.currentWorkspace, "current workspace")
+        let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/keys/index.html"), switchToTab: true), "the page")
+        app.runtime.ensureBrowser(for: tab)
+        try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+        try await ctx.waitUntil("it's the page in front", timeout: 5) { app.displayedPrimaryTab === tab }
+        // Saved before the quit.
+        await ctx.sleep(1)
+      }
     }
   }
 }
