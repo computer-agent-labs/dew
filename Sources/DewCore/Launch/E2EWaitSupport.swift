@@ -29,8 +29,10 @@ public struct E2EFixedSleepTracker: Equatable, Sendable {
 /// Only finite, in-flight animations count as moving: infinite or repeating loops (`repeatCount == .infinity`,
 /// `repeatDuration == .infinity`, or repeat counts/durations at or above `maxFiniteRepeat`), paused animations
 /// (`speed <= 0`), and non-positive durations are ignored so waits never stall on loading rows, pulsing halos, or
-/// progress bars. Completion-held finite animations (`isRemovedOnCompletion == false`) count as active while
-/// uncommitted (`beginTime == 0`) or before their end time in the layer's local time, and as finished afterward.
+/// progress bars. A finite animation counts as active while uncommitted (`beginTime == 0`) or before its end time in
+/// the layer's local time, and as finished afterward: a completion-held one (`isRemovedOnCompletion == false`) stays
+/// attached by design, and one removed on completion can stay attached past its end while the window's frames aren't
+/// drawn (a background run's window on another display).
 @MainActor
 public enum E2EViewAnimation {
   /// Upper bound below which `repeatCount` and `repeatDuration` count as a finite transition rather than a loop.
@@ -71,17 +73,15 @@ public enum E2EViewAnimation {
 
   /// Whether `animation` attached to `layer` is an active, finite transition at `mediaTime`.
   ///
-  /// Animations with `isRemovedOnCompletion == true` are active as long as Core Animation keeps them on `layer`.
-  /// Completion-held animations (`isRemovedOnCompletion == false`) remain attached after completion, so they count
-  /// as active while uncommitted (`beginTime == 0`) or while `layer.convertTime(mediaTime, from: nil)` is strictly
-  /// less than `beginTime + effectiveDuration`.
+  /// Active while uncommitted (`beginTime == 0`) or while `layer.convertTime(mediaTime, from: nil)` is strictly less
+  /// than `beginTime + effectiveDuration`. Removal on completion isn't relied on: Core Animation takes such an
+  /// animation off only once the window's frames are drawn, so it can stay attached long after its end.
   public static func isActive(
     _ animation: CAAnimation,
     on layer: CALayer,
     mediaTime: CFTimeInterval = CACurrentMediaTime()
   ) -> Bool {
     guard let effective = effectiveDuration(of: animation) else { return false }
-    if animation.isRemovedOnCompletion { return true }
     let beginTime = animation.beginTime
     guard beginTime.isFinite else { return false }
     if beginTime == 0 { return true }

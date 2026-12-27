@@ -271,6 +271,15 @@ final class E2EWaitSupportTests: XCTestCase {
     ) { view }
     XCTAssertTrue(finishedClock.sleepCalls.isEmpty)
     XCTAssertNotNil(layer.animation(forKey: "held-finished"))
+    layer.removeAnimation(forKey: "held-finished")
+
+    // 5. One removed on completion but still attached past its end (its window's frames not drawn) is inactive too.
+    let lingeringClock = FakeClock()
+    let lingering = makeFiniteAnimation(duration: 0.25)
+    lingering.beginTime = layer.convertTime(lingeringClock.mediaTime() - 4.0, from: nil)
+    layer.add(lingering, forKey: "lingering-slide")
+    XCTAssertFalse(E2EViewAnimation.hasActiveAnimation(in: view, mediaTime: lingeringClock.mediaTime()))
+    layer.removeAnimation(forKey: "lingering-slide")
   }
 
   // not timing: uses FakeClock virtual time, no real clock waits
