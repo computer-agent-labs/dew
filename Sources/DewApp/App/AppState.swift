@@ -775,12 +775,18 @@ final class AppState {
       // shown to the engine as its view goes is emptied by the engine ahead of that commit (`TabRuntime.hideNow`). Not
       // for a refresh that puts the engine after the commit (⌘T, Quick, a New Page's click): its hide waits so the
       // card's frame goes out first, and that frame never showed the page left behind emptied.
-      if !(engineAfterCommit && Self.defersEngineUntilCommitted) { self.services.windows.hideLeavingPanes(left) }
+      //
+      // After the keyboard leaves them, though: a page whose hide still finds the keyboard in it gives it up itself
+      // (`DewBrowser -setVisible:`), the way the release below avoids.
+      let hidesLeaving = !(engineAfterCommit && Self.defersEngineUntilCommitted)
       if primaryChanged, let primary, !self.requiresSignIn, self.onboarding == nil, self.presentationHold == nil {
         // Release firstResponder from outgoing pages before BrowserContainerView detaches their host views,
         // avoiding AppKit's whole-window nextValidKeyView search and preventing focus from landing on an NSTextView.
         if !left.isEmpty { self.releaseKeysFromPagesLeftBehind() }
+        if hidesLeaving { self.services.windows.hideLeavingPanes(left) }
         if hadPrimaryBrowser { self.attachPrimaryBrowserImmediately?(primary) }
+      } else if hidesLeaving {
+        self.services.windows.hideLeavingPanes(left)
       }
       // A page's cards (its pop-up, its questions, its alerts) go and come back with it, wherever it shows (`PageCards`):
       // nothing to move here, and its page's hover was set with them. A running job's page's held kind goes back to the
