@@ -1013,6 +1013,21 @@ extension UISuites {
       func near(_ a: WindowServerCapture.Pixel, _ b: WindowServerCapture.Pixel) -> Bool {
         abs(a.r - b.r) <= 6 && abs(a.g - b.g) <= 6 && abs(a.b - b.b) <= 6
       }
+      typealias Look = (corners: [WindowServerCapture.Pixel], frame: [WindowServerCapture.Pixel], middle: WindowServerCapture.Pixel)
+      func alike(_ a: Look, _ b: Look) -> Bool { zip(a.corners, b.corners).allSatisfy(near) && near(a.middle, b.middle) }
+      // A change's look once it's on screen. Right after one, a window capture can show the window's next frame before the
+      // screen does, and then the frame before it again: this waits for the captures to move off `from` and give three
+      // reads alike in a row, then checks those. Still `from` after a second, it's what the check gets.
+      @MainActor func settledLook(movedFrom from: Look) async throws -> Look {
+        var run: [Look] = []
+        _ = await ctx.poll(timeout: 1) {
+          guard let now = try? look() else { return false }
+          if alike(now, from) || run.last.map({ !alike($0, now) }) == true { run = [] }
+          if !alike(now, from) { run.append(now) }
+          return run.count >= 3
+        }
+        return try run.count >= 3 ? run[run.count - 1] : look()
+      }
       let before = try look()
       _ = ctx.capture(w, "corners-before")
 
@@ -1084,7 +1099,7 @@ extension UISuites {
       try ctx.require(app.currentWorkspace === spaces[2] && app.presentationHold != nil, "held, landed on a New Page")
       try await self.waitViewAtRest(ctx, "held new-page cover painted", timeout: 1, interval: 0.02, consecutiveReads: 2) { card }
       ctx.expect(app.displayedPrimaryTab === red, "the card holds the red page")
-      let fromPage = try look()
+      let fromPage = try await settledLook(movedFrom: onRed)
       _ = ctx.capture(w, "corners-chain-page-to-new-page")
       ctx.expect(near(fromPage.middle, before.middle), "over the red page held, the cover is New Page's backdrop (\(before.middle) → \(fromPage.middle))")
       ctx.expect(zip(fromPage.corners, onRed.corners).allSatisfy(near), "and in the card's rounded corners (\(onRed.corners) → \(fromPage.corners))")
@@ -1111,14 +1126,14 @@ extension UISuites {
       try await ctx.waitUntil("the switch commits the New Page", timeout: 3) {
         app.displayedPrimaryTab == nil && card.showsNewPageBackdrop
       }
-      _ = await ctx.poll(timeout: 1) { (try? look()).map { !zip($0.corners, onRed.corners).allSatisfy(near) } ?? false }
+      let lands = try await settledLook(movedFrom: onRed)
       for when in ["as it lands", "landed"] {
         if when == "landed" {
           _ = await ctx.poll(timeout: 0.6) {
             (try? look()).map { !zip($0.corners, before.corners).allSatisfy(near) || !near($0.middle, before.middle) } ?? false
           }
         }
-        let now = try look()
+        let now = when == "as it lands" ? lands : try look()
         ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
                    "a direct switch to a New Page, \(when): rounded, in its color (\(now.corners), \(now.middle))")
       }
