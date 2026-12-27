@@ -332,6 +332,10 @@ final class WebKitExtensionHost: NSObject {
         }
         try controller.load(context)
         loaded[source.id] = (source, context, folder)
+        // Its content scripts are on the open pages from here and can send at once: each page gets its stand-in now, not
+        // once the rest of this sync's loads are done (their waits let a page's first message in first, and a message from
+        // a page with no stand-in is refused).
+        for page in pages { bridge.serve(page, extensions: applicable(to: page)) }
         // The site pauses Dew held for it last time: its list stays off their pages from the first navigation on, before
         // its relay's first state (WebKit's rules have only those compiled in, `compiledPauses`).
         if let keys = Self.readHeldPauses(compiledPausesFile(source.id)), !keys.isEmpty {
