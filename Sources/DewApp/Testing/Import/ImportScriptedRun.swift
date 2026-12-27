@@ -10,7 +10,7 @@ import DewCore
 /// passwords — and, with `--ui-import-browser-quit`, quits. For checking every browser's import on a real Mac into a
 /// throwaway profile. `--ui-import-browser-no-prompt` stops at the first macOS prompt instead of bringing it up (and
 /// leaves out the Keychain kinds), for unattended runs; `--ui-import-browser-open-only` only opens the import (and counts);
-/// `--ui-import-browser-profile=<folder>` imports that profile ("Default", "Profile 1") instead of the last used one.
+/// `--ui-import-browser-profile=<folder>` imports that profile ("Default", "Profile 1") instead of all listed profiles.
 /// Extensions come over only when the spec names them (`chrome:extensions`): they install for real, and the report says
 /// how each one went (by store id) once all were tried, or after 5 minutes, with the list's picture
 /// (`extensions-list.png`). `--ui-import-browser-home=<dir>` reads the browser's data under that home instead of this
@@ -56,9 +56,9 @@ enum ImportScriptedRun {
         try? await Task.sleep(nanoseconds: 300_000_000)
         _ = await wait(seconds: 60) { !flow.scanning }
       }
-      report["profile"] = flow.profile?.directory.lastPathComponent
-      report["scan"] = scanReport(flow.scan)
       if openOnly {
+        report["profile"] = flow.profile?.directory.lastPathComponent
+        report["scan"] = scanReport(flow.scan)
         if let extensions = importer.commands.extensions {
           report["unpackedRecorded"] = extensions.unpackedRecord.entries.count
           report["unpackedPageOpen"] = app.library.workspaces.contains { $0.tabs.contains { $0.dewPage == .unpackedExtensions } }
@@ -69,11 +69,27 @@ enum ImportScriptedRun {
         return
       }
       importer.startImport(flow)
+      // A folder grant can finish the profile count after the first click. Answer only this
+      // run's picker. Without a folder the script keeps the browser's full initial selection.
       let done = await wait(seconds: 30 * 60) {
-        flow.stage != .importing && flow.access != .checking
+        if flow.stage == .profiles {
+          guard importer.isShowingFlow(flow), let pending = flow.pendingProfileTypes else { return true }
+          if let profileFolder {
+            guard let profile = flow.profiles.first(where: { $0.directory.lastPathComponent == profileFolder }) else { return true }
+            importer.selectProfile(profile, in: flow)
+          } else {
+            flow.confirmProfiles()
+          }
+          importer.startImport(flow, types: pending)
+          return flow.stage == .profiles
+        }
+        return flow.stage != .importing && flow.access != .checking
           && (flow.summary != nil || flow.problem != nil || flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess)
       }
-      report["finished"] = done
+      if flow.stage == .profiles { report["stoppedAt"] = "profile" }
+      report["profile"] = flow.profile?.directory.lastPathComponent
+      report["scan"] = scanReport(flow.scan)
+      report["finished"] = done && flow.stage != .profiles
       report["seconds"] = (Date().timeIntervalSince(started) * 10).rounded() / 10
       report["prompts"] = flow.promptLog.map(\.rawValue)
       report["accessAfter"] = String(describing: flow.access)

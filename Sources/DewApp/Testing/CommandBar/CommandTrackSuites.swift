@@ -3152,6 +3152,72 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("import: scripted Chrome profiles and closing the modal during the count", timeout: 60,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        _ = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        ctx.givingBackEmptyHome(app: app)
+        let protects = ImportBrowser.macOSProtectsBrowserData
+        ImportBrowser.macOSProtectsBrowserData = true
+        ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
+        let home = try FixtureChromeHome.make()
+        let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        try FixtureChromeHome.addWorkProfile(to: chrome)
+        let originalLocator = importer.locator
+        let originalAuthorize = importer.authorizeFolder
+        let profilesBefore = Set(app.library.profiles.map(\.id))
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.treatsFixtureHomeAsProtected = true
+        importer.authorizeFolder = { folder, _ in
+          guard folder.standardizedFileURL.path == chrome.standardizedFileURL.path else { return false }
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+          return true
+        }
+        ctx.onCleanup {
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.authorizeFolder = originalAuthorize
+          importer.treatsFixtureHomeAsProtected = false
+          for profile in app.library.profiles where !profilesBefore.contains(profile.id) { app.library.removeProfile(profile.id) }
+          try? FileManager.default.removeItem(at: home)
+        }
+        importer.presentImport(browser: .chrome)
+        try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+        let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+        // No suspension between starting a fresh count and closing its window.
+        importer.select(.chrome, in: flow, checksAccess: false)
+        flow.access = .ready
+        flow.selectedTypes = [.bookmarks]
+        importer.startImport(flow)
+        importer.dismiss()
+        try await ctx.waitUntil("count settled") { flow.stage != .importing }
+        ctx.expectEqual(flow.problem?.kind, .cancelled, "closed while counting stops before profile review")
+        ctx.expect(flow.summary == nil && flow.stage != .profiles, "no hidden picker and no read")
+        try await ctx.waitUntil("closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
+
+        let file = home.appendingPathComponent("browser-import-report.json")
+        for folder in ["Profile 1", nil] as [String?] {
+          if folder != nil {
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+          }
+          ImportScriptedRun.run(spec: "chrome:bookmarks", importer: importer, app: app, reportDirectory: home,
+                                noPrompt: false, profileFolder: folder, quitWhenDone: false)
+          try await ctx.waitUntil("script reported without a manual choice", timeout: 15) { FileManager.default.fileExists(atPath: file.path) }
+          let report = try ctx.unwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any], "report")
+          ctx.expectEqual(report["finished"] as? Bool, true, "script finished")
+          let summary = try ctx.unwrap(report["summary"] as? [String: Any], "script summary")
+          ctx.expectEqual(summary["bookmarks"] as? Int, folder == nil ? 3 : 2, "new bookmarks after each choice")
+          if let folder { ctx.expectEqual(report["profile"] as? String, folder, "folder picked after access") }
+          ctx.expectEqual(app.library.isShelved(URL(string: "https://tracker.example.com/")!), folder == nil, "Personal only in the full import")
+          ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!), "Work saved")
+          try FileManager.default.removeItem(at: file)
+          try await ctx.waitUntil("script closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
+        }
+      }
+
       s.test("import: Chrome's data kept by macOS, two profiles → Authorize on its folder, choose Personal only, no System Settings; again, counted on the pick with no panel", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()

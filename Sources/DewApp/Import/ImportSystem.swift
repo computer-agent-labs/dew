@@ -1043,6 +1043,10 @@ final class ImportSystem {
         flow.cancelFlag = nil
         if cancel.isCancelled || !flow.showsProfiles {
           flow.stage = .confirm
+        } else if self?.isLive(flow) != true {
+          flow.stage = .confirm
+          flow.problem = ImportProblem(kind: .cancelled, kinds: Array(types), message: "Import canceled. Nothing was imported.")
+          self?.showStopped(browser: browser, reason: "Choose which profiles to import first.")
         } else {
           flow.requestProfiles(toImport: types)
         }
