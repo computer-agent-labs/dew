@@ -59,6 +59,8 @@ public struct DewSnapshot: Equatable, Sendable {
     /// (DewSnapshot+Rows.swift).
     public var places: [Place] = []
     public var glued = false
+    /// The first item of a table's row that no head can speak for: it starts a line.
+    public var startsRow = false
     /// In what the page says to the person now (an alert, a status): stays when a menu is folded.
     public var held = false
     public var leadsOn = false
@@ -135,6 +137,7 @@ public struct DewSnapshot: Equatable, Sendable {
       out.notice = item["n"] as? Bool == true
       out.places = (item["g"] as? [[NSNumber]] ?? []).compactMap { $0.count == 3 ? Place(group: $0[0].intValue, row: $0[1].intValue, column: $0[2].intValue) : nil }
       out.glued = int(item["j"]) == 1
+      out.startsRow = int(item["s"]) == 1
       out.held = int(item["w"]) == 1
       out.clipped = int(item["x"]) ?? 0
       out.valueClipped = int(item["vx"]) ?? 0
@@ -160,8 +163,10 @@ public struct DewSnapshot: Equatable, Sendable {
     textsLost = int(json["lost"]) ?? 0
     closedBoxes = int(json["closed"]) ?? 0
     groups = (json["groups"] as? [[String: Any]] ?? []).map { group in
-      let heads = (group["heads"] as? [[Any]] ?? []).compactMap { pair in int(pair.first).flatMap { column in (pair.last as? String).map { (column, $0) } } }
-      return RowGroup(total: int(group["of"]) ?? 0, headings: Dictionary(heads, uniquingKeysWith: { first, _ in first }))
+      let heads = (group["heads"] as? [[Any]] ?? []).compactMap { pair in int(pair.first).flatMap { cell in (pair.last as? String).map { (cell, $0) } } }
+      let cells = (group["cells"] as? [[NSNumber]] ?? []).compactMap { $0.count == 2 ? ($0[0].intValue, $0[1].intValue) : nil }
+      return RowGroup(total: int(group["of"]) ?? 0, headings: Dictionary(heads, uniquingKeysWith: { first, _ in first }),
+                      cells: Dictionary(cells, uniquingKeysWith: { first, _ in first }), lostFrom: int(group["lost"]))
     }
   }
 

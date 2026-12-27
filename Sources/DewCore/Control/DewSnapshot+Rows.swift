@@ -4,7 +4,9 @@ import Foundation
 /// over and over is said once.
 ///
 /// - Rows of one shape (a table's rows, a shop's cards, a mailbox) are lines of cells under one head, by the row and
-///   column the page itself puts each item in (`Place`), so an empty cell shows as one.
+///   column the page itself puts each item in (`Place`), so an empty cell shows as one. Only where every value is known
+///   to belong to its column: what can't be told apart in every row stays together in one cell, and a table's row that
+///   doesn't fit its grid is lines (`rowPlaces`). A value under another's heading is worse than a longer read.
 /// - What every row's cell shares is in the head: a button's name, the start of the addresses, words said in another
 ///   cell already (`Column`). Everything taken out can be put back exactly (`DewSnapshotText`).
 /// - Words and links on one line of the page are on one line.
@@ -22,17 +24,23 @@ extension DewSnapshot {
     public init(group: Int, row: Int, column: Int) { self.group = group; self.row = row; self.column = column }
   }
 
-  /// Rows of one shape: how many the page says there are in all (0: it doesn't), and its columns' headings.
+  /// Rows of one shape: how many the page says there are in all (0: it doesn't), which of a table's cells each column's
+  /// items are in (none: a column is a cell of its own), the heading over each cell, and the first row whose words aren't
+  /// all listed (`textsLost`).
   public struct RowGroup: Equatable, Sendable {
     public var total: Int
     public var headings: [Int: String]
-    public init(total: Int = 0, headings: [Int: String] = [:]) { self.total = total; self.headings = headings }
+    public var cells: [Int: Int]
+    public var lostFrom: Int?
+    public init(total: Int = 0, headings: [Int: String] = [:], cells: [Int: Int] = [:], lostFrom: Int? = nil) {
+      self.total = total; self.headings = headings; self.cells = cells; self.lostFrom = lostFrom
+    }
   }
 
   /// What a snapshot's text may leave to another read: a menu's many links, or nothing.
   public enum Folding: Equatable, Sendable { case menus, nothing }
 
-  static let rowsLeast = 3
+  public static let rowsLeast = 3
   static let foldedLinksLeast = 13
   static let columnsMost = 24
 
@@ -167,7 +175,9 @@ extension DewSnapshot {
         }
         let text = DewSnapshot.line(items[at])
         // On one line of the page, or a few words after a few words: on one line here.
-        let short = items[at].kind == .text && items[at].name.count <= 40 && !items[at].notice
+        // Not across rows: their words would run together.
+        let short = items[at].kind == .text && items[at].name.count <= 40 && !items[at].notice && !items[at].startsRow
+          && out.last?.items.last.map { $0.places.map(\.row) == items[at].places.map(\.row) } ?? true
         if items[at].glued || short && (out.last?.items.allSatisfy { $0.kind == .text && $0.name.count <= 40 && !$0.notice } ?? false), ended == at - 1, let before = out.last?.items.last, before.depth == items[at].depth, before.options == nil,
            [.control, .text].contains(before.kind), [.control, .text].contains(items[at].kind), out[out.count - 1].text.count + text.count < (items[at].glued ? 400 : 160) {
           out[out.count - 1].text += " " + text
@@ -213,19 +223,23 @@ extension DewSnapshot {
       var rows: [(row: Int, items: [(column: Int, item: Item)])] = [], heading: [Item] = [], titles: [Item] = []
       for item in items {
         guard let place = item.places.first(where: { $0.group == group }) else { return nil }
-        if place.row < 0 { if item.kind == .control { heading.append(item) } else { titles.append(item) }; continue }
+        if place.row < 0 { if item.kind == .control || place.row < -1 { heading.append(item) } else { titles.append(item) }; continue }
         if rows.last?.row != place.row { rows.append((place.row, [])) }
         rows[rows.count - 1].items.append((place.column, item))
       }
       guard rows.count >= DewSnapshot.rowsLeast, !rows.contains(where: { Self.isProse($0.items.map(\.item)) }) else { return nil }
 
-      // Several items in one place of a row (five boxes to tick) are a column each where most rows have as many.
+      // What's in one place of a row (a cell's name and note, five boxes to tick) is a column each only when every row
+      // that has any of it has the same: with one missing, which one can't be told, and the row would slide left. Else
+      // it's one cell, as is a cell with one thing in each row, whatever it is there.
       struct Key: Hashable { var column: Int, nth: Int }
       let counts = rows.map { row in row.items.reduce(into: [Int: Int]()) { $0[$1.column, default: 0] += 1 } }
-      var apart: Set<Int> = []
-      for column in Set(counts.flatMap(\.keys)) {
-        let here = counts.compactMap { $0[column] }, most = here.max() ?? 0
-        if most <= 12, here.filter({ $0 == most }).count * 5 >= here.count * 4 { apart.insert(column) }
+      func cellOf(_ column: Int) -> Int { said.cells.isEmpty ? column : said.cells[column] ?? -1 - column }
+      var apart: Set<Int> = [], home: [Int: Int] = [:]
+      for (_, columns) in Dictionary(grouping: Set(counts.flatMap(\.keys)), by: { said.cells[$0] ?? -1 - $0 }) {
+        let here = counts.map { row in row.filter { columns.contains($0.key) } }.filter { !$0.isEmpty }
+        let one = columns.count > 1 && here.allSatisfy { $0.values.reduce(0, +) == 1 }
+        if !one, here.allSatisfy({ $0 == here[0] }), here[0].values.max()! <= 12 { apart.formUnion(columns) } else { for column in columns { home[column] = columns.min()! } }
       }
       var order: [Key] = []
       let keyed = rows.map { row in
@@ -233,7 +247,7 @@ extension DewSnapshot {
         return row.items.map { entry -> (key: Key, item: Item) in
           let nth = apart.contains(entry.column) ? seen[entry.column, default: 0] : 0
           seen[entry.column, default: 0] += 1
-          return (Key(column: entry.column, nth: nth), entry.item)
+          return (Key(column: home[entry.column] ?? entry.column, nth: nth), entry.item)
         }
       }
       // Columns in the order a row has them: a new one goes after the one before it there.
@@ -244,12 +258,14 @@ extension DewSnapshot {
           before = key
         }
       }
+      // A table's cells are in its own order, blank ones or not.
+      if !said.cells.isEmpty { order = order.enumerated().sorted { (cellOf($0.element.column), $0.offset) < (cellOf($1.element.column), $1.offset) }.map(\.element) }
       let place = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
       // Read across, a row says its words in the page's order; else it isn't one for a table (prose with links in it).
       for row in keyed where zip(row, row.dropFirst()).contains(where: { place[$0.key]! > place[$1.key]! }) { return nil }
       guard order.count <= DewSnapshot.columnsMost || !said.headings.isEmpty else { return nil }
       var columns = order.map { key in
-        Column(cells: keyed.map { row in row.filter { $0.key == key }.map(\.item) }, label: key.nth == 0 ? said.headings[key.column] : nil)
+        Column(cells: keyed.map { row in row.filter { $0.key == key }.map(\.item) }, label: key.nth == 0 ? said.headings[cellOf(key.column)] : nil)
       }
       Column.settle(&columns)
       for column in columns where column.everywhere == nil { signs.formUnion(column.signs) }
@@ -261,13 +277,15 @@ extension DewSnapshot {
       guard filled * 2 >= shown.count * rows.count || !said.headings.isEmpty else { return nil }
       // `{2}` in a head is the words of the head's second column.
       let numbers = Dictionary(uniqueKeysWithValues: columns.indices.filter { columns[$0].everywhere == nil }.enumerated().map { ($1, $0 + 1) })
-      let blank = said.headings.filter { heading in !order.contains { $0.column == heading.key } }.sorted { $0.key < $1.key }.map(\.value)
+      let blank = said.headings.filter { heading in !order.contains { cellOf($0.column) == heading.key } }.sorted { $0.key < $1.key }.map(\.value)
       var head = shown.map { $0.head(numbers) }.joined(separator: " | ")
       if !everywhere.isEmpty {
         let same = everywhere.map { column in (column.label.map { DewSnapshot.quote($0) + " " } ?? "") + (column.everywhere ?? "") }
         head += "; each has " + same.joined(separator: ", ")
       }
-      if !blank.isEmpty { head += "; nothing under " + blank.map(DewSnapshot.quote).joined(separator: ", ") }
+      if let from = said.lostFrom, let first = rows.firstIndex(where: { $0.row >= from }) {
+        head += "; words from row \(first + 1) on aren't listed"
+      } else if !blank.isEmpty { head += "; nothing under " + blank.map(DewSnapshot.quote).joined(separator: ", ") }
       let depth = items.first?.depth ?? 0, indent = Self.indent(depth), of = said.total > rows.count + 1 ? " here of \(said.total)" : ""
       rowsMade += 1
       var lines: [Line] = []

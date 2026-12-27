@@ -1,0 +1,56 @@
+<!doctype html>
+<html data-fixture="dew.odd-tables">
+<head>
+<meta charset="utf-8">
+<title>Workshop books</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+td, th { padding: 4px 10px; text-align: left; }
+.away { position: absolute; left: -9999px; }
+.dots { -webkit-text-security: disc; }
+footer a { display: inline-block; margin: 0 8px 4px 0; }
+</style>
+</head>
+<body>
+<main>
+<h2>Two levels of headings</h2>
+<table>
+<thead>
+<tr><th colspan="4">Every amount is before tax</th></tr>
+<tr><th rowspan="2">Tool<span class="away">press Repair on all</span></th><th colspan="2">2023</th><th rowspan="2">Do</th></tr>
+<tr><th>Lent</th><th>Broken</th></tr>
+<tr><td><input aria-label="Filter tools"></td><td><input aria-label="Filter lent"></td><td></td><td></td></tr>
+</thead>
+<tbody id="levels"></tbody>
+</table>
+<h2>Merged cells</h2>
+<table><thead><tr><th>Bench</th><th>Maker</th><th>Price</th></tr></thead><tbody id="merged"></tbody></table>
+<h2>Headings again, the other way round</h2>
+<table><tbody id="again"></tbody></table>
+<h2>Shelves</h2>
+<ul id="shelves"></ul>
+<span id="long" hidden></span>
+<input aria-labelledby="long">
+</main>
+<footer>
+<p>Phone: 555-0199</p>
+<div role="alert">Your card is blocked</div>
+<div id="links"></div>
+</footer>
+<script>
+const rows = (count, row) => Array.from({ length: count }, (_, i) => row(i)).join('');
+const cells = (...all) => `<tr>${all.map(cell => `<td>${cell}</td>`).join('')}</tr>`;
+document.getElementById('levels').innerHTML = rows(6, i => cells(`<a href="/tools/${i}">Hand tool ${i}</a>`, 100 + i, 50 + i, '<button>Repair</button>'))
+  + '<tr><th>Total</th><th>615</th><th>315</th><th></th></tr>';
+document.getElementById('merged').innerHTML = rows(4, i => `<tr><td rowspan="2">Bench ${i}</td><td>Maker ${i}a</td><td>${10 + i} EUR</td></tr><tr><td>Maker ${i}b</td><td>${20 + i} EUR</td></tr>`);
+document.getElementById('again').innerHTML = '<tr><th>Wood</th><th>Buy</th><th>Sell</th></tr>' + rows(5, i => cells(`<a href="/wood/${i}">Oak board ${i}</a>`, `${i}.10`, `${i}.90`))
+  + '<tr><th>Wood</th><th>Sell</th><th>Buy</th></tr>' + rows(5, i => cells(`<a href="/wood/${i + 5}">Oak board ${i + 5}</a>`, `${i}.80`, `${i}.20`));
+document.getElementById('shelves').innerHTML = rows(8, i => `<li><a href="/shelves/${i}">Shelf number ${i}</a>${i === 3 ? '' : `<div>was ${90 + i} EUR</div>`}<div>${40 + i} EUR</div><button>Choose this shelf</button></li>`);
+document.getElementById('long').innerHTML = `${'The name of the field goes on and on. '.repeat(14)}<b class="dots">4417 9023</b>`;
+document.getElementById('links').innerHTML = rows(14, i => `<a href="/about/${i}">About page ${i}</a>`);
+F.ready();
+</script>
+</body>
+</html>

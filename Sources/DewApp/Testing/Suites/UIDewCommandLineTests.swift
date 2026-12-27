@@ -1153,6 +1153,42 @@ extension UISuites {
       ctx.expect(gone.status == 1 && gone.stderr.contains("isn't on the page now"), "a ref that isn't there", gone.stderr)
     }
 
+    s.test("dew cli: a whole page's odd tables: a value is under a heading only where the page puts it there (two levels, a filter row, a note, headings again lower down), merged cells stay lines, a missing price shifts nothing, and a folded footer keeps its alert",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewTextArgs, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewTextArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew odd tables")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/odd-tables.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let whole = (await dew("snapshot", "--all")).stdout
+      _ = ctx.attach(Data(whole.utf8), name: "odd-tables.txt")
+      let lines = whole.components(separatedBy: "\n").map { $0.replacing(/@\d+/, with: "@").trimmingCharacters(in: .whitespaces) }
+
+      let said: [(what: String, line: String)] = [
+        ("a note over the headings is said, and is none", #""Every amount is before tax" @ textbox "Filter tools" = "" @ textbox "Filter lent" = """#),
+        ("two levels are one heading, without the words off the page", #"6 rows: "Tool" link "Hand tool {}" → /tools/* | "2023 Lent" | "2023 Broken" | "Do" button "Repair""#),
+        ("each value under its own", "@ 4 → 4 | 104 | 54 | @"),
+        ("a total made of headings is a line", #""Total" "615" "315""#),
+        ("merged cells: lines", #""Bench 2" "Maker 2a" "12 EUR""#),
+        ("a row under a merged cell starts its own", #""Maker 2b" "22 EUR""#),
+        ("the first headings", #"5 rows: "Wood" link "Oak board {}" → /wood/* | "Buy" | "Sell""#),
+        ("the same ones the other way round", #"5 rows: "Wood" link "Oak board {}" → /wood/* | "Sell" | "Buy""#),
+        ("two prices in a place", #"@ 2 → 2 | "was 92 EUR" "42 EUR" | @"#),
+        ("one where the other is missing", #"@ 3 → 3 | "43 EUR" | @"#),
+        ("the footer's alert", #""Your card is blocked""#),
+      ]
+      for (what, line) in said { ctx.expect(lines.contains(line), what, "no line \(line) in:\n\(whole)") }
+      ctx.expect(!whole.contains("nothing under"), "no column is called empty", whole)
+      ctx.expect(!whole.contains("press Repair on all"), "words off the page aren't said", whole)
+      ctx.expect(whole.contains("14 links and 1 text folded"), "the footer's other words are counted", whole)
+      let full = (await dew("snapshot", "--full", "--max-chars", "40000")).stdout
+      ctx.expect(!whole.contains("4417") && !full.contains("4417"), "masked words far into a hidden label stay masked", full)
+    }
+
     s.test("dew cli: snapshot gives ordinary paragraphs, headings, links and notes to their last word, marks what it cuts and by how much, and --full has every word but the masked ones",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

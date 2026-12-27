@@ -113,6 +113,54 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertTrue(said.contains(#"nothing under "Tags""#), said)
   }
 
+  /// What a table's cell holds has its own column only where every row has the same there; a row with less keeps what it
+  /// has together, so nothing slides under another's place.
+  func testAMissingItemNeverShiftsItsRow() {
+    let plans = [["$11", "$12", "$13"], ["$21", "$22", "$23"], ["$31", "$33"], ["$41", "$42", "$43"], ["$51", "$52", "$53"]]
+    let items = plans.enumerated().flatMap { row, prices in
+      ([text("Plan number \(row)")] + prices.map { text($0) } + [button(10 + row, "Choose this plan now")]).enumerated().map { nth, item in
+        var item = item
+        item.places = [.init(group: 0, row: row, column: nth == 0 ? 0 : nth <= prices.count ? 1 : 2)]
+        return item
+      }
+    }
+    let said = snapshot(items, groups: [.init()]).text(maxChars: 100_000).text
+    XCTAssertTrue(said.contains(#" | "$31" "$33" | @12"#), "one cell, its own words: \(said)")
+    XCTAssertFalse(said.contains("$31 | $33"), "never a column each: \(said)")
+  }
+
+  /// One cell of a table is words in one row and a link in another: still one column, under one heading. A heading over
+  /// something in every row isn't said to have nothing under it.
+  func testATablesCellIsOneColumnWhateverItHolds() {
+    let items = (0..<6).flatMap { row -> [Item] in
+      var cells = [link(10 + row * 2, "Order number \(row)", "/orders/\(row)"), row % 2 == 0 ? text("Kim \(row)") : link(40 + row, "Kim \(row)", "/people/\(row)"),
+                   button(11 + row * 2, "Refund this order")]
+      for (index, column) in [3, row % 2 == 0 ? 0 : 4, 5].enumerated() { cells[index].places = [.init(group: 0, row: row, column: column)] }
+      return cells
+    }
+    let group = DewSnapshot.RowGroup(headings: [0: "Ref", 1: "Owner", 2: "Do", 3: "Tags"], cells: [3: 0, 0: 1, 4: 1, 5: 2])
+    let said = snapshot(items, groups: [group]).text(maxChars: 100_000).text
+    XCTAssertEqual(said.components(separatedBy: "\"Owner\"").count, 2, said)
+    XCTAssertTrue(said.contains(#"; nothing under "Tags""#) && !said.contains(#"nothing under "Ref""#), said)
+    XCTAssertTrue(said.contains(#"| "Kim 2" |"#) && said.contains(#"| @43 link "Kim 3" → /people/3 |"#), said)
+  }
+
+  /// Rows said as lines, not a table: a line for each at least, never two rows' words on one.
+  func testRowsWhoseWordsArentListedSaySo() {
+    // The page has more words than are listed: from there on, a blank cell isn't an empty one.
+    let rows: [[Item?]] = (0..<8).map { [link($0 + 1, "Order number \($0)", "/order/\($0)"), $0 < 4 ? text("\($0) EUR") : nil] }
+    let group = DewSnapshot.RowGroup(headings: [0: "Order", 1: "Amount", 2: "Owner"], lostFrom: 4)
+    let said = snapshot(placed(rows), groups: [group]).text(maxChars: 40_000).text
+    XCTAssertTrue(said.contains(#"| "Amount"; words from row 5 on aren't listed"#), said)
+    XCTAssertFalse(said.contains("nothing under"), said)
+  }
+
+  func testRowsThatStayLinesDontRunTogether() {
+    var items = ["Region 0", "Seller 0a", "10 EUR", "Seller 0b", "20 EUR"].map { text($0) }
+    items[3].startsRow = true
+    XCTAssertEqual(body(snapshot(items).text(maxChars: 100_000).text), [#"  "Region 0" "Seller 0a" "10 EUR""#, #"  "Seller 0b" "20 EUR""#])
+  }
+
   // MARK: Menus
 
   func menuPage(links: Int = 20) -> [Item] {

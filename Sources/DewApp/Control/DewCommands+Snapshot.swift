@@ -687,7 +687,7 @@ extension DewCommands {
         return { name: t, x, rd: t === short ? undefined : short };
       };
       const addText = (name, d, n, el, rows, cut) => {
-        if (texts >= MAX_TEXTS) { lost++; return; }
+        if (texts >= MAX_TEXTS) { lost++; losing(rows); return; }
         texts++;
         push({ k: 't', d, name, n: n || undefined, x: cut || undefined }, el, rows);
       };
@@ -708,7 +708,13 @@ extension DewCommands {
         const all = kids(node), rowOf = c.mode === 0 ? rowsIn(node, all, c) : null;
         for (const k of all) {
           const row = rowOf && k.nodeType === 1 ? rowOf(k) : null;
-          if (row) { flush(); visit(k, { ...c, rows: [...c.rows.slice(-3), row] }); flush(); }
+          if (row) {
+            flush();
+            startsRow = !!row.table && !(row.r >= 0);
+            visit(k, row.g === undefined ? c : { ...c, rows: [...c.rows.slice(-3), row] });
+            flush();
+            startsRow = false;
+          }
           else if (k.nodeType === 1) visit(k, c);
           else if (k.nodeType === 3 && c.mode === 0 && c.textShows) {
             const data = c.masked && /\S/.test(k.data) ? '••••' : k.data;
