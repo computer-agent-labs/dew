@@ -3168,6 +3168,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalLocator = importer.locator
         let originalAuthorize = importer.authorizeFolder
         let profilesBefore = Set(app.library.profiles.map(\.id))
+        let shelvesBefore = Set(app.library.shelfItems.keys)
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.treatsFixtureHomeAsProtected = true
         importer.authorizeFolder = { folder, _ in
@@ -3181,6 +3182,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.locator = originalLocator
           importer.authorizeFolder = originalAuthorize
           importer.treatsFixtureHomeAsProtected = false
+          // Bookmark shelves are shared across profiles and outlive the fixture workspaces.
+          _ = app.library.removeShelfItems(app.library.shelfItems.keys.filter { !shelvesBefore.contains($0) })
           for profile in app.library.profiles where !profilesBefore.contains(profile.id) { app.library.removeProfile(profile.id) }
           try? FileManager.default.removeItem(at: home)
         }
