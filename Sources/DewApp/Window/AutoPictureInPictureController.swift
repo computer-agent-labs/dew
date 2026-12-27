@@ -125,6 +125,7 @@ final class AutoPictureInPictureController {
   }
 
   func start() {
+    activationHandled = NSApp.isActive
     let runtime = services.runtime
     let previous = runtime.onVisibleTabsChanged
     runtime.onVisibleTabsChanged = { [weak self] tabs in
@@ -244,6 +245,7 @@ final class AutoPictureInPictureController {
   /// Another app came forward: a look now (a window no longer seen at all), and with the windows on screen as that app's
   /// come up (`switchReads`), until no video that could float is in sight.
   private func wentToTheBack() {
+    activationHandled = false
     if let pending = closeInBack {
       closeInBack = nil
       pending.close()
@@ -387,9 +389,15 @@ final class AutoPictureInPictureController {
   /// The person is in Dew: it's the active app, and not only through a click on a floating video. A float that is a
   /// non-activating panel (Chromium patch 0098) takes the keyboard on a click with another app still in front, and
   /// `NSApp.isActive` reads true then with no activation to tell it by: that is still out of sight.
+  ///
+  /// Nor before the activation is handled here (`cameToTheFront`): `NSApp.isActive` and the frontmost app can read Dew a
+  /// moment before AppKit posts it, and another notification handled in between (the other app's window gone) would
+  /// read a click on the float, with the other app then leaving, as coming back, and close the float.
   private var personInDew: Bool {
-    NSApp.isActive && !activeThroughFloat && !(Self.isFloat(NSApp.keyWindow) && !MiniWindowRegistry.inFront)
+    NSApp.isActive && activationHandled && !activeThroughFloat && !(Self.isFloat(NSApp.keyWindow) && !MiniWindowRegistry.inFront)
   }
+  /// Dew's latest activation reached `cameToTheFront`, and no resignation (`wentToTheBack`) since.
+  private var activationHandled = false
 
   /// Chromium's floating video window (Picture in Picture), one of Dew's own windows.
   static func isFloat(_ window: NSWindow?) -> Bool {
@@ -398,6 +406,7 @@ final class AutoPictureInPictureController {
   }
 
   private func cameToTheFront() {
+    activationHandled = true
     // Made active by a click on the float: still in the back. A click or key elsewhere in Dew, ⌘-Tab or the Dock (every
     // window forward), or a link, is coming back, even when the float had the keyboard last. With no click or key to go
     // by (`open -a`, a launcher), the float having the keyboard decides.
