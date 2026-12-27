@@ -217,6 +217,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var cookieRestores = Set<String>()
   @ObservationIgnored private var cookiePreferenceVersion = 0
   @ObservationIgnored private var doorbell: ConvexDoorbell?
+  /// A pull has said whether there is a doorbell, since live sync started.
+  @ObservationIgnored private var doorbellAsked = false
   /// Visits waiting to go up (the next push sends them).
   @ObservationIgnored private var visitsPending = true
   /// Visits or cleared ranges taken in since the last apply (the app updates or reloads history views).
@@ -475,6 +477,7 @@ public final class LiveSyncService: LiveSyncTap {
     cookieWrittenAt = [:]
     doorbell?.stop()
     doorbell = nil
+    doorbellAsked = false
     isDoorbellConnected = false
     // Not answered: the join asks again when live sync next runs for this data.
     joinAnswer = nil
@@ -1606,8 +1609,8 @@ public final class LiveSyncService: LiveSyncTap {
       }
       if needsHistoryKey {
         let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
-        ringable(pulled.doorbell, token: token)
         guard same() else { return }
+        ringable(pulled.doorbell, token: token)
       }
       if needsHistoryKey {
         try await askWhileJoining(token: token, same: same)
@@ -1737,9 +1740,11 @@ public final class LiveSyncService: LiveSyncTap {
       noteEverything()
     }
     if await sealHistoryIfDue() { schedulePush(urgent: true) }
-    if !pushed {
+    // Only a pull names the doorbell: a launch whose first sync had something to send would hear nothing until the poll.
+    if !pushed || (usesDoorbell && !doorbellAsked) {
       let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
-      ringable(pulled.doorbell, token: token)
+      // Sync turned off and on again during the pull: the new start asks for itself.
+      if same() { ringable(pulled.doorbell, token: token) }
     }
     // Without the account's key, this Mac asks the account's other Macs for it by itself, at most once an hour (then Ask).
     // iCloud Keychain's copy first, as a join does: this sync may be the one that found the account sealed.
@@ -3783,6 +3788,7 @@ public final class LiveSyncService: LiveSyncTap {
   // MARK: Doorbell and polling
 
   private func ringable(_ info: DewAPIClient.LivePage.Doorbell?, token: String) {
+    doorbellAsked = true
     guard usesDoorbell, doorbell == nil, let info else { return }
     let bell = ConvexDoorbell(deployment: info.url, query: info.query, token: token)
     bell.onRing = { [weak self] ring in self?.heard(ring) }

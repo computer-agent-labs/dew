@@ -667,6 +667,36 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     bells.drop()
     XCTAssertFalse(a.live.isDoorbellConnected)
     XCTAssertFalse(a.live.pollRests, "the doorbell dropped: it polls")
+
+    // A change still waiting at a quit goes up first at the next launch.
+    await a.live.syncNow()
+    Fixture.workspace("Goes up first", in: a.library)
+    a.session.flush()
+    try await a.settle()
+    XCTAssertTrue(a.live.state.hasPending)
+    try await a.relaunch()
+    XCTAssertFalse(a.live.state.hasPending, "gone up with the launch's sync")
+    XCTAssertEqual(bells.listening, 1, "a launch with something to send listens too")
+
+    // Sync turned off and on again while a pull is on its way: that pull's end says nothing for the new start.
+    @MainActor final class Held { var letGo: CheckedContinuation<Void, Never>? }
+    let held = Held()
+    server.beforePull = { await Task { @MainActor in await withCheckedContinuation { held.letGo = $0 } }.value }
+    let cut = Task { await a.live.syncNow() }
+    await untilDone({ held.letGo != nil }, "the pull starts")
+    server.beforePull = nil
+    a.sync.setAutoSync([], showNotification: false)
+    a.live.refresh()
+    XCTAssertEqual(bells.listening, 0, "off: it listens no more")
+    Fixture.workspace("Made while off", in: a.library)
+    a.sync.setAutoSync([.session, .cookies], showNotification: false)
+    a.live.refresh()
+    await untilDone({ a.live.state.hasPending }, "the new start has something to send")
+    held.letGo?.resume()
+    await cut.value
+    try await a.settle()
+    XCTAssertFalse(a.live.state.hasPending, "gone up with the new start's sync")
+    XCTAssertEqual(bells.listening, 1, "on again with something to send, it listens too")
   }
 
   func testWhatOneMacMakesShowsOnTheOther() async throws {
