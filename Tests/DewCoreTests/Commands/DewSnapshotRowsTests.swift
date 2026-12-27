@@ -62,6 +62,12 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertTrue(rows[3].contains(" | $90.00 |  | @21"), "an empty one shows: \(rows[3])")
   }
 
+  func choice(_ ref: Int, _ options: [String]) -> Item {
+    var item = Item(kind: .control, depth: 1, ref: ref, role: "combobox", name: "Size \(ref)", value: options[0])
+    item.options = options.map { .init($0) }
+    return item
+  }
+
   /// Every ref, name and address comes back from the text exactly, whatever the head took out of the rows.
   func testEveryControlReadsBackFromTheText() {
     let nasty = ["a | b", "@9 button", "ends (disabled)", "goes → /evil", "is = \"x\"", "\"quoted\"", "{2} * {}", " spaced "]
@@ -86,6 +92,14 @@ final class DewSnapshotRowsTests: XCTestCase {
         sort.glued = true
         return [list, sort]
       }(), []),
+      ("choices before a link, the same ones in each row and each row's own",
+       placed((0..<6).map { i in [choice(800 + i * 4, ["Small", "Large"]), choice(801 + i * 4, ["Red \(i)", "Blue"]), link(802 + i * 4, "Shirt \(i)", "/shirts/\(i)"), button(803 + i * 4, "Buy")] }), [.init()]),
+      ("a choice and a link in one place", placed((0..<6).map { i in [text("Row \(i)"), i % 2 == 0 ? link(900 + i, "Why \(i)", "/why/\(i)") : choice(900 + i, ["Yes", "No"]), button(920 + i, "Save this answer"), link(940 + i, "Why we ask this", "/help/questions/why/\(i)")] }).flatMap { item -> [Item] in
+        guard item.options != nil, let ref = item.ref else { return [item] }
+        var more = link(ref + 50, "More \(ref)", "/more/\(ref)")
+        more.places = item.places
+        return [item, more]
+      }, [.init()]),
       ("addresses cut short", placed((0..<5).map { i in [link(600 + i, "Long \(i)", "/long/\(i)/aaaaaaaaaaaa…")] }), [.init()]),
     ]
     for (what, items, groups) in cases {

@@ -548,7 +548,7 @@ extension DewSnapshot {
       if sameValue, let value = item.value { text += " = " + DewSnapshot.quote(value) }
       if let url { text += " → " + Self.said(url, numbers, own: "*") }
       if sameStates, !item.states.isEmpty { text += " (" + item.states.joined(separator: ", ") + ")" }
-      if sameOptions, let options = item.options, !options.isEmpty || item.moreOptions > 0 { text += " options: " + DewSnapshot.optionsText(options, more: item.moreOptions) }
+      if sameOptions, let options = item.options, !options.isEmpty || item.moreOptions > 0 { text += " options: " + DewSnapshot.optionsText(options, more: item.moreOptions, inRow: true) }
       return text
     }
 
@@ -576,7 +576,7 @@ extension DewSnapshot {
       }
       if !sameStates, !item.states.isEmpty { text += " (" + item.states.joined(separator: ", ") + ")" }
       if item.ref == nil, let point = item.point, point.count == 2 { text += " at \(point[0]),\(point[1])" }
-      if !sameOptions, let options = item.options, !options.isEmpty || item.moreOptions > 0 { text += " options: " + DewSnapshot.optionsText(options, more: item.moreOptions) }
+      if !sameOptions, let options = item.options, !options.isEmpty || item.moreOptions > 0 { text += " options: " + DewSnapshot.optionsText(options, more: item.moreOptions, inRow: true) }
       return text
     }
 
@@ -589,7 +589,7 @@ extension DewSnapshot {
     }
 
     /// An item in a cell of several, or in a column of mixed ones: as on a line of its own.
-    static func whole(_ item: Item) -> String { DewSnapshot.line(item) }
+    static func whole(_ item: Item) -> String { DewSnapshot.line(item, inRow: true) }
 
     static func endsLikeStates(_ words: String) -> Bool {
       guard let open = words.lastIndex(of: "(") else { return true }

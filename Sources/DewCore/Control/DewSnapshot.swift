@@ -207,7 +207,9 @@ public struct DewSnapshot: Equatable, Sendable {
   static let moreEnd = " characters: --full)"
 
   /// One item, without its indentation.
-  public static func line(_ item: Item) -> String {
+  public static func line(_ item: Item) -> String { line(item, inRow: false) }
+
+  static func line(_ item: Item, inRow: Bool) -> String {
     switch item.kind {
     case .control:
       // No ref: in a frame Dew can read but not act in by ref (another site's, through the engine's page model).
@@ -218,7 +220,7 @@ public struct DewSnapshot: Equatable, Sendable {
       if !item.states.isEmpty { line += " (" + item.states.joined(separator: ", ") + ")" }
       if item.ref == nil, let point = item.point, point.count == 2 { line += " at \(point[0]),\(point[1])" }
       if let options = item.options, !options.isEmpty || item.moreOptions > 0 {
-        line += " options: " + optionsText(options, more: item.moreOptions)
+        line += " options: " + optionsText(options, more: item.moreOptions, inRow: inRow)
       }
       return line
     case .heading:
@@ -235,10 +237,11 @@ public struct DewSnapshot: Equatable, Sendable {
   }
 
   /// `"Small" | "Large" (disabled) | … and 12 more`: quoted, so an option's words can't pass for Dew's.
-  public static func optionsText(_ options: [Option], more: Int) -> String {
+  /// Commas in a row, whose cells the bars divide.
+  public static func optionsText(_ options: [Option], more: Int, inRow: Bool = false) -> String {
     var parts = options.map { quote($0.text) + ($0.disabled ? " (disabled)" : "") }
     if more > 0 { parts.append("… and \(more) more (dew select takes any of them by its text)") }
-    return parts.joined(separator: " | ")
+    return parts.joined(separator: inRow ? ", " : " | ")
   }
 
   /// What goes first when there's too much: what's off screen (with `--all`), then text, then headings, then controls,
