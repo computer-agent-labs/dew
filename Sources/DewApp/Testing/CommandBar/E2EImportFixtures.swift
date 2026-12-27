@@ -17,14 +17,14 @@ enum FixtureChromeHome {
   static let safeStoragePassword = "e2e-fixture-safe-storage"
   static let extensionID = "aaaabbbbccccddddeeeeffffgggghhhh"
 
-  static func addWorkProfile(to chrome: URL) throws {
+  static func addWorkProfile(to chrome: URL, bookmarkPath: String = "") throws {
     // A second profile, "Work", with two bookmarks of its own.
     let work = chrome.appendingPathComponent("Profile 1")
     try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
     try JSONSerialization.data(withJSONObject: ["roots": [
       "bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
-        ["type": "url", "name": "Work wiki", "url": "https://wiki.work-e2e.example.com/"],
-        ["type": "url", "name": "Work board", "url": "https://board.work-e2e.example.com/"],
+        ["type": "url", "name": "Work wiki", "url": "https://wiki.work-e2e.example.com/\(bookmarkPath)"],
+        ["type": "url", "name": "Work board", "url": "https://board.work-e2e.example.com/\(bookmarkPath)"],
       ]],
     ]]).write(to: work.appendingPathComponent("Bookmarks"))
     try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Personal"], "Profile 1": ["name": "Work"]],
@@ -32,7 +32,7 @@ enum FixtureChromeHome {
       .write(to: chrome.appendingPathComponent("Local State"))
   }
 
-  static func make(withSecrets: Bool = false) throws -> URL {
+  static func make(withSecrets: Bool = false, bookmarkPath: String = "") throws -> URL {
     let fm = FileManager.default
     let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-import-\(UUID().uuidString)")
     let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
@@ -54,10 +54,10 @@ enum FixtureChromeHome {
     // Bookmarks
     let bookmarks: [String: Any] = ["roots": [
       "bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
-        ["type": "url", "name": "Mail", "url": "https://mail.example.com/"],
-        ["type": "folder", "name": "Work", "children": [["type": "url", "name": "Tracker", "url": "https://tracker.example.com/"]]],
+        ["type": "url", "name": "Mail", "url": "https://mail.example.com/\(bookmarkPath)"],
+        ["type": "folder", "name": "Work", "children": [["type": "url", "name": "Tracker", "url": "https://tracker.example.com/\(bookmarkPath)"]]],
       ]],
-      "other": ["type": "folder", "name": "Other", "children": [["type": "url", "name": "Recipes", "url": "https://recipes.example.com/"]]],
+      "other": ["type": "folder", "name": "Other", "children": [["type": "url", "name": "Recipes", "url": "https://recipes.example.com/\(bookmarkPath)"]]],
       "synced": ["type": "folder", "name": "Mobile", "children": [] as [Any]],
     ]]
     try JSONSerialization.data(withJSONObject: bookmarks).write(to: profile.appendingPathComponent("Bookmarks"))

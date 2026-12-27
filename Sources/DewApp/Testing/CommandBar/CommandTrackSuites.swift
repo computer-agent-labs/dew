@@ -3162,9 +3162,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let protects = ImportBrowser.macOSProtectsBrowserData
         ImportBrowser.macOSProtectsBrowserData = true
         ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
-        let home = try FixtureChromeHome.make()
+        // Earlier Chrome imports can leave bookmarks on the shared shelves.
+        let bookmarkPath = UUID().uuidString + "/"
+        let home = try FixtureChromeHome.make(bookmarkPath: bookmarkPath)
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
-        try FixtureChromeHome.addWorkProfile(to: chrome)
+        try FixtureChromeHome.addWorkProfile(to: chrome, bookmarkPath: bookmarkPath)
         let originalLocator = importer.locator
         let originalAuthorize = importer.authorizeFolder
         let profilesBefore = Set(app.library.profiles.map(\.id))
@@ -3214,8 +3216,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let summary = try ctx.unwrap(report["summary"] as? [String: Any], "script summary")
           ctx.expectEqual(summary["bookmarks"] as? Int, folder == nil ? 3 : 2, "new bookmarks after each choice")
           if let folder { ctx.expectEqual(report["profile"] as? String, folder, "folder picked after access") }
-          ctx.expectEqual(app.library.isShelved(URL(string: "https://tracker.example.com/")!), folder == nil, "Personal only in the full import")
-          ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!), "Work saved")
+          ctx.expectEqual(app.library.isShelved(URL(string: "https://tracker.example.com/\(bookmarkPath)")!), folder == nil, "Personal only in the full import")
+          ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/\(bookmarkPath)")!), "Work saved")
           try FileManager.default.removeItem(at: file)
           try await ctx.waitUntil("script closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
         }
@@ -3232,9 +3234,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let protects = ImportBrowser.macOSProtectsBrowserData
         ImportBrowser.macOSProtectsBrowserData = true
         ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
-        let home = try FixtureChromeHome.make()
+        // Earlier Chrome imports can leave bookmarks on the shared shelves.
+        let bookmarkPath = UUID().uuidString + "/"
+        let home = try FixtureChromeHome.make(bookmarkPath: bookmarkPath)
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
-        try FixtureChromeHome.addWorkProfile(to: chrome)
+        try FixtureChromeHome.addWorkProfile(to: chrome, bookmarkPath: bookmarkPath)
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
         let originalAuthorize = importer.authorizeFolder
@@ -3279,16 +3283,16 @@ final class CommandTrackSuites: E2ESuiteProvider {
         importer.toggleProfile(work, in: flow)
         try await UISuites().windowAtRest(ctx, "Work unticked", in: w)
         ctx.capture(w, "import-chrome-personal")
-        ctx.expect(!app.library.isShelved(URL(string: "https://tracker.example.com/")!), "no Personal bookmark before Continue")
+        ctx.expect(!app.library.isShelved(URL(string: "https://tracker.example.com/\(bookmarkPath)")!), "no Personal bookmark before Continue")
         importer.continueFromProfiles(flow)
         try ctx.require(flow.stage == .importing || flow.stage == .finished, "Continue imports without asking for data again")
         ctx.expectEqual(flow.selectedTypes, [.bookmarks], "original kinds retained")
         try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
         ctx.expectEqual(asked, 1, "one panel")
         ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
-        ctx.expect(app.library.isShelved(URL(string: "https://tracker.example.com/")!), "Personal imported")
-        ctx.expect(!app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!)
-                     && !app.library.isShelved(URL(string: "https://board.work-e2e.example.com/")!),
+        ctx.expect(app.library.isShelved(URL(string: "https://tracker.example.com/\(bookmarkPath)")!), "Personal imported")
+        ctx.expect(!app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/\(bookmarkPath)")!)
+                     && !app.library.isShelved(URL(string: "https://board.work-e2e.example.com/\(bookmarkPath)")!),
                    "Work stayed out")
         ctx.expectEqual(Set(app.library.profiles.map(\.id)), profilesBefore, "no Work profile")
         // The same choice across Quit & Reopen. The restored flow must wait for review even
