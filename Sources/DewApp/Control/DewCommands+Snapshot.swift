@@ -749,6 +749,7 @@ extension DewCommands {
         const role = roleOf(el);
         const item = { k: 'c', d: c.depth, ref: refOf(el), role, ...naming(el, role), st: statesOf(el, active) };
         if (!inView) item.off = true;
+        if (c.notice) item.w = 1;
         push(item, el, c.rows);
         listed.set(el, item);
       };
@@ -822,6 +823,7 @@ extension DewCommands {
             if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
             if (!inView) item.off = true;
             if (leadsOn.has(el)) item.nx = true;
+            if (next.notice) item.w = 1;
             push(item, el, c.rows);
             listed.set(el, item);
           }
@@ -838,7 +840,7 @@ extension DewCommands {
             const level = tag[0] === 'H' && tag.length === 2 ? +tag[1] : (+el.getAttribute('aria-level') || 2);
             apart = true;
             const { t, x } = saying(textOf(el, Infinity));
-            push({ k: 'h', d: c.depth, lvl: level, name: t, x, off: !inView || undefined }, el, c.rows);
+            push({ k: 'h', d: c.depth, lvl: level, name: t, x, off: !inView || undefined, w: next.notice ? 1 : undefined }, el, c.rows);
           }
           next.mode = 2;
           walkKids(el, next);

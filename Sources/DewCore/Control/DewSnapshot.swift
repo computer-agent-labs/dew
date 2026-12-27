@@ -59,6 +59,8 @@ public struct DewSnapshot: Equatable, Sendable {
     /// (DewSnapshot+Rows.swift).
     public var places: [Place] = []
     public var glued = false
+    /// In what the page says to the person now (an alert, a status): stays when a menu is folded.
+    public var held = false
     public var leadsOn = false
     /// How many characters of its words, and of its value, were cut (`wordsMost`), and how many of its options' texts were.
     public var clipped = 0
@@ -133,6 +135,7 @@ public struct DewSnapshot: Equatable, Sendable {
       out.notice = item["n"] as? Bool == true
       out.places = (item["g"] as? [[NSNumber]] ?? []).compactMap { $0.count == 3 ? Place(group: $0[0].intValue, row: $0[1].intValue, column: $0[2].intValue) : nil }
       out.glued = int(item["j"]) == 1
+      out.held = int(item["w"]) == 1
       out.clipped = int(item["x"]) ?? 0
       out.valueClipped = int(item["vx"]) ?? 0
       out.reading = item["rd"] as? String

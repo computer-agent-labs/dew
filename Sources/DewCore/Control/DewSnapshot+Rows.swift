@@ -106,8 +106,22 @@ extension DewSnapshot {
     /// A menu with many links, whose names are words (page numbers aren't folded).
     static func folds(_ items: ArraySlice<Item>, _ at: Int) -> Bool {
       guard isMenu(items[at]) else { return false }
-      let links = items[holds(items, at)].filter { $0.kind == .control && $0.role == "link" && $0.ref != nil }
+      let links = leaves(items, holds(items, at)).filter { items[$0].kind == .control }.map { items[$0] }
       return links.count >= DewSnapshot.foldedLinksLeast && links.reduce(0) { $0 + $1.name.count } > links.count * 4
+    }
+
+    /// What a folded menu leaves to another read: its plain links, words, headings and the parts' names. Not its fields and
+    /// buttons, a link that's open, picked or off, what the page says to the person now, nor a dialog or a frame with all
+    /// that's in it.
+    static func leaves(_ items: ArraySlice<Item>, _ inside: Range<Int>) -> [Int] {
+      var out: [Int] = [], at = inside.lowerBound
+      while at < inside.upperBound {
+        let item = items[at]
+        if item.kind == .frame || item.kind == .landmark && ["dialog", "alertdialog"].contains(item.role) { at = max(at + 1, holds(items, at).upperBound); continue }
+        if !item.notice, !item.held, item.kind != .control || item.role == "link" && item.ref != nil && item.states.isEmpty { out.append(at) }
+        at += 1
+      }
+      return out
     }
 
     /// Items outside every menu that would be folded.
@@ -171,20 +185,21 @@ extension DewSnapshot {
 
     static func length(_ lines: [Line]) -> Int { lines.reduce(0) { $0 + $1.text.count + 1 } }
 
-    /// A menu's line, and under it what isn't a link.
+    /// A menu's line, saying what it left out, and under it what stays (`leaves`).
     mutating func folded(_ items: ArraySlice<Item>, _ at: Int, _ inside: Range<Int>) -> [Line] {
-      let links = items[inside].filter { $0.kind == .control && $0.role == "link" && $0.ref != nil }
+      let left = Self.leaves(items, inside), gone = Set(left)
+      let links = left.map { items[$0] }.filter { $0.kind == .control }
       let refs = links.compactMap(\.ref)
-      let size = items[inside].reduce(0) { $0 + DewSnapshot.line($1).count + 1 }
-      let titles = items[inside].filter { $0.kind == .heading }.map(\.name)
+      let size = left.reduce(0) { $0 + DewSnapshot.line(items[$1]).count + 1 }
+      let texts = left.count { items[$0].kind != .control && !items[$0].name.isEmpty }
+      let titles = left.map { items[$0] }.filter { $0.kind == .heading }.map(\.name)
       let names = (titles.count > 2 ? titles : links.map(\.name)).filter { !$0.isEmpty }.prefix(6)
       let text = Self.indent(items[at].depth) + DewSnapshot.line(items[at])
-        + ": \(links.count) links folded, \(DewSnapshot.refRuns(refs)), \(size) characters (" + names.map(DewSnapshot.quote).joined(separator: ", ")
+        + ": \(links.count) links\(texts == 0 ? "" : " and \(texts) \(texts == 1 ? "text" : "texts")") folded, \(DewSnapshot.refRuns(refs)), \(size) characters (" + names.map(DewSnapshot.quote).joined(separator: ", ")
         + " …): dew snapshot --part @\(refs[0])"
-      func stays(_ item: Item) -> Bool { item.kind == .control && !(item.role == "link" && item.ref != nil) }
-      var lines = [Line(text: text, items: [items[at]] + items[inside].filter { !stays($0) }, depth: items[at].depth)]
-      for item in items[inside] where stays(item) {
-        lines.append(Line(text: Self.indent(item.depth) + DewSnapshot.line(item), items: [item], depth: item.depth))
+      var lines = [Line(text: text, items: [items[at]] + left.map { items[$0] }, depth: items[at].depth)]
+      for index in inside where !gone.contains(index) {
+        lines.append(Line(text: Self.indent(items[index].depth) + DewSnapshot.line(items[index]), items: [items[index]], depth: items[index].depth))
       }
       return lines
     }

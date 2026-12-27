@@ -142,6 +142,28 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertTrue(snapshot(Array(menuPage().prefix(24))).text(maxChars: 100_000).text.contains("Department 19"), "nor a page with little else")
   }
 
+  /// What says something now stays when a menu is folded: an alert, a dialog and what's in it, a frame, a link that's
+  /// open or picked. The other words are counted.
+  func testAFoldedMenuKeepsWhatSaysSomethingNow() {
+    var page = menuPage()
+    let end = page.firstIndex { $0.ref == 20 }! + 1
+    var alert = text("Your account is suspended", depth: 2), renew = link(60, "Renew now", "/renew", depth: 2)
+    alert.notice = true
+    renew.held = true
+    page.insert(contentsOf: [
+      text("Phone: 555-0199", depth: 2), text("Open 9 to 5", depth: 2), alert, renew,
+      Item(kind: .control, depth: 2, ref: 61, role: "link", name: "Inbox", states: ["expanded"], url: "/inbox"),
+      Item(kind: .landmark, depth: 2, role: "dialog", name: "Storage full"), text("Mail is no longer coming in", depth: 3), link(62, "Buy more", "/buy", depth: 3),
+      Item(kind: .frame, depth: 2, url: "/join", seenInto: true), button(63, "Join", depth: 3),
+    ], at: end)
+    let said = snapshot(page).text(maxChars: 100_000).text
+    XCTAssertTrue(said.contains("20 links and 2 texts folded, @1-@20,"), said)
+    for kept in ["Your account is suspended", #"@60 link "Renew now""#, #"@61 link "Inbox""#, #"dialog "Storage full""#, "Mail is no longer coming in", #"@62 link "Buy more""#, "/join", #"@63 button "Join""#] {
+      XCTAssertTrue(said.contains(kept), "\(kept): \(said)")
+    }
+    XCTAssertFalse(said.contains("555-0199"))
+  }
+
   /// Too much for the room: whole rows go, and the head says how many are left.
   func testRowsThatDontFitAreCounted() throws {
     let items = placed((0..<40).map { i in [link(100 + i * 2, "Thing number \(i)", "/things/\(i)"), text("Row \(i)'s own words"), button(101 + i * 2, "Buy")] })
