@@ -1291,6 +1291,12 @@ extension UISuites {
       ctx.expect(hints.ledger.records["overview"]?.retired == nil && hints.visibleHint == nil, "not retired, and nothing is believed to be up")
       ctx.expectEqual(hints.ledger.stats.outcomes["overview"]?["withdrawn"], 1, "withdrawn once")
       // Its own panel, not a count of every panel: another window can show one meanwhile.
+      // The app's current event holds the window it was sent to until the next event comes. The last event can be one
+      // AppKit sent to the panel, and in a background run nothing else arrives, so one event is posted first.
+      if let next = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+        NSApp.postEvent(next, atStart: false)
+      }
       try await ctx.waitUntil("the closed window's panel is freed", timeout: 6) { closedPanel == nil }
 
       // Nothing a presenter holds holds it back (its panel's view once did): one that showed a card and was closed
