@@ -958,8 +958,8 @@ extension UISuites {
       try await ctx.waitUntil("signed in with what was typed", timeout: 10) { tab.title == "Authorized" }
     }
 
-    s.test("page cards: in split view a Return typed in the main page doesn't answer the side page's question; typed sign-in text survives a switch",
-           timeout: 150, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+    s.test("page cards: in split view a Return typed in the main page doesn't answer the side page's question; typing stays in its page when the other one's card goes; typed sign-in text survives a switch",
+           timeout: 300, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let fixtures = try ctx.unwrap(ctx.fixtures, "fixture server")
@@ -1057,6 +1057,219 @@ extension UISuites {
         let mainValue = try await ctx.js(main, "document.getElementById('typed').value").string
         ctx.expectEqual(mainValue, "abcd", "nothing more reached the main page")
         app.effects.setSplitScreen(open: false)
+      }
+
+      // Privacy: a page's card going never moves the keyboard from the page the person went on in (given back to the page
+      // it was over, the rest of a password would go to that site, or run single-key shortcuts on it).
+      try await ctx.step("split: a page's card goes while the other page is typed in; the rest of the typing stays there") {
+        _ = try await ctx.probeExtension()
+        let t = try await ctx.workspace(d, "Page cards typing on", tree: [("main", []), ("side", []), ("next", [])],
+                                        urls: try ["main", "side", "next"].map { try ctx.fixture("/tab", ["n": $0]) })
+        let ids = try ["main", "side", "next"].reduce(into: [String: UUID]()) { $0[$1] = try ctx.unwrap(UUID(uuidString: t[$1]), $1) }
+        /// A page with a field, keeping the keys it gets.
+        @MainActor func prepared(_ name: String) async throws -> any BrowserHandle {
+          try await ctx.waitUntil("\(name) shows", timeout: 10) {
+            d.e2eBrowser(tabID: t[name]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+          }
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: t[name]), name)
+          try await ctx.waitForJS(page, "document.readyState === 'complete'", timeout: 10)
+          _ = try await ctx.js(page, """
+            (document.getElementById('typed') || (document.body.insertAdjacentHTML('beforeend', '<input id="typed" style="font-size:20px">'),
+             window.__keys = '', addEventListener('keydown', (e) => { window.__keys += e.key }, true)), true)
+            """)
+          return page
+        }
+        @MainActor func click(_ name: String, _ page: any BrowserHandle) async throws {
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#typed", handle: page), in: w)
+          try await ctx.waitUntil("\(name) has the keyboard", timeout: 3) { (w.firstResponder as? NSView)?.isDescendant(of: page.view) ?? false }
+          try await ctx.waitForJS(page, "document.hasFocus() && document.activeElement.id === 'typed'", timeout: 3)
+        }
+        try await ctx.clickRow(d, w, t["main"])
+        let main = try await prepared("main")
+        for name in ["next", "side"] {
+          // As a person sends a page to the side: it's a side page then, and a click in it makes the side pane the focused one.
+          app.actions.toggleTabInSideView(try ctx.unwrap(app.library.tab(withID: ids[name]!), name))
+          _ = try await prepared(name)
+        }
+        let side = try await prepared("side")
+
+        /// A page's card has the keyboard, in a field of its.
+        @MainActor func cardHasKeyboard() -> Bool { (w.firstResponder as? NSView).map { PageCardsLayerView.containing($0) != nil } ?? false }
+        @MainActor func hasKeyboard(_ page: any BrowserHandle, _ name: String) -> Bool {
+          app.focusedTab?.id == ids[name] && ((w.firstResponder as? NSView)?.isDescendant(of: page.view) ?? false)
+        }
+        /// A passkey card asking for a PIN over `name`'s page: a stand-in, whose field takes the keyboard in the focused pane.
+        @MainActor func pinCard(over name: String) async throws -> StandInPasskey {
+          let card = StandInPasskey()
+          card.state = StandInPasskey.designStates.first { $0.0 == "12-pin-entry" }!.1
+          PageCards.presenter(for: ids[name]!).present(.passkey(card), for: ids[name]!)
+          if app.focusedTab?.id == ids[name] {
+            try await ctx.waitUntil("the card over \(name) has the keyboard", timeout: 5) { cardHasKeyboard() }
+          }
+          return card
+        }
+        /// A card comes up over `over`, its field in use; the person goes to `into` (`go`: a click in its field) and types
+        /// `first`; the card goes; they type on. `into` has every letter and `over` got no key. None is a shortcut, so the
+        /// keys a page got are the check, not what they did.
+        @MainActor func typingOn(_ label: String, over: String, into: String, first: String = "ghin", go: (@MainActor () async throws -> Void)? = nil,
+                                 open: @MainActor () async throws -> Void, meanwhile: (@MainActor () async throws -> String)? = nil,
+                                 close: @MainActor () async throws -> Void) async throws {
+          let pages = ["main": main, "side": side], card = try ctx.unwrap(pages[over], over), target = try ctx.unwrap(pages[into], into)
+          for page in [main, side] { _ = try await ctx.js(page, "(document.activeElement.blur(), document.getElementById('typed').value = '', true)") }
+          try await click(over, card)
+          try await open()
+          try await ctx.waitUntil("\(label): the card", timeout: 15) { PageCards.hasCard(ids[over]) }
+          _ = try await ctx.js(card, "(window.__keys = '', true)")
+          if let go { try await go() } else { try await click(into, target) }
+          if !first.isEmpty { await E2EInput.type(first, in: w) }
+          let last = try await meanwhile?() ?? into
+          try await close()
+          try await ctx.waitUntil("\(label): no card is left", timeout: 10) { !app.cards.anyShownInWindow }
+          await ctx.sleep(0.15)
+          await E2EInput.type("qrtuvy", in: w)
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: t[last]), last)
+          let whole = last == into ? first + "qrtuvy" : "qrtuvy"
+          _ = await ctx.poll(timeout: 2) { (try? await ctx.js(page, "document.getElementById('typed').value"))?.string == whole }
+          let typed = try await ctx.js(page, "document.getElementById('typed').value").string
+          ctx.expectEqual(typed, whole, "\(label): every letter is in the page typed in")
+          ctx.expectEqual(try await ctx.js(card, "window.__keys").string, "", "\(label): the card's page got no key")
+          ctx.expect(app.focusedTab?.id == ids[last], "\(label): the pane typed in is the focused one")
+        }
+        let windowURL = try ctx.fixture("/popup/child.html", ["via": "chrome-windows-create"]).absoluteString
+        @MainActor func ask(_ what: String) async throws {
+          _ = try await ctx.js(main, "(window.postMessage({type: 'dewprobe-request', what: '\(what)', url: '\(windowURL)'}, '*'), true)")
+        }
+        try await typingOn("an extension's window closes itself", over: "main", into: "side",
+                           open: { try await ask("open-window") }, close: { try await ask("close-window") })
+        try await typingOn("the side page's pop-up closes itself", over: "side", into: "main", open: {
+          _ = try await ctx.js(side, "(window.popup = open('/popup/child.html', 'p', 'popup,width=380,height=420'), true)", userGesture: true)
+        }, close: { _ = try await ctx.js(side, "(window.popup.close(), true)") })
+
+        var card = StandInPasskey(), other = StandInPasskey()
+        // The click alone says where the person went: the card goes before they type.
+        try await typingOn("the card goes right after the click", over: "main", into: "side", first: "", go: {
+          await E2EInput.click(at: try await ctx.windowPoint(for: "#typed", handle: side), in: w)
+        }, open: { card = try await pinCard(over: "main") }, close: { card.close(succeeded: false) })
+        // Its row shows the side page's pane as the focused one, the card's field still with the keyboard.
+        try await typingOn("the card goes after a click on the other page's row", over: "main", into: "side", first: "", go: {
+          _ = try await ctx.js(side, "(document.getElementById('typed').focus(), true)")
+          try await ctx.clickRow(d, w, t["side"])
+          try await ctx.waitUntil("the row's page is the focused pane", timeout: 3) { app.focusedTab?.id == ids["side"] }
+        }, open: { card = try await pinCard(over: "main") }, close: { card.close(succeeded: false) })
+
+        // From a field of Dew's in the same pane (the page's find bar) into that pane's page.
+        let sideState = try ctx.unwrap(app.library.tab(withID: ids["side"]!), "side").liveState
+        try await typingOn("from the find bar into its page", over: "main", into: "side", open: {
+          try await click("side", side)
+          // Opened with its query, not the Find pasteboard's: one search, and its own answer. A search landing after the
+          // click takes the caret from the page's field, card or not.
+          sideState.findQuery = "zz"
+          await E2EInput.press("f", modifiers: .command, in: w)
+          try await ctx.waitUntil("the side page's find bar has the keyboard", timeout: 3) {
+            w.firstResponder.flatMap { FindFieldRegistry.tabID(editingIn: $0) } == ids["side"]
+          }
+          try await ctx.waitUntil("the find bar has searched", timeout: 3) { sideState.findResult?.isFinal == true }
+          card = try await pinCard(over: "main")
+        }, close: { card.close(succeeded: false) })
+        ctx.expectEqual(sideState.findQuery, "zz", "from the find bar into its page: no letter went to the find bar")
+        FindBar.setShown(false, for: sideState)
+
+        // More than one card: what had the keyboard before the first isn't where the person is by the last.
+        try await typingOn("the page typed in gets a card too, answered after the first one's gone", over: "main", into: "side",
+                           open: { card = try await pinCard(over: "main") }, close: {
+          other = try await pinCard(over: "side")
+          card.close(succeeded: false)
+          try await ctx.waitUntil("the first card is gone", timeout: 5) { !PageCards.hasCard(ids["main"]) }
+          await E2EInput.type("1", in: w)
+          other.close(succeeded: false)
+        })
+        try await typingOn("a card over the whole window goes last", over: "main", into: "side",
+                           open: { card = try await pinCard(over: "main") }, close: {
+          app.modals.present(.confirmation(ConfirmationRequest(title: "Over the window", message: "The window's own card.", icon: "questionmark.circle",
+                                                               buttons: [.init(title: "OK", style: .main) { [weak app] in
+                                                                 app?.modals.remove(id: "confirm.Over the window")
+                                                               }])))
+          await ctx.sleep(0.6)  // as the specs above: the card takes its keys once it's up
+          card.close(succeeded: false)
+          await E2EInput.press(.returnKey, in: w)
+        })
+
+        // The engine giving the other page the keyboard by itself isn't the person going there, though they had been there:
+        // on the main page's card since, they are back.
+        try await click("main", main)
+        card = try await pinCard(over: "main")
+        try await click("side", side)
+        await E2EInput.type("ghin", in: w)
+        let back = try await ctx.visibleControl("contentModal.card", in: w, "the main page's card")
+        await E2EInput.click(at: NSPoint(x: back.midX, y: back.midY), in: w)
+        try await ctx.waitUntil("the main page's card has the keyboard", timeout: 3) { app.focusedTab?.id == ids["main"] && cardHasKeyboard() }
+        await E2EInput.type("1", in: w)
+        side.focusContent()
+        try await ctx.waitUntil("the side page has the keyboard, no press having put it there", timeout: 3) { app.focusedTab?.id == ids["side"] }
+        card.close(succeeded: false)
+        try await ctx.waitUntil("the main page, where the person was, has the keyboard back", timeout: 3) { hasKeyboard(main, "main") }
+
+        // Answering a card over the other page isn't going on there: the page they were in has the keyboard back.
+        try await click("main", main)
+        other = try await pinCard(over: "side")
+        let field = try await ctx.visibleControl("contentModal.card", in: w, "the side page's card")
+        await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
+        try await ctx.waitUntil("the side page's card has the keyboard", timeout: 3) { app.focusedTab?.id == ids["side"] && cardHasKeyboard() }
+        await E2EInput.type("1", in: w)
+        other.close(succeeded: false)
+        try await ctx.waitUntil("the main page, where the person was, has the keyboard back from the side page's card", timeout: 3) { hasKeyboard(main, "main") }
+
+        // The pane they went to shows another page by the time the card goes.
+        try await typingOn("the pane typed in shows another page", over: "main", into: "side", open: { card = try await pinCard(over: "main") }, meanwhile: {
+          try await ctx.clickRow(d, w, t["next"])
+          let next = try await prepared("next")
+          _ = try await ctx.js(next, "(document.getElementById('typed').focus(), true)")
+          try await ctx.waitUntil("the next page has the keyboard", timeout: 3) { (w.firstResponder as? NSView)?.isDescendant(of: next.view) ?? false }
+          return "next"
+        }, close: { card.close(succeeded: false) })
+        app.effects.setSplitScreen(open: false)
+      }
+
+      try await ctx.step("a page's card goes while an extension's popup docked on the side is typed in; the rest of the typing stays there") {
+        let extensions = try ctx.unwrap(app.extensions, "extensions")
+        guard (try? ctx.requireExtensionActionPatch()) != nil else {
+          ctx.log("no extension actions in this engine: the side popup isn't tried")
+          return
+        }
+        let probe = try await ctx.probeExtension()
+        try await ctx.waitUntil("the probe in the extensions model", timeout: 10) { extensions.model.info(probe.id) != nil }
+        let t = try await ctx.workspace(d, "Page cards side popup", tree: [("page", [])], urls: [try ctx.fixture("/tab", ["n": "page"])])
+        try await ctx.clickRow(d, w, t["page"])
+        let page = try await ctx.readyBrowser(d, w, t["page"])
+        let pageID = try ctx.unwrap(UUID(uuidString: t["page"]), "page id")
+        ctx.onCleanup { extensions.closePopup() }
+        extensions.togglePopup(probe.id, placement: .side)
+        try await ctx.waitUntil("the popup docked on the side", timeout: 10) { extensions.sidePopupExtensionID == probe.id && extensions.popup?.handle != nil }
+        let popup = try ctx.unwrap(extensions.popup?.handle, "popup")
+        try await ctx.waitForJS(popup, "!!document.querySelector('#q')", timeout: 10)
+        await ctx.sleep(0.8)  // the side panel's slide
+        _ = try await ctx.js(page, "(window.__keys = '', addEventListener('keydown', (e) => { window.__keys += e.key }, true), true)")
+        let frame = page.view.convert(page.view.bounds, to: nil)
+        await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.minY + 60), in: w)
+        try await ctx.waitUntil("the page has the keyboard", timeout: 3) { (w.firstResponder as? NSView)?.isDescendant(of: page.view) ?? false }
+        let passkey = StandInPasskey()
+        passkey.state = StandInPasskey.designStates.first { $0.0 == "12-pin-entry" }!.1
+        PageCards.presenter(for: pageID).present(.passkey(passkey), for: pageID)
+        try await ctx.waitUntil("the card's field has the keyboard", timeout: 5) {
+          (w.firstResponder as? NSView).map { PageCardsLayerView.containing($0) != nil } ?? false
+        }
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#q", handle: popup), in: w)
+        try await ctx.waitUntil("the popup has the keyboard", timeout: 3) { w.firstResponder.map { extensions.popupBrowser(containing: $0) != nil } ?? false }
+        await E2EInput.type("ghin", in: w)
+        passkey.close(succeeded: false)
+        try await ctx.waitUntil("the card is gone", timeout: 3) { !PageCards.hasCard(pageID) }
+        await ctx.sleep(0.15)
+        await E2EInput.type("qrtuvy", in: w)
+        _ = await ctx.poll(timeout: 2) { (try? await ctx.js(popup, "document.querySelector('#q').value"))?.string == "ghinqrtuvy" }
+        ctx.expectEqual(try await ctx.js(popup, "document.querySelector('#q').value").string, "ghinqrtuvy", "every letter is in the popup's field")
+        ctx.expectEqual(try await ctx.js(page, "window.__keys").string, "", "the page got no key")
+        extensions.togglePopup(probe.id, placement: .side)
+        try await ctx.waitUntil("the side popup closed", timeout: 5) { extensions.sidePopupExtensionID == nil }
       }
 
       try await ctx.step("a sign-in card's typed username is still there after switching away and back") {

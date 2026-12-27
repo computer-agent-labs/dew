@@ -476,6 +476,9 @@ final class MainWindow: StaysClosedWindow {
   /// its pane).
   var responderDidChange: ((NSResponder?) -> Void)?
 
+  /// Told after each key press or click in the window was handled (`AppState.noteKeyboardPlace`).
+  var pressDispatched: (() -> Void)?
+
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard acceptsResponder?(responder) != false else { return false }
     noteFocusInput()

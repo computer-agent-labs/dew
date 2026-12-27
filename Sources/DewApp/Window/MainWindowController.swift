@@ -172,6 +172,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     window.responderDidChange = { [weak app] responder in app?.focusPane(ofCardResponder: responder) }
+    window.pressDispatched = { [weak app] in app?.noteKeyboardPlace() }
 
     // While the shell slides, the pages' hidden engine windows stay put and move once after (`setPageWindowMovesHeld`).
     window.shellMotionChanged = { [weak app, weak window] moving in

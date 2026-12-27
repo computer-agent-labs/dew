@@ -1336,6 +1336,12 @@ final class AppState {
   @ObservationIgnored private weak var keyboardBeforeShellModal: NSResponder?
   /// That field's selection then (a field taking the keyboard back selects all of its text).
   @ObservationIgnored private var selectionBeforeShellModal: NSRange?
+  /// Where the person went on since, beside the cards (`noteKeyboardPlace`): a page's card covers that page only, so
+  /// the split's other page or a docked extension popup can be typed in meanwhile. They stay there once the last card
+  /// goes. Only a press says so: the engine can give a page the keyboard by itself, and that page's pane becomes the
+  /// focused one too.
+  @ObservationIgnored private var placeWentOn: KeyboardPlace?
+  private enum KeyboardPlace: Equatable { case pane(FocusedPane), extensionPopup }
   /// Where `modals` draw when not in the root (`RootView.shellModals`): a field left in it as a card fades out isn't
   /// one that took the keyboard.
   @ObservationIgnored weak var shellModalLayer: NSView?
@@ -1352,15 +1358,18 @@ final class AppState {
       // With none up here yet it's taken afresh (told before the new card joins its list): one remembered for a page's
       // card that left the screen unanswered is stale by now.
       if keyboardBeforeShellModal != nil, cards.anyShownInWindow { return }
+      placeWentOn = nil
       keyboardBeforeShellModal = Self.keyboardHolder(in: window)
       selectionBeforeShellModal = (window.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0.selectedRange() : nil }
       return
     }
     // Another card is still up here (the window's own or a shown page's): what had the keyboard waits for the last.
     guard !cards.anyShownInWindow else { return }
-    let before = keyboardBeforeShellModal, selection = selectionBeforeShellModal
+    var before = keyboardBeforeShellModal
+    let selection = selectionBeforeShellModal, went = placeWentOn
     keyboardBeforeShellModal = nil
     selectionBeforeShellModal = nil
+    placeWentOn = nil
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.isClosed, !self.cards.anyShownInWindow, !self.isCommandModalShowing, let window = self.window else { return }
       let now = Self.keyboardHolder(in: window)
@@ -1371,6 +1380,13 @@ final class AppState {
       if let field = now as? NSView, field.window === window, field is NSText || field is NSTextField,
          self.webArea(containing: field) == nil, !(layer.map { field.isDescendant(of: $0) } ?? false),
          PageCardsLayerView.containing(field) == nil { return }
+      // The person went on elsewhere: it stays there. Not there, nor in a page (a field of the page's own card had it):
+      // the pass below gives it to the focused pane's page.
+      if let went {
+        let place = now.flatMap { self.keyboardPlace(of: $0) }
+        if place == went { return }
+        if place == nil { before = nil }
+      }
       if window.isKeyWindow, let view = before as? NSView, view.window === window, view.acceptsFirstResponder,
          window.makeFirstResponder(view) {
         if let selection, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView,
@@ -1388,6 +1404,33 @@ final class AppState {
       }
       self.focusDisplayedPage()
     }
+  }
+
+  /// After a key press or a click in this window (`DewApplication.sendEvent`), while a page's card is up: where the
+  /// person went on. On a page's own card they are where they were in that pane, or have come back from the other one.
+  /// Under one of the window's cards nobody goes anywhere.
+  func noteKeyboardPlace() {
+    guard cards.anyShownInWindow, !cards.coversWindow else { return }
+    let place = keyboardPlace
+    if place == .extensionPopup || !PageCards.hasCard(focusedTab?.id) {
+      placeWentOn = place
+    } else if placeWentOn != place {
+      placeWentOn = nil
+    }
+  }
+
+  /// A docked extension popup when it has the keyboard, else the focused pane.
+  private var keyboardPlace: KeyboardPlace? {
+    if let responder = window?.firstResponder, extensions?.popupBrowser(containing: responder) != nil {
+      return .extensionPopup
+    }
+    return currentWorkspace.map { .pane($0.liveState.focusedOn == .secondary ? .secondary : .primary) }
+  }
+
+  /// The docked extension popup or the shown page `responder` is in; nil: neither.
+  private func keyboardPlace(of responder: NSResponder) -> KeyboardPlace? {
+    if extensions?.popupBrowser(containing: responder) != nil { return .extensionPopup }
+    return webArea(containing: responder).map { .pane($0 == .secondary ? .secondary : .primary) }
   }
 
   /// What holds `window`'s keyboard: a text field rather than the field editor typing for it, nil for the window itself.

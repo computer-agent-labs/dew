@@ -130,6 +130,11 @@ final class DewApplication: DewEngineApplication {
     if let window = agentPress { MainActor.assumeIsolated { AgentClickNoRaise.willPress(event, in: window) } }
     super.sendEvent(event)
     if agentPress != nil { MainActor.assumeIsolated { AgentClickNoRaise.pressHandled() } }
+    // Where the person's press left the keyboard, for when a card goes (`AppState.noteKeyboardPlace`): the engine can
+    // move it with no press. A click's release too: a sidebar row shows its page then.
+    if Self.pressInput.contains(eventType) || eventType == .leftMouseUp {
+      MainActor.assumeIsolated { (event.window as? MainWindow)?.pressDispatched?() }
+    }
     if eventType == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
     if eventType == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
   }
