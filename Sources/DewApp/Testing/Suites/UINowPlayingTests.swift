@@ -1140,7 +1140,9 @@ extension UISuites {
       var cover = try await outOfSightFloat("partly covered")
       await playPause("partly covered, pause")
       let start = float()
-      await FloatMouse.drag(from: clear(start), by: CGVector(dx: -90, dy: -70))
+      // Up and to the left, away from the Dock: the float starts just above it, and a drag down into the Dock's edge is
+      // held there by macOS (the window server stops moving the window, as for any app's).
+      await FloatMouse.drag(from: clear(start), by: CGVector(dx: -90, dy: 40))
       _ = await ctx.poll(timeout: 2, interval: 0.05) { abs(float().minX - start.minX) > 40 }
       if let fw = pips.windows().first { try await self.windowAtRest(ctx, "dragged float settled", in: fw) }
       ctx.expect(abs(float().minX - start.minX) > 40, "the drag moves the float", "\(float()) from \(start)")
