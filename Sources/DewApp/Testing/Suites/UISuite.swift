@@ -2039,7 +2039,10 @@ final class UISuites: E2ESuiteProvider {
           await E2EInput.press(.escape, in: mini)
           try await ctx.waitUntil("PiP after Esc: Esc leaves page fullscreen", timeout: 5) { !b.state.isFullscreen }
           ctx.log("PiP after Esc: mini-window still leaving full screen as PiP is asked: \(AppState.pageIsInFullScreenWindow(tab))")
-          try await E2EVideoFullscreen.pressPictureInPicture(ctx, app, in: mini)
+          // Asked through the command its key runs, not a posted key: AppKit drops a key handed to it while a window's
+          // full screen is ending (`NSApplication.sendEvent` takes it to no monitor and no window), so a key here
+          // tested macOS's timing, not Dew's wait.
+          app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
           try await ctx.waitUntil("PiP after Esc: the video floats", timeout: 8) { tab.liveState.isInPictureInPicture }
           ctx.expect(exited == 3 && !mini.styleMask.contains(.fullScreen), "PiP after Esc: the mini-window is out of full screen")
           try await E2EVideoFullscreen.expectFloatingAndPlaying(ctx, b, "PiP after Esc")
