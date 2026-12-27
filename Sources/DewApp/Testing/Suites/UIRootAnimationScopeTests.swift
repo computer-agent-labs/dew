@@ -109,10 +109,24 @@ private struct Track { let name: String; let values: [CGFloat?]; let from: CGFlo
     func tagged(_ id: String, pastLeftEdge: Bool = false) -> NSRect? {
       E2EViewFrames.tagged(id, in: w, pastLeftEdge: pastLeftEdge).map { shown($0.frame, of: $0.view) }
     }
+    func titleWords() -> NSRect? {
+      func label(in view: NSView) -> PillTitleLabel? {
+        if let label = view as? PillTitleLabel { return label }
+        for sub in view.subviews { if let found = label(in: sub) { return found } }
+        return nil
+      }
+      // The tag's view is its probe, in the title's group.
+      guard let probe = E2EViewFrames.tagged("topbar.title.\(mainID)", in: w)?.view, let words = label(in: probe.superview ?? probe),
+            !words.isHiddenOrHasHiddenAncestor else { return nil }
+      return shown(words.convert(words.bounds, to: nil), of: words)
+    }
     return [
       Part(name: "card", frame: { container(main) }),
       Part(name: "sidebar", frame: { tagged("sidebar", pastLeftEdge: true) }),
-      Part(name: "top_bar", frame: { tagged("topbar.title.\(mainID)") }),
+      // The title's words as drawn (its label, in the title's group), not the whole title: the workspace's name before
+      // them fades in and out with the sidebar, and its room, gone only once it's faded, would decide what's followed.
+      // (`topbar.titleWords` marks where the words end up, at once, not where they're drawn on the way.)
+      Part(name: "top_bar", frame: { titleWords() }),
       Part(name: "side_card", frame: { container(side) }),
     ]
   }
@@ -149,6 +163,8 @@ private struct Track { let name: String; let values: [CGFloat?]; let from: CGFlo
       let rects = samples.rows.map { $0[i] }
       guard let first = rects.first ?? nil, let last = rects.last ?? nil else {
         ctx.log("\(name) #\(round): \(part.name) not on screen at both ends")
+        // The title shows with the sidebar and without it: one not found would check nothing.
+        ctx.expect(part.name != "top_bar", "\(name) #\(round): the top bar's title is found at both ends")
         continue
       }
       let edges: [(NSRect) -> CGFloat] = [{ $0.minX }, { $0.maxX }, { $0.width }]
