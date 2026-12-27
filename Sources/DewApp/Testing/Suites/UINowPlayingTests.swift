@@ -1212,8 +1212,17 @@ extension UISuites {
       stillAway("the covering window gone after a click on the float")
       let next = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 160, height: 120))
       ctx.expect(p.tab.liveState.isInPictureInPicture, "another app in front: the video still floats")
-      // The other app's icon joins the Dock too: Dew's item where it settles.
-      let item = try await ctx.waitUntilSteady("Dew's item in the Dock settled", timeout: 5, interval: 0.1, consecutiveReads: 3) {
+      // The other app's icon joins the Dock too, and the Dock slides its icons to make room (a full Dock shrinks them all):
+      // the Dock's accessibility gives each item's place at once, the icons get there a moment later, and a click on the
+      // way lands on a neighbor's. So: its icon listed, Dew's item where it settles, then the slide's time.
+      let coverName = NSRunningApplication(processIdentifier: next.pid)?.localizedName
+      let coverListed = await ctx.poll(timeout: 5, interval: 0.1) { coverName.flatMap { FloatMouse.dockItem(named: $0) } != nil }
+      if !coverListed { ctx.log("the other app's Dock item (\(coverName ?? "?")) never listed") }
+      _ = try await ctx.waitUntilSteady("Dew's item in the Dock settled", timeout: 5, interval: 0.1, consecutiveReads: 3) {
+        FloatMouse.dockItem()
+      }
+      await ctx.sleep(0.6)
+      let item = try await ctx.waitUntilSteady("Dew's item in the Dock still there", timeout: 5, interval: 0.1, consecutiveReads: 3) {
         FloatMouse.dockItem()
       }
       await FloatMouse.click(at: NSPoint(x: item.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - item.y))
@@ -2868,10 +2877,9 @@ private enum FloatMouse {
     post(.leftMouseUp, p)
   }
 
-  /// Dew's item in the Dock, its middle (global, top-left), by the Dock's accessibility.
-  static func dockItem() -> CGPoint? {
+  /// An app's item in the Dock (Dew's unless named), its middle (global, top-left), by the Dock's accessibility.
+  static func dockItem(named name: String = NSRunningApplication.current.localizedName ?? "Dew") -> CGPoint? {
     guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
-    let name = NSRunningApplication.current.localizedName ?? "Dew"
     func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
       var value: CFTypeRef?
       AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
