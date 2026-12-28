@@ -135,6 +135,15 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
+// Core Image's first context reads two of its precompiled shader archives whole into memory on macOS 27 (about 160 MB,
+// kept while any context lives). Without its uber shaders it compiles the few filters Dew draws once instead (Metal
+// keeps them on disk), for the same pictures. Core Image reads this once, with the first context, so it's set before
+// anything can make one; a registered default rather than the environment, so nothing Dew starts inherits it. macOS 26
+// doesn't load the archives, so there it would only move that work to the first draw.
+if #available(macOS 27, *) {
+  UserDefaults.standard.register(defaults: ["CI_ENABLE_UBER_SHADER": false])
+}
+
 // A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
 // Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
 if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {
