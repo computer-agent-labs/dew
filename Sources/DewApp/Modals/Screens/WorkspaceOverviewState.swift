@@ -83,11 +83,6 @@ final class WorkspaceOverviewState {
     /// pointer crossing the strip re-evaluates two cards, not every card (each read the pointer's card before).
     var raised = false
     var pointed = false
-    /// The opening's fan (`WorkspaceOverviewFan`): how far the card is from its place along the strip, and its depth
-    /// among the cards (a nearer card over a farther one, all under this window's); 0 outside it. No fade: a card coming
-    /// out half see-through would show the names of the cards under it.
-    var fanOffset: CGFloat = 0
-    var fanDepth: Double = 0
   }
   @ObservationIgnored private var drawFlags: [UUID: DrawFlag] = [:]
   /// This window's workspace as the sheet opened.
@@ -95,18 +90,13 @@ final class WorkspaceOverviewState {
 
   /// `id`'s card's flags (made on first ask). Their first values are read without observing (the macro's storage, the
   /// window's card as the sheet opened): the first ask is in a card's body, or the sheet's as it makes this state, and
-  /// reading `fanning` or the pointer's card there had every card made again when the fan ended or the pointer first
-  /// moved.
+  /// reading the pointer's card there had every card made again when the pointer first moved.
   func drawFlag(_ id: UUID) -> DrawFlag {
     if let flag = drawFlags[id] { return flag }
     let flag = DrawFlag()
     let pointed = _dragging == nil ? _hoveredCard : nil
     flag.raised = id == ((pointed ?? _highlight) ?? openedOn)
     flag.pointed = id == pointed
-    if fanning, let slide = fanSlides[id] {
-      flag.fanOffset = slide.dx
-      flag.fanDepth = -Double(slide.ring)
-    }
     drawFlags[id] = flag
     return flag
   }
@@ -131,134 +121,22 @@ final class WorkspaceOverviewState {
     }
   }
 
-  /// The opening's fan (`WorkspaceOverviewFan`): the sheet's first frame shows the other cards
-  /// in view right under this window's card; once that frame is on screen they slide out to their places. They're the
-  /// real cards (their names and page counts, built in that first frame anyway), so nothing is swapped when it ends.
-  /// No card draws its pages meanwhile, so the main thread has only the slide to do.
-  @ObservationIgnored private(set) var fanning = false
-  @ObservationIgnored private var fanSlides: [UUID: WorkspaceOverview.FanSlide] = [:]
-  /// The slide has started (`startFan`).
-  @ObservationIgnored private var fanStarted = false
-  @ObservationIgnored private var fanMonitor: Any?
-  @ObservationIgnored private var fanObserver: CFRunLoopObserver?
-  /// When the slide started and when the fan ended, for the speed test.
-  @ObservationIgnored private(set) var fanStartedAt: TimeInterval?
-  @ObservationIgnored private(set) var fanEnded: TimeInterval?
-  /// How many cards' pages glided in this showing (`WorkspaceOverviewCardView`), for the speed test.
-  @ObservationIgnored var rowGlides = 0
+  /// How many cards' pages faded in this showing (`WorkspaceOverviewOpening`), for the speed test.
+  @ObservationIgnored var rowFades = 0
 
-  /// Whether `id`'s card's pages glide in as it draws them (`WorkspaceOverviewFan`): not this window's card (its pages
-  /// are in the sheet's first frame), not while the strip moves under a still pointer (a card filled mid-scroll shows its
-  /// rows at once: a glide per card passing by would share the scroll's frames), and only with motion on. Read without
-  /// observing (the macro's storage), so the hold turning on and off makes no card again.
-  func glidesRows(_ id: UUID) -> Bool {
-    id != openedOn && !_pointerHeld && WorkspaceOverviewFan.isOn
-  }
-
-  /// The sheet opens with the fan for these cards: in its first frame they're under this window's card. Only this
-  /// state's own fields: what runs or listens starts with the sheet's first frame (`armFan`). Started here, each state
-  /// made and dropped mid-scroll listened for 350 ms and laid the sheet out again for every scroll event: two thirds of
-  /// the main thread while the strip scrolled (wso-speed profile, 2026-11-16).
-  private func prepareFan(_ slides: [UUID: WorkspaceOverview.FanSlide]) {
-    guard !slides.isEmpty else { return }
-    fanSlides = slides
-    fanning = true
-  }
-
-  /// The sheet's first frame is being laid out: the slide starts at the display's first frame after it is committed,
-  /// not in this pass, so the first frame on screen shows the slide's start (it timed from the layout, and the frame
-  /// reached the screen with the slide mostly over). A key, click or scroll while it runs puts the cards in their places
-  /// at once, and is then handled as usual: where a moving card takes a click isn't sure, and a search, the keys'
-  /// card or a scroll would move the strip under the slide.
-  private func armFan() {
-    guard fanning, fanMonitor == nil else { return }
-    // Pointer action: none — puts the sliding cards in their places; the click, key or scroll then goes on
-    fanMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
-      [weak self] event in
-      MainActor.assumeIsolated {
-        guard let self, self.fanning else { return }
-        self.endFan()
-        // Laid out in their places before a click goes on, so it lands on them (a key needs no layout first: Esc
-        // closes at once).
-        if event.type != .keyDown { self.app.commandSystem?.modalHostingView?.layoutSubtreeIfNeeded() }
-      }
-      return event
-    }
-    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
-    guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_002, { [weak self] _, _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.fanObserver = nil
-        guard let view = self.app.commandSystem?.modalHostingView, view.window != nil else {
-          // Not from inside this callout either (`NextFrame`).
-          return NextFrame.afterCallout { [weak self] in self?.startFan() }
-        }
-        let pacer = NextFrame()
-        self.fanPacer = pacer
-        pacer.run(on: view) { [weak self] in self?.startFan() }
-      }
-    }) else { return startFan() }
-    fanObserver = observer
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    CFRunLoopWakeUp(CFRunLoopGetMain())
-  }
-
-  @ObservationIgnored private var fanPacer: NextFrame?
-  /// Where a card cut short mid-slide is set (`endFan`): its place, give or take a thousandth of a point.
-  private static let fanCutShort: CGFloat = 0.001
-
-  /// Each card slides out from under this window's card to its place, a ring of cards after the one inside it, the
-  /// further ones over longer (`WorkspaceOverview.fan`); the sheet's cards move on Core Animation
-  /// (`CardView.applyFan`), on a main thread with nothing else to do.
-  private func startFan() {
-    guard fanning, !fanStarted else { return }
-    fanStarted = true
-    fanStartedAt = ProcessInfo.processInfo.systemUptime
-    // At the app's length (`Motion`), as every animation of the sheet.
-    let length = Motion.duration(WorkspaceOverview.fanLength(Array(fanSlides.values)))
-    WorkspaceOverviewFan.lastScheduled = []
-    for (id, slide) in fanSlides {
-      guard let flag = drawFlags[id] else { continue }
-      let duration = Motion.duration(slide.duration), delay = Motion.duration(slide.delay)
-      WorkspaceOverviewFan.lastScheduled.append((duration, delay))
-      // To its place on the slide's curve (`slideOut`): the last to land ends the fan.
-      slideOut(flag, duration: duration, delay: delay, endsFan: delay + duration >= length - 1e-9)
-    }
-    // However the slide goes (a window not drawn: off screen, a hidden desktop), it ends by then.
-    DispatchQueue.main.asyncAfter(deadline: .now() + length + 0.1) { [weak self] in self?.endFan(finished: true) }
-  }
-
-  /// The fan is over, or cut short: every card is in its place, drawn at its usual depth, and the cards wanted draw
-  /// their pages again. Cut short mid-slide, each card is set a hair off its place without animation: setting 0 again
-  /// changes nothing (it's already the slide's end), so the slide would go on; a change without animation stops it
-  /// where the card lands.
-  func endFan(finished: Bool = false) {
-    if let fanMonitor { NSEvent.removeMonitor(fanMonitor) }
-    fanMonitor = nil
-    if let fanObserver { CFRunLoopObserverInvalidate(fanObserver) }
-    fanObserver = nil
-    fanPacer?.cancel()
-    guard fanning else { return }
-    fanning = false
-    fanEnded = ProcessInfo.processInfo.systemUptime
-    withoutFanAnimation {
-      for id in fanSlides.keys {
-        guard let flag = drawFlags[id] else { continue }
-        if !fanStarted {
-          flag.fanOffset = 0
-        } else if !finished {
-          flag.fanOffset = Self.fanCutShort
-        }
-        flag.fanDepth = 0
-      }
-    }
-    if drawing, nextCard() != nil { armDrawObserver() }
+  /// Whether `id`'s card's pages fade in as it first draws them (`WorkspaceOverviewOpening`): not this window's card (its
+  /// pages are in the sheet's first frame), not while the strip moves under a still pointer (a card filled mid-scroll
+  /// shows its rows at once: a fade per card passing by would share the scroll's frames), and only with motion on. Read
+  /// without observing (the macro's storage), so the hold turning on and off makes no card again.
+  func fadesRows(_ id: UUID) -> Bool {
+    id != openedOn && !_pointerHeld && WorkspaceOverviewOpening.fades
   }
 
   /// The cards the strip shows, in its order (a search hides some), and how it's laid out.
   @ObservationIgnored private var stripOrder: [UUID] = []
   @ObservationIgnored private var stripWidth: CGFloat = 0
-  @ObservationIgnored private var stripOffset: CGFloat = 0
+  /// Where the strip is, and whether its moves hold the pointer yet (`WorkspaceOverview.StripMoves`).
+  @ObservationIgnored private var stripMoves = WorkspaceOverview.StripMoves()
   @ObservationIgnored private var towardEnd = true
   /// The cards wanted now: in view, one behind, two ahead in the strip's direction of travel.
   @ObservationIgnored private var demand = WorkspaceOverview.StripDemand(inView: [], ahead: [], behind: [])
@@ -315,12 +193,11 @@ final class WorkspaceOverviewState {
     return cardFrames.filter { $0.value.maxX > strip.minX + 1 && $0.value.minX < strip.maxX - 1 }.map(\.key)
   }
 
-  init(app: AppState, modals: ModalCenter, fan: [UUID: WorkspaceOverview.FanSlide] = [:]) {
+  init(app: AppState, modals: ModalCenter) {
     self.app = app
     self.modals = modals
     restingPointer.rest()
     openedOn = app.currentWorkspace?.id
-    prepareFan(fan)
     // This window's card draws its pages in the sheet's first frame.
     if let openedOn { drawFlag(openedOn).on = true }
   }
@@ -333,8 +210,7 @@ final class WorkspaceOverviewState {
     drawing = true
     stripOrder = order
     self.stripWidth = stripWidth
-    stripOffset = offset
-    armFan()
+    stripMoves.start(at: offset)
     updateDemand()
     mainWindow = app.commandSystem?.modalHostingView?.window as? MainWindow
     mainWindow?.sheetHoldsDragRegions = true
@@ -360,18 +236,27 @@ final class WorkspaceOverviewState {
   /// are built on a scroll event.
   func stripScrolled(to offset: CGFloat) {
     // Not before the sheet's first frame or after it went (a late geometry change): nothing would take the holds off.
-    guard offset != stripOffset, drawing else { return }
+    guard drawing else { return }
+    let from = stripMoves.offset
+    guard let holds = stripMoves.move(to: offset) else { return }
     // Cards sliding under a resting pointer don't rise as they pass (each rise re-drew a card mid-scroll): a hover
     // counts again once the pointer moves.
     if restingPointer.restingAt == nil {
       restingPointer.rest()
       hoveredCard = nil
     }
-    towardEnd = offset > stripOffset
-    stripOffset = offset
+    towardEnd = offset > from
     updateDemand()
+    // Not the opening's own moves (`StripMoves`): held for them, the cards drawn meanwhile would show their pages at once
+    // instead of fading in (`fadesRows`), and the first hover would wait out the hold.
+    guard holds else { return }
     holdCursorRectsWhileScrolling()
     holdPointer()
+  }
+
+  /// The sheet's first layout has put the strip where it opens: from now on a move under a still pointer holds it.
+  func openingPlaced() {
+    stripMoves.placed()
   }
 
   /// While the strip scrolls the window's cursor rects stay as they were (the cards' pointing hand under a still
@@ -441,7 +326,6 @@ final class WorkspaceOverviewState {
   /// The sheet went: nothing more is drawn for it.
   func endDrawing() {
     drawing = false
-    endFan()
     if let drawObserver { CFRunLoopObserverInvalidate(drawObserver) }
     drawObserver = nil
     framePacer?.cancel()
@@ -453,7 +337,7 @@ final class WorkspaceOverviewState {
   }
 
   private func updateDemand() {
-    demand = WorkspaceOverview.stripDemand(count: stripOrder.count, offset: stripOffset, stripWidth: stripWidth,
+    demand = WorkspaceOverview.stripDemand(count: stripOrder.count, offset: stripMoves.offset, stripWidth: stripWidth,
                                            inset: WorkspaceOverviewModalView.horizontalInset, cardWidth: WorkspaceOverviewLayout.cardWidth,
                                            spacing: WorkspaceOverviewLayout.cardSpacing, towardEnd: towardEnd)
     for index in demand.inView + demand.ahead + demand.behind where stripOrder.indices.contains(index) {
@@ -466,8 +350,6 @@ final class WorkspaceOverviewState {
   /// The next card to draw its pages: the highlighted one, then the ones in view nearest the strip's middle, then the
   /// ones ahead, then the one behind; nil when every wanted card has its pages.
   private func nextCard() -> UUID? {
-    // None while the fan slides: the frames are its (`startFan`).
-    guard !fanning else { return nil }
     func undrawn(_ index: Int) -> UUID? {
       guard stripOrder.indices.contains(index) else { return nil }
       let id = stripOrder[index]
@@ -907,7 +789,7 @@ final class WorkspaceOverviewState {
   }
 }
 
-/// Runs an action once, at a view's display's next frame (`WorkspaceOverviewState.drawAtNextFrame`, the fan's start),
+/// Runs an action once, at a view's display's next frame (`WorkspaceOverviewState.drawAtNextFrame`),
 /// right after the frame's tick returns rather than in it (`afterCallout`). AppKit's update cycle can deliver the tick
 /// from inside its transaction flush (a run-loop observer: `stepTransactionFlush` dispatching deferred display links),
 /// where a change is acted on synchronously, inside it: a card's `on`, set in the tick, re-ran the card's slot before
@@ -950,35 +832,11 @@ private final class NextFrame: NSObject {
   /// `action` once the run-loop callout this is called from returns: a block on the main run loop, which runs in this
   /// iteration right after a source's callout (the usual tick: before the commit, so the same frame), or at the start
   /// of the next one after an observer's. Not `DispatchQueue.main.async`: that waits behind whatever the main queue
-  /// holds (the sheet's opening queues hundreds of ms of it: the fan started 500 ms late, wso-speed 2026-11-21).
+  /// holds (the sheet's opening queues hundreds of ms of it).
   static func afterCallout(_ action: @escaping @MainActor () -> Void) {
     CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
       MainActor.assumeIsolated { action() }
     }
     CFRunLoopWakeUp(CFRunLoopGetMain())
-  }
-}
-
-// The opening fan's slide and stop as the app's transactions (`AnimationTransaction`), which WorkspaceOverviewSheet's
-// cards play on Core Animation (`CardView.applyFan`).
-
-extension WorkspaceOverviewState {
-  /// One card of the opening's fan slides to its place (`startFan`): `duration` and `delay` are at the app's length
-  /// already. `Animation.timingCurve(0.2, 0.8, 0.2, 1)` after `delay`; the last card to land ends the fan, when its
-  /// curve has run (`withAnimationCompletion`).
-  func slideOut(_ flag: DrawFlag, duration: Double, delay: Double, endsFan: Bool) {
-    let slideOut = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: duration).delay(delay)
-    if endsFan {
-      withAnimationCompletion(slideOut) { flag.fanOffset = 0 } completion: { [weak self] in
-        MainActor.assumeIsolated { self?.endFan(finished: true) }
-      }
-    } else {
-      AnimationTransaction.with(slideOut) { flag.fanOffset = 0 }
-    }
-  }
-
-  /// The fan's end sets the cards with no animation (`endFan`): one under way stops where the card lands.
-  func withoutFanAnimation(_ body: () -> Void) {
-    AnimationTransaction.withoutAnimations(body)
   }
 }

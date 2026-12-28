@@ -15,8 +15,6 @@ extension UISuites {
     @MainActor func openOverview(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow) async throws {
       env.run(.showAllWorkspaces)
       try await searchHasKeyboard(ctx, env, w)
-      // The cards in their places: read while the opening's fan slides them, a card's frame is on its way there.
-      try await ctx.waitUntil("the opening's fan ends", timeout: 3) { WorkspaceOverviewState.shown?.fanning == false }
     }
 
     /// The sheet is up and its search field has the keyboard.

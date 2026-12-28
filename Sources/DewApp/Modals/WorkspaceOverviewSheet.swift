@@ -41,12 +41,10 @@ import DewCore
 /// further off are bare frames until the strip comes near, and a card keeps its pages once drawn while the sheet is up
 /// (`WorkspaceOverviewCardSlot`). While the strip moves under a still pointer the cards take no hover or click
 /// (`pointerHeld`: the state's own hover guard does that here; the cards' hit test isn't held, as a click gives the
-/// pointer back before it goes on and a scroll's events must keep reaching the view it began on). The other cards in
-/// view slide out from under this window's card once the sheet's first frame is on screen, both ways from a card in the
-/// middle, one way from the strip's first or last (`WorkspaceOverviewFan`, `CardView.applyFan`); each other card's
-/// pages then glide in from the top down the first time it draws them (`CardView.glide`). Closing hides the modal layer
-/// in the closing key's frame (`CommandSystem.hideModalLayerUntilCommitted`); it shows again once the frame without the
-/// sheet is committed (`viewDidMoveToWindow`).
+/// pointer back before it goes on and a scroll's events must keep reaching the view it began on). Each other card's
+/// pages fade in the first time it draws them (`WorkspaceOverviewOpening`, `CardView.fadeIn`). Closing hides the modal
+/// layer in the closing key's frame (`CommandSystem.hideModalLayerUntilCommitted`); it shows again once the frame
+/// without the sheet is committed (`viewDidMoveToWindow`).
 ///
 /// Keys (the field's, `NavigableField`): the arrows walk the cards (← / → only while nothing is typed; ⇥ / ⇧⇥ always),
 /// ↩ goes to the card's workspace, ⎋ clears the search then closes, ⌘Z with nothing typed is the app's undo.
@@ -140,24 +138,10 @@ final class WorkspaceOverviewSheet: NSView {
   init(app: AppState, env: CommandEnvironment) {
     self.app = app
     self.env = env
-    // `WorkspaceOverviewModalView.init`: the opening's fan (`WorkspaceOverviewFan`) from the sheet's size
-    // (`WorkspaceOverviewLayout.size` in the modal layer's room): the other cards in view, by card, each starting under
-    // this window's card.
+    // `WorkspaceOverviewModalView.init`: the sheet's size (`WorkspaceOverviewLayout.size` in the modal layer's room).
     let modalLayer = app.commandSystem?.modalHostingView as? ModalLayer
     sheetSize = modalLayer.map { WorkspaceOverviewLayout.size(in: $0.bounds.size, topBarHeight: $0.topBarHeight) } ?? .zero
-    var slides: [UUID: WorkspaceOverview.FanSlide] = [:]
-    if WorkspaceOverviewFan.isOn, sheetSize.width > 0, let current = app.currentWorkspace {
-      let workspaces = WorkspaceOverview.workspaces(in: app.library)
-      let index = workspaces.firstIndex { $0.id == current.id } ?? 0
-      let opening = WorkspaceOverview.stripOpening(count: workspaces.count, current: index, stripWidth: sheetSize.width,
-                                                   inset: Self.horizontalInset, cardWidth: WorkspaceOverviewLayout.cardWidth,
-                                                   spacing: WorkspaceOverviewLayout.cardSpacing)
-      for slide in WorkspaceOverview.fan(opening: opening, current: index, cardWidth: WorkspaceOverviewLayout.cardWidth,
-                                         spacing: WorkspaceOverviewLayout.cardSpacing) {
-        slides[workspaces[slide.index].id] = slide
-      }
-    }
-    state = WorkspaceOverviewState(app: app, modals: env.modals, fan: slides)
+    state = WorkspaceOverviewState(app: app, modals: env.modals)
     glass = PanelGlass(app: app)
     preview = DragPreview(app: app)
     super.init(frame: .zero)
@@ -279,7 +263,7 @@ final class WorkspaceOverviewSheet: NSView {
       // cards in view draw their pages, a card a frame (`beginDrawing`).
       beginDrawing()
     } else {
-      // `.onDisappear`: the strip's (nothing more drawn for it, the fan over) and the sheet's.
+      // `.onDisappear`: the strip's (nothing more drawn for it) and the sheet's.
       if drawing {
         drawing = false
         state.endDrawing()
@@ -581,6 +565,7 @@ final class WorkspaceOverviewSheet: NSView {
         strip.contentView.scroll(to: CGPoint(x: x, y: 0))
         strip.reflectScrolledClipView(strip.contentView)
       }
+      state.openingPlaced()
     }
     updateFrames()
     layoutPreview()
@@ -998,8 +983,7 @@ extension WorkspaceOverviewSheet {
   /// What it draws depends on where it is (`WorkspaceOverviewCardSlot`): far from the view, only its frame (a page can
   /// still be dropped on it, the keys and VoiceOver still find it), with no rows built; wanted (in view at the opening,
   /// or about to be: the state's `near`), its name and page count; once its turn comes (`on`), its pages too, kept
-  /// until the sheet closes. Off its place while the opening's fan slides it out (`applyFan`), and its pages glide in
-  /// the first time it draws them (`glide`).
+  /// until the sheet closes. Its pages fade in the first time it draws them (`fadeIn`).
   final class CardView: Base {
     let workspace: Workspace
     private let app: AppState
@@ -1010,8 +994,7 @@ extension WorkspaceOverviewSheet {
     var inViewAtOpening: Bool {
       didSet { if inViewAtOpening != oldValue { lookMayHaveChanged() } }
     }
-    /// The card's flags in the state (`WorkspaceOverviewState.DrawFlag`): `near`, `on`, `raised`, `pointed`, and its
-    /// place and depth in the opening's fan (`fanOffset`, `fanDepth`).
+    /// The card's flags in the state (`WorkspaceOverviewState.DrawFlag`): `near`, `on`, `raised`, `pointed`.
     private let flag: WorkspaceOverviewState.DrawFlag
     /// What the slot shows (`WorkspaceOverviewCardSlot.content`).
     enum Look: Equatable {
@@ -1024,14 +1007,9 @@ extension WorkspaceOverviewSheet {
     }
     private(set) var look: Look = .frame
     private var lookObservation: StateObservation?
-    private var fanObservation: StateObservation?
-    /// Its pages' glide (`WorkspaceOverviewCardView.glides` / `glided`): decided the first time its own card shows its
-    /// list (rows first drawn without it stay shown later), and when it began, while rows made since may still join it.
-    private var glided = false
-    private var glideStart: CFTimeInterval?
-    /// The rows that glide: the first `WorkspaceOverviewCardView.keptRows`, the ones a card keeps built at rest (the
-    /// rest are lazy and come in as they are).
-    private static let glidedRows = 20
+    /// Its pages' fade is decided the first time it draws them, its list or its placeholder (`fadeIn`): pages first
+    /// drawn without it stay shown.
+    private var pagesShown = false
     /// Its pages are drawn (`WorkspaceOverviewCardView.drawsRows`).
     private var drawsRows: Bool { look == .pages }
     // What a card shows past its frame, made the first time it shows more than its frame (`buildBody`), and its page list
@@ -1116,12 +1094,6 @@ extension WorkspaceOverviewSheet {
         RaiseRead(raised: flag?.raised ?? false, pointed: flag?.pointed ?? false)
       }, changed: { [weak self] _ in self?.applyRaise() })
       applyRaise()
-      // Its place and depth in the opening's fan (`WorkspaceOverviewFanPlace`, `WorkspaceOverviewFanDepth`): only this
-      // observation reads them, so the slide moves the card's layer and makes nothing of the card again.
-      fanObservation = StateObservation(value: { [weak flag] in
-        FanRead(offset: flag?.fanOffset ?? 0, depth: flag?.fanDepth ?? 0)
-      }, changed: { [weak self] motion in self?.applyFan(motion) })
-      applyFan(nil)
       look = currentLook()
       lookObservation = StateObservation(value: { [weak self] in self?.currentLook() ?? .frame }, changed: { [weak self] _ in
         self?.lookMayHaveChanged()
@@ -1139,22 +1111,6 @@ extension WorkspaceOverviewSheet {
     private struct RaiseRead: Equatable {
       var raised: Bool
       var pointed: Bool
-    }
-
-    private struct FanRead: Equatable {
-      var offset: CGFloat
-      var depth: Double
-    }
-
-    /// The fan: the card's layer is moved along the strip by its fan offset, on the transaction it changed in (the
-    /// fan's curve, `WorkspaceOverviewState.slideOut`; none as the fan is cut short, which stops it where it lands),
-    /// and drawn over or under the other cards by its depth (this window's card over the rest, a nearer card over a
-    /// farther one). Its frame stays on its place, so clicks and `cardFrames` are where the card lands.
-    private func applyFan(_ motion: Animation?) {
-      guard let layer else { return }
-      // Not gated: the slide is at the app's length already, and the fan runs only with animations on (`isOn`).
-      LayerMotion.set(layer, "transform.translation.x", to: flag.fanOffset, animation: motion, gated: false)
-      layer.zPosition = CGFloat(flag.fanDepth)
     }
 
     /// Its fill, the emboss and lift, the header, the placeholder, the edge and the drop look: made as the card first shows
@@ -1420,14 +1376,14 @@ extension WorkspaceOverviewSheet {
       let showsList = draws && !showsPlaceholder
       if showsList { buildList() }
       if listBuilt { list.isHidden = !showsList }
-      // The rows' `.onAppear`: the first time its own card shows them, they glide in from the top down when
-      // `glidesRows` says so (not this window's card, not while the strip moves under a still pointer, only with motion
-      // on); else they're simply there, and stay so. A search's card never glides.
-      if showsList, !searching, !glided {
-        glided = true
-        if state.glidesRows(workspace.id) {
-          state.rowGlides += 1
-          glideStart = CACurrentMediaTime()
+      // The rows' `.onAppear`: the first time its own card shows them (or the placeholder in their place: pages kept
+      // back, or none), they fade in when `fadesRows` says so (not this window's card, not while the strip moves under a
+      // still pointer, only with motion on); else they're simply there, and stay so. A search's card never fades.
+      if showsList || showsPlaceholder, !searching, !pagesShown {
+        pagesShown = true
+        if state.fadesRows(workspace.id) {
+          state.rowFades += 1
+          fadeIn(showsList ? list : placeholder)
         }
       }
       // `.onChange(of: drawsRows, initial: true)`: its pages (or its placeholder) are drawn this showing.
@@ -1515,8 +1471,7 @@ extension WorkspaceOverviewSheet {
       finishLayout(refuses: refuses, motion: motion)
     }
 
-    /// A card that can't take the page dragged steps back (no fade in the fan: a card coming out half see-through would
-    /// show the names of the cards under it).
+    /// A card that can't take the page dragged steps back.
     private func finishLayout(refuses: Bool, motion: Animation?) {
       let opacity: CGFloat = refuses ? 0.45 : 1
       if let l = layer { LayerMotion.set(l, "opacity", to: opacity, animation: motion) }
@@ -1588,7 +1543,6 @@ extension WorkspaceOverviewSheet {
         if added { listContent.addSubview(view) }
         view.show(row, workspace: workspace)
         if view.frame != frame { view.frame = frame }
-        if added { glide(view, index: i) }
       }
       for (id, view) in Array(rowViews) where !keep.contains(id) {
         view.removeFromSuperview()
@@ -1596,36 +1550,39 @@ extension WorkspaceOverviewSheet {
       }
     }
 
-    /// A row's part in its card's glide (`WorkspaceOverviewRowGlide`): hidden and `glideRise` up until its turn,
-    /// `glideRowDelay` after the row above it, then in place over `glideRowDuration` on easeOut, all at the app's length
-    /// (`Motion`). A row made after the glide began (scrolled into sight) joins it where it is; one made after its turn
-    /// is simply there.
-    private func glide(_ view: NSView, index: Int) {
-      guard let start = glideStart, index < Self.glidedRows else { return }
-      // Its own layer (it's in the card's layer-backed list already; this makes sure it has one now).
+    /// The card's pages fade in from clear (`WorkspaceOverviewOpening`). They're clear from the pass that builds them,
+    /// and the fade starts once their rows are made, laid out and drawn and that pass is committed: started with the
+    /// list, the fade played over rows not yet drawn, and their text came in after it was over (a pop).
+    private func fadeIn(_ view: NSView) {
       view.wantsLayer = true
-      guard let layer = view.layer else { return }
-      let delay = Motion.duration(WorkspaceOverviewFan.glideRowDelay) * Double(index)
-      let duration = Motion.duration(WorkspaceOverviewFan.glideRowDuration)
-      guard CACurrentMediaTime() < start + delay + duration else { return }
-      let curve = Animation.easeOut(duration: duration)
-      // From `glideRise` up (top-down here; a layer that isn't flipped counts up the other way).
-      var rise = -WorkspaceOverviewFan.glideRise
-      if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { rise = -rise }
-      guard let fade = curve.caAnimation(keyPath: "opacity", in: layer) as? CABasicAnimation,
-            let move = curve.caAnimation(keyPath: "position", in: layer) as? CABasicAnimation else { return }
-      fade.fromValue = -layer.opacity
-      fade.toValue = Float(0)
-      move.fromValue = NSValue(point: CGPoint(x: 0, y: rise))
-      move.toValue = NSValue(point: .zero)
-      for motion in [fade, move] {
-        motion.isAdditive = true
-        // `start` is media time: on the layer's clock (Slow motion slows the window's, `DeveloperSpeed`).
-        motion.beginTime = layer.convertTime(start, from: nil) + delay  // motion: delay is at Motion.duration (above)
-        motion.fillMode = .backwards
+      view.alphaValue = 0
+      startFadeWhenDrawn(view, tries: 0)
+    }
+
+    private func startFadeWhenDrawn(_ view: NSView, tries: Int) {
+      WorkspaceOverviewOpening.afterCommit { [weak self, weak view] in
+        guard let self, let view, let layer = view.layer else { return }
+        func pending(_ v: NSView) -> Bool { !v.isHidden && (v.needsLayout || v.needsDisplay || v.subviews.contains(where: pending)) }
+        let drawn = (view !== self.list || !self.rowViews.isEmpty) && !pending(view)
+        // Not drawn yet: another look a little later, for at most about half a second, then the fade starts anyway.
+        if !drawn, tries < WorkspaceOverviewOpening.drawnTries {
+          DispatchQueue.main.asyncAfter(deadline: .now() + WorkspaceOverviewOpening.drawnRetry) { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.startFadeWhenDrawn(view, tries: tries + 1)
+          }
+          return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        view.alphaValue = 1
+        if let fade = Animation.easeInOut(duration: Motion.duration(WorkspaceOverviewOpening.fadeDuration))
+          .caAnimation(keyPath: "opacity", in: layer) as? CABasicAnimation {
+          fade.fromValue = Float(0)
+          fade.toValue = Float(1)
+          layer.add(fade, forKey: "dew.opening.fade")
+        }
+        CATransaction.commit()
       }
-      layer.add(fade, forKey: "dew.glide.opacity")
-      layer.add(move, forKey: "dew.glide.position")
     }
 
     private func makeRow(_ row: WorkspaceOverview.Row) -> RowBase {

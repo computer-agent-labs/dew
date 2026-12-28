@@ -873,7 +873,6 @@ enum PixelSidebarRow {
       let look = scheme.rawValue
       env.run(.showAllWorkspaces)
       try await ctx.waitUntil("\(look): the Workspaces sheet opens", timeout: 3) { env.modals.modal == .workspaceOverview }
-      try await ctx.waitUntil("\(look): its fan ends", timeout: 3) { WorkspaceOverviewState.shown?.fanning == false }
       await ctx.sleep(0.8)
       shoot(rig, "overview", "rest", look, rect: whole)
       // The leftmost card on screen, the lowest of a column (y grows upward here): the same card every run. A card's id

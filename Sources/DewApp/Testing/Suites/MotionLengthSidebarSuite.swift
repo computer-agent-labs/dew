@@ -5,9 +5,9 @@ import AppKit
 import DewCore
 
 /// Every animation 25 % shorter (`Motion`), the sidebar and the Workspaces sheet: a reordered row's slide, the
-/// workspace row's drop-down (its drip, timed on screen: 200 ms open and 150 ms close), the sheet's opening
-/// fan. Each at `Motion.factor` 1 (the unscaled lengths) and 0.75 in the same build, to the same ends; with Reduce
-/// Motion (the unscaled lengths) and "Allow Animations" off (as at × 1). Explicit only: `motion-length-sidebar`.
+/// workspace row's drop-down (its drip, timed on screen: 200 ms open and 150 ms close), the sheet's cards' pages fading
+/// in as it opens. Each at `Motion.factor` 1 (the unscaled lengths) and 0.75 in the same build, to the same ends; with
+/// Reduce Motion (the unscaled lengths, or none) and "Allow Animations" off (as at × 1, or none). Explicit only: `motion-length-sidebar`.
 final class MotionLengthSidebarSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("motion-length-sidebar", explicitOnly: true) { s in
@@ -20,8 +20,9 @@ final class MotionLengthSidebarSuites: E2ESuiteProvider {
              requires: needs) { ctx in
         try await MotionLengthSidebarChecks.drip(ctx)
       }
-      s.test("Workspaces sheet: the opening fan plays at × 0.75, unscaled with Reduce Motion", timeout: 300, requires: needs) { ctx in
-        try await MotionLengthSidebarChecks.fan(ctx)
+      s.test("Workspaces sheet: the cards' pages fade in at × 0.75 as it opens, none with Reduce Motion or animations off", timeout: 300,
+             requires: needs) { ctx in
+        try await MotionLengthSidebarChecks.openingFade(ctx)
       }
     }]
   }
@@ -190,39 +191,41 @@ enum MotionLengthSidebarChecks {
 
   // MARK: Workspaces sheet
 
-  static func fan(_ ctx: E2EContext) async throws {
+  static func openingFade(_ ctx: E2EContext) async throws {
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
     MotionMeasure.takeMotion(ctx)
     let animations = app.preferences.enableAnimations
     app.setBoolPreference(.enableAnimations, true)
-    let savedFan = UserDefaults.standard.object(forKey: WorkspaceOverviewFan.defaultsKey)
-    UserDefaults.standard.set(true, forKey: WorkspaceOverviewFan.defaultsKey)
-    ctx.onCleanup {
-      app.setBoolPreference(.enableAnimations, animations)
-      UserDefaults.standard.set(savedFan, forKey: WorkspaceOverviewFan.defaultsKey)
-    }
-    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { try ctx.skip("the system's Reduce Motion is on: no fan") }
-    for i in 0..<4 { _ = try await ctx.workspace(d, "Motion fan \(i)", tree: [("f\(i)", [])]) }
+    ctx.onCleanup { app.setBoolPreference(.enableAnimations, animations) }
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { try ctx.skip("the system's Reduce Motion is on: no fade") }
+    for i in 0..<4 { _ = try await ctx.workspace(d, "Motion fade \(i)", tree: [("f\(i)", [])]) }
     let showAll = try ctx.unwrap(E2EInput.Key.character("a"), "the A key")
     w.makeFirstResponder(nil)
 
-    @MainActor func open() async throws -> (slides: [(duration: CFTimeInterval, delay: CFTimeInterval)], cards: [UUID: CGRect]) {
-      WorkspaceOverviewFan.lastScheduled = []
+    /// Each card's fade as the sheet opens (`WorkspaceOverviewOpening`): its length, read off the sheet's layers while it
+    /// runs (it leaves its layer when done).
+    @MainActor func open() async throws -> [CFTimeInterval] {
       for event in CommandTrackSuites.keyEvents(showAll, modifiers: [.command, .shift], in: w) { E2EInput.dispatch(event) }
       try await ctx.waitUntil("the Workspaces sheet opens", timeout: 5) { env.modals.modal == .workspaceOverview }
-      await ctx.sleep(0.9)
-      // By delay (ring), so runs compare slide for slide (they come from a dictionary, in no set order).
-      let slides = WorkspaceOverviewFan.lastScheduled.sorted { ($0.delay, $0.duration) < ($1.delay, $1.duration) }
-      let cards = WorkspaceOverviewState.shown?.cardFrames ?? [:]
+      var fades: [ObjectIdentifier: CFTimeInterval] = [:]
+      func scan(_ layer: CALayer) {
+        if let fade = layer.animation(forKey: "dew.opening.fade") { fades[ObjectIdentifier(layer)] = fade.duration / Double(fade.speed) }
+        layer.sublayers?.forEach(scan)
+      }
+      let end = ProcessInfo.processInfo.systemUptime + 0.9
+      while ProcessInfo.processInfo.systemUptime < end {
+        if let layer = app.commandSystem?.modalHostingView?.layer { scan(layer) }
+        await ctx.sleep(0.004)
+      }
       for event in CommandTrackSuites.keyEvents(.escape, in: w) { E2EInput.dispatch(event) }
       try await ctx.waitUntil("the Workspaces sheet closes", timeout: 5) { env.modals.modal == nil }
       await ctx.sleep(0.5)
-      return (slides, cards)
+      return Array(fades.values)
     }
 
-    var runs: [String: (slides: [(duration: CFTimeInterval, delay: CFTimeInterval)], cards: [UUID: CGRect])] = [:]
+    var runs: [String: [CFTimeInterval]] = [:]
     for (name, factor, reduce) in [("today", 1.0, false), ("x075", 0.75, false), ("reduce", 0.75, true)] {
       Motion.factor = factor
       Motion.reduceMotionOverride = reduce
@@ -230,27 +233,20 @@ enum MotionLengthSidebarChecks {
     }
     Motion.reduceMotionOverride = false
     for (name, run) in runs.sorted(by: { $0.key < $1.key }) {
-      ctx.log("fan \(name): \(run.slides.map { String(format: "%.0f+%.0f ms", $0.delay * 1000, $0.duration * 1000) }.joined(separator: ", "))")
+      ctx.log("fades \(name): \(run.sorted().map { String(format: "%.0f ms", $0 * 1000) }.joined(separator: ", "))")
     }
-    let today = runs["today"]?.slides ?? [], shorter = runs["x075"]?.slides ?? [], reduced = runs["reduce"]?.slides ?? []
-    try ctx.require(!today.isEmpty, "the fan ran (other cards in view)")
-    // The slides as designed (`WorkspaceOverview.fan`): 0.24 s for the nearest ring, longer further out, at most 0.32.
-    ctx.expect(today.allSatisfy { $0.duration > WorkspaceOverview.fanDuration - 1e-6 && $0.duration < WorkspaceOverview.fanLongestDuration + 1e-6 },
-               "the unscaled slides are 0.24 to 0.32 s")
-    ctx.expect(shorter.count == today.count && zip(shorter, today).allSatisfy { abs($0.duration - $1.duration * 0.75) < 1e-6
-      && abs($0.delay - $1.delay * 0.75) < 2e-3 }, "at × 0.75: each slide and its ring's delay × 0.75")
-    ctx.expect(reduced.count == today.count && zip(reduced, today).allSatisfy { abs($0.duration - $1.duration) < 1e-6 },
-               "with Reduce Motion: the unscaled slides")
-    let cardsToday = runs["today"]?.cards ?? [:], cardsShorter = runs["x075"]?.cards ?? [:]
-    ctx.expect(!cardsToday.isEmpty && cardsToday.allSatisfy { id, frame in
-      cardsShorter[id].map { abs($0.minX - frame.minX) < 0.5 && abs($0.minY - frame.minY) < 0.5 } ?? false
-    }, "the cards end in the same places at both lengths")
+    let today = runs["today"] ?? [], shorter = runs["x075"] ?? [], reduced = runs["reduce"] ?? []
+    try ctx.require(!today.isEmpty, "the other cards' pages faded in")
+    let designed = WorkspaceOverviewOpening.fadeDuration
+    ctx.expect(today.allSatisfy { abs($0 - designed) < 1e-6 }, "unscaled: each fade is \(designed) s")
+    ctx.expect(!shorter.isEmpty && shorter.allSatisfy { abs($0 - designed * 0.75) < 1e-6 }, "at × 0.75: each fade × 0.75")
+    ctx.expect(reduced.isEmpty, "with Reduce Motion: no fade", "\(reduced.count) faded")
 
-    // "Allow Animations" off: no fan, as today.
+    // "Allow Animations" off: no fade.
     app.setBoolPreference(.enableAnimations, false)
     try await ctx.waitUntil("animations off", timeout: 2) { !AnimationPolicy.app.enabled }
     let off = try await open()
-    ctx.expect(off.slides.isEmpty, "animations off: no fan, as today")
+    ctx.expect(off.isEmpty, "animations off: no fade", "\(off.count) faded")
     app.setBoolPreference(.enableAnimations, true)
   }
 }

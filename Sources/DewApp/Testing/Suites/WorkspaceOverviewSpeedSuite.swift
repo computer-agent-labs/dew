@@ -75,6 +75,20 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
   static let changed = NSEvent.Phase(rawValue: 2)
   static let ended = NSEvent.Phase(rawValue: 4)
 
+  /// The spread (standard deviation) of an RGBA thumbnail's gray levels: rows of text spread it, a plain fill doesn't.
+  static func graySpread(_ thumb: [UInt8]) -> Double {
+    var sum = 0.0, squares = 0.0, n = 0.0
+    for i in stride(from: 0, to: thumb.count - 3, by: 4) {
+      let gray = 0.299 * Double(thumb[i]) + 0.587 * Double(thumb[i + 1]) + 0.114 * Double(thumb[i + 2])
+      sum += gray
+      squares += gray * gray
+      n += 1
+    }
+    guard n > 0 else { return 0 }
+    let mean = sum / n
+    return max(0, squares / n - mean * mean).squareRoot()
+  }
+
   private func speed() -> E2ESuite {
     E2ESuite("wso-speed", explicitOnly: true) { s in
       s.summary = "Workspaces sheet open / close / sideways scroll on 21 workspaces and 1,714 pages, timed on screen beside Lazy Search."
@@ -163,8 +177,6 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
         @MainActor func showsRows(_ id: UUID, _ state: WorkspaceOverviewState) -> Bool {
           // A card that keeps its pages back (or has none) shows its placeholder: drawn when its rows would be.
           let keptBack = privateCards.contains(id) && app.currentWorkspace?.isPrivate != true
-          // Still sliding out in the opening's fan: no card draws its pages until it ends.
-          if state.fanning { return false }
           guard let tag = firstRow[id], !keptBack else { return state.rowsShown.contains(id) }
           // Its first row's view is in the window, laid out: the card has its rows. (Not the row's visible part: a card
           // a point into the strip doesn't show its rows' inset yet, and read as empty for a frame or two with its rows
@@ -200,20 +212,18 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           try await closeSheet()
         }
 
-        // MARK: Open, with the opening fan off and on (`WorkspaceOverviewFan`; on by default)
-        let savedFan = UserDefaults.standard.object(forKey: WorkspaceOverviewFan.defaultsKey)
-        defer { UserDefaults.standard.set(savedFan, forKey: WorkspaceOverviewFan.defaultsKey) }
-        for fan in [false, true] {
-        UserDefaults.standard.set(fan, forKey: WorkspaceOverviewFan.defaultsKey)
-        let variant = fan ? ".fan" : ""
+        // MARK: Open
         for (name, workspace) in positions {
           await go(to: workspace)
-          // Where its card settles, from an opening ahead of the rounds.
+          // Where its card settles, from an opening ahead of the rounds; and the card next to it, whose pages fade in.
+          // The nearest normal one: an incognito card next to it shows a placeholder in place of its rows.
+          let index = try ctx.unwrap(normal.firstIndex { $0.id == workspace.id }, "\(name): its card in the strip")
+          let neighbor = normal[index == 0 ? 1 : index - 1]
           await parkPointer()
           try await openSheet()
           await ctx.sleep(0.8)
           let card = try ctx.unwrap(cardRect(workspace.id), "\(name): its card in view")
-          let stripRect = try ctx.unwrap(E2EViewFrames.visibleFrame("workspaceOverview.strip", in: w), "\(name): the strip")
+          let neighborCard = try ctx.unwrap(cardRect(neighbor.id), "\(name): the card next to it in view")
           // `dew ui state` says where this card is and that it has its pages, for a rig outside the app (Measure).
           if let delegate = NSApp.delegate as? AppDelegate,
              let sheet = try? DewCommands(appDelegate: delegate).currentUIState().modal?.workspaces {
@@ -224,9 +234,12 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             failed.append("\(name): dew ui state has no Workspaces sheet")
           }
           try await closeSheet()
-          // Its name and first rows: there from the first frame once the sheet opens on it.
-          let region = NSRect(x: card.minX + 10, y: card.maxY - min(150, card.height - 10), width: card.width - 20, height: min(140, card.height - 20))
-          var onScreen: [Double] = [], filled: [Double] = [], passCounts: [Double] = [], builds: [Double] = [], fanEnds: [Double] = []
+          // A card's name and first rows: this one's there from the first frame once the sheet opens on it.
+          func rowsRegion(_ card: NSRect) -> NSRect {
+            NSRect(x: card.minX + 10, y: card.maxY - min(150, card.height - 10), width: card.width - 20, height: min(140, card.height - 20))
+          }
+          let region = rowsRegion(card)
+          var onScreen: [Double] = [], filled: [Double] = [], passCounts: [Double] = [], builds: [Double] = []
           for round in 0..<Self.rounds {
             await parkPointer()
             await ctx.sleep(0.3)
@@ -257,80 +270,70 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             } else {
               failed.append("open \(name) round \(round): no capture matched the settled card (\(samples.count) captures)")
             }
-            if let value = ms(t0, allFilled) { filled.append(value) } else { failed.append("open \(name)\(variant) round \(round): cards in view never all showed their pages") }
-            if fan, let end = WorkspaceOverviewState.shown?.fanEnded, let value = ms(t0, end) { fanEnds.append(value) }
+            if let value = ms(t0, allFilled) { filled.append(value) } else { failed.append("open \(name) round \(round): cards in view never all showed their pages") }
             try await closeSheet()
           }
-          ctx.metric("wso.open.\(name)\(variant).on_screen", samples: onScreen)
-          ctx.metric("wso.open.\(name)\(variant).all_in_view_filled", samples: filled)
-          ctx.metric("wso.open.\(name)\(variant).passes_to_on_screen", samples: passCounts, unit: "count")
-          ctx.metric("wso.open.\(name)\(variant).cards_built", samples: builds, unit: "count")
-          if fan { ctx.metric("wso.open.\(name).fan_end", samples: fanEnds) }
-          // The fan is seen moving: the cards' names across the strip change over many frames as they slide out, not in
-          // one or two (a slide timed from the first frame's layout reaches the screen mostly over, and seems to just
-          // appear). Recorded as the window server shows it (`E2EWindowStream`): the fan is one Core Animation
-          // animation, and a window capture (the sampler's) has only its end state, never the frames between. The
-          // stream needs Screen Recording; without it the timings above still count, and only this goes unchecked.
-          if fan && !E2EWindowStream.isAvailable {
-            ctx.log("\(name): the fan's frames not recorded (no Screen Recording permission, which the window stream needs)")
-          } else if fan {
-            await parkPointer()
-            await ctx.sleep(0.3)
-            let band = NSRect(x: stripRect.minX + 20, y: stripRect.maxY - 50, width: stripRect.width - 40, height: 40)
-            let stream = try await E2EWindowStream.start(w, maxFrames: 200)
-            // Stopped however the test ends (a failed step mustn't leave it recording into later steps).
-            ctx.onCleanup { _ = await stream.stop() }
-            try await ctx.waitUntil("\(name): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
-            await ctx.sleep(0.05)
-            let t0 = ProcessInfo.processInfo.systemUptime
-            for event in events(showAll, modifiers: [.command, .shift]) { E2EInput.dispatch(event) }
-            _ = await ctx.poll(timeout: 3) {
-              guard let state = WorkspaceOverviewState.shown, (state.fanStartedAt ?? 0) >= t0 else { return false }
-              return state.fanEnded != nil
-            }
-            await ctx.sleep(0.3)
-            let frames = await stream.stop().filter { $0.contentScale == 1 }
-            let shotRect = NSRect(origin: .zero, size: w.frame.size)
-            let samples: [(time: TimeInterval, image: CGImage, thumb: [UInt8]?)] = frames.compactMap { f in
-              guard let image = E2EScreenSampler.crop(f.image, part: band, of: shotRect) else { return nil }
-              return (f.time, f.image, E2EScreenSampler.thumbnail(of: image))
-            }
-            let state = WorkspaceOverviewState.shown
-            let started = state?.fanStartedAt.flatMap { $0 >= t0 ? $0 : nil }, ended = state?.fanEnded
-            if let started, let ended {
-              let during = samples.filter { $0.time >= started && $0.time <= ended + 0.02 }
-              // The cards mid-slide: the recorded frame nearest the fan's middle.
-              let halfway = (started + ended) / 2
-              if let mid = during.min(by: { abs($0.time - halfway) < abs($1.time - halfway) }), let png = E2ECapture.pngData(mid.image) {
-                ctx.attach(png, name: "wso-fan-mid-\(name).png")
-              }
-              let moving = zip(during.dropFirst(), during).filter { (E2EScreenSampler.changedFraction($0.thumb, $1.thumb) ?? 0) > 0.01 }.count
-              ctx.metric("wso.open.\(name).fan_start", samples: [ms(t0, started) ?? 0])
-              ctx.metric("wso.open.\(name).fan_frames_moving", samples: [Double(moving)], unit: "count")
-              ctx.expect(moving >= 5, "\(name): the fan is seen sliding over several frames",
-                         "\(moving) of \(during.count) captures changed while it ran (\(Int((ended - started) * 1000)) ms)")
+          ctx.metric("wso.open.\(name).on_screen", samples: onScreen)
+          ctx.metric("wso.open.\(name).all_in_view_filled", samples: filled)
+          ctx.metric("wso.open.\(name).passes_to_on_screen", samples: passCounts, unit: "count")
+          ctx.metric("wso.open.\(name).cards_built", samples: builds, unit: "count")
+          // The next card's pages are seen fading in: its rows start near clear and fill over several frames, not in one
+          // (a fade that never starts, or starts before its rows are drawn, shows them at once). Recorded as the window
+          // server shows it (`E2EWindowStream`): the fade is a Core Animation animation, and a window capture (the
+          // sampler's) has only its end state. How far in each frame is the rows' contrast (their gray levels' spread)
+          // between the faintest frame (the card's empty fill) and the settled one. The stream needs Screen Recording;
+          // without it the timings above still count, and only this goes unchecked.
+          guard E2EWindowStream.isAvailable else {
+            ctx.log("\(name): the fade's frames not recorded (no Screen Recording permission, which the window stream needs)")
+            continue
+          }
+          await parkPointer()
+          await ctx.sleep(0.3)
+          let fadeRegion = rowsRegion(neighborCard)
+          let stream = try await E2EWindowStream.start(w, maxFrames: 200)
+          // Stopped however the test ends (a failed step mustn't leave it recording into later steps).
+          ctx.onCleanup { _ = await stream.stop() }
+          try await ctx.waitUntil("\(name): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+          await ctx.sleep(0.05)
+          let t0 = ProcessInfo.processInfo.systemUptime
+          for event in events(showAll, modifiers: [.command, .shift]) { E2EInput.dispatch(event) }
+          _ = await ctx.poll(timeout: 3) {
+            guard let state = WorkspaceOverviewState.shown else { return false }
+            return showsRows(neighbor.id, state)
+          }
+          await ctx.sleep(0.5)
+          let frames = await stream.stop().filter { $0.contentScale == 1 && $0.time >= t0 }
+          let fades = WorkspaceOverviewState.shown?.rowFades ?? 0
+          let shotRect = NSRect(origin: .zero, size: w.frame.size)
+          let spreads: [(time: TimeInterval, image: CGImage, spread: Double)] = frames.compactMap { f in
+            guard let image = E2EScreenSampler.crop(f.image, part: fadeRegion, of: shotRect),
+                  let thumb = E2EScreenSampler.thumbnail(of: image) else { return nil }
+            return (f.time, f.image, Self.graySpread(thumb))
+          }
+          ctx.metric("wso.open.\(name).row_fades", samples: [Double(fades)], unit: "count")
+          ctx.expect(fades > 0, "\(name): the other cards' pages fade in", "none did")
+          if let full = spreads.last?.spread, let faintest = spreads.indices.min(by: { spreads[$0].spread < spreads[$1].spread }),
+             full - spreads[faintest].spread > 2 {
+            let floor = spreads[faintest].spread
+            let progress = spreads[faintest...].map { (time: $0.time, image: $0.image, done: ($0.spread - floor) / (full - floor)) }
+            if let visible = progress.firstIndex(where: { $0.done >= 0.05 }),
+               let complete = progress[visible...].firstIndex(where: { $0.done >= 0.95 }) {
+              let first = progress[visible]
+              ctx.metric("wso.open.\(name).fade_first_visible", samples: [first.done], unit: "share")
+              ctx.metric("wso.open.\(name).fade_frames_to_full", samples: [Double(complete - visible)], unit: "count")
+              ctx.metric("wso.open.\(name).fade_start", samples: [ms(t0, first.time) ?? 0])
+              let mid = progress[visible...complete].min { abs($0.done - 0.5) < abs($1.done - 0.5) }
+              if let mid, let png = E2ECapture.pngData(mid.image) { ctx.attach(png, name: "wso-fade-mid-\(name).png") }
+              ctx.expect(first.done < 0.5 && complete - visible >= 3, "\(name): the next card's pages are seen fading in over several frames",
+                         String(format: "first frame showing them %.0f%% in, full %d frames later", first.done * 100, complete - visible))
             } else {
-              failed.append("open \(name): the fan didn't start and end (started \(started.map { "\($0)" } ?? "never"))")
+              failed.append("open \(name): the next card's rows never filled in the recording (\(spreads.count) frames)")
             }
-            // The cards' pages glide in once they've landed, one at a time going down.
-            await ctx.sleep(0.5)
-            ctx.metric("wso.open.\(name).row_glides", samples: [Double(state?.rowGlides ?? 0)], unit: "count")
-            ctx.expect((state?.rowGlides ?? 0) > 0, "\(name): the other cards' pages glide in", "none did")
-            try await closeSheet()
-            // Pictures of the motion, apart from the timed opening: their pages mid-glide, then settled (the cards
-            // mid-slide are the recording's, above).
-            await parkPointer()
-            await ctx.sleep(0.3)
-            let t1 = ProcessInfo.processInfo.systemUptime
-            for event in events(showAll, modifiers: [.command, .shift]) { E2EInput.dispatch(event) }
-            _ = await ctx.poll(timeout: 3) { (WorkspaceOverviewState.shown?.fanEnded ?? 0) > t1 }
-            await ctx.sleep(0.1)
-            _ = ctx.capture(w, "wso-glide-mid-\(name)")
-            await ctx.sleep(0.6)
-            _ = ctx.capture(w, "wso-settled-\(name)")
-            try await closeSheet()
+          } else {
+            failed.append("open \(name): no frames of the next card's rows to read the fade from (\(spreads.count) frames)")
           }
-        }
+          _ = ctx.capture(w, "wso-settled-\(name)")
+          try await closeSheet()
         }
 
         // MARK: Close (fresh, and after → walked the strip to its far end)

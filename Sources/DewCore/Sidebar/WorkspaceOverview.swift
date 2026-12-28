@@ -310,45 +310,34 @@ public enum WorkspaceOverview {
       : StripDemand(inView: shown, ahead: before, behind: Array(after.prefix(1)))
   }
 
-  // MARK: The opening's fan
+  /// The strip's offset as its moves come in, and which of them hold the pointer (a strip moving under a still pointer
+  /// gives its cards no hover or click until it rests). The opening's own moves don't: putting the sheet in the window
+  /// resets the strip to its start, and the sheet's first layout puts it back on this window's card. Held for those,
+  /// the cards drawn meanwhile showed their pages at once instead of fading in.
+  public struct StripMoves: Equatable, Sendable {
+    public private(set) var offset: CGFloat
+    /// The sheet's first layout has placed the strip (`placed()`): every move from then on is the person's.
+    public private(set) var isPlaced = false
 
-  /// One card's part in the opening's fan, the others sliding out from under the current card, in the middle, like a
-  /// hand of cards: it starts `dx` along the strip from its place (right under this window's card) and slides to its
-  /// place, `delay` after the slide's start, over `duration`. `ring` is how many cards it is from this window's card; a
-  /// nearer card is drawn over a farther one.
-  public struct FanSlide: Equatable, Sendable {
-    public var index: Int
-    public var dx: CGFloat
-    public var ring: Int
-    public var delay: Double
-    public var duration: Double
-  }
+    public init(offset: CGFloat = 0) {
+      self.offset = offset
+    }
 
-  /// The slide's timing: the nearest ring over 240 ms, 30 ms more for each ring out (they travel
-  /// further) up to 320 ms, each ring starting 18 ms after the one inside it.
-  public static let fanDuration: Double = 0.24
-  public static let fanDurationPerRing: Double = 0.03
-  public static let fanLongestDuration: Double = 0.32
-  public static let fanRingDelay: Double = 0.018
+    /// The strip is at `offset` without a move of its own (the sheet's first frame): what holds is unchanged.
+    public mutating func start(at offset: CGFloat) {
+      self.offset = offset
+    }
 
-  /// The fan for a strip opening at `opening` on the card at `current`: the other cards it shows, each starting under
-  /// that card. The opening centers it unless that would scroll past an end, so at the strip's first card (or last) the
-  /// whole fan goes one way, and a card cut by the strip's edge comes out too. Nearest first.
-  public static func fan(opening: StripOpening, current: Int, cardWidth: CGFloat, spacing: CGFloat) -> [FanSlide] {
-    let pitch = cardWidth + spacing
-    return opening.inView.filter { $0 != current }
-      .map { index in
-        let ring = abs(index - current)
-        return FanSlide(index: index, dx: CGFloat(current - index) * pitch, ring: ring,
-                        delay: Double(ring - 1) * fanRingDelay,
-                        duration: min(fanLongestDuration, fanDuration + Double(ring - 1) * fanDurationPerRing))
-      }
-      .sorted { ($0.ring, $0.index) < ($1.ring, $1.index) }
-  }
+    /// The strip moved to `offset`: nil when it didn't move, else whether this move holds the pointer.
+    public mutating func move(to offset: CGFloat) -> Bool? {
+      guard offset != self.offset else { return nil }
+      self.offset = offset
+      return isPlaced
+    }
 
-  /// When the whole fan has ended: its last card's delay and duration.
-  public static func fanLength(_ fan: [FanSlide]) -> Double {
-    fan.map { $0.delay + $0.duration }.max() ?? 0
+    public mutating func placed() {
+      isPlaced = true
+    }
   }
 
   // MARK: The drag, in the sheet
