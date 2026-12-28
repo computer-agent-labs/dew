@@ -235,6 +235,9 @@ MainActor.assumeIsolated {
     do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
   }
   LaunchMarks.mark("main.accountDataOpened")
+#if DEW_E2E
+  Harness.hooks?.profileReady(options: launchOptions)  // before the launch reads the profile (LaunchPrefetch)
+#endif
   // Warm SQLite DB and Chromium profile Preferences into the OS page cache off-main via pure-C F_RDADVISE
   // while AppKit boots and CEF initializes (safe across PartitionAlloc's zone swap).
   if ownsProfile, !launchOptions.engineHarness, !launchOptions.mockEngine,

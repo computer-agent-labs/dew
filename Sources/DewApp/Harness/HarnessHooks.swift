@@ -17,6 +17,9 @@ protocol HarnessHooks: AnyObject {
   func installBackground()
   /// An E2E suite's runner, once the app delegate exists (`E2EHooks`).
   func install(options: LaunchOptions, appDelegate: AppDelegate)
+  /// The profile's folder is ready (after `--reset-state` emptied it) and nothing has read it yet: what an E2E run's
+  /// profile starts with (`E2EProfileSeed`).
+  func profileReady(options: LaunchOptions)
   /// `--engine-harness`: the bare engine window's self-tests (`EngineHarness`).
   func runEngineHarness(engine: any BrowserEngine, options: LaunchOptions)
   /// `--ui-scenario=…` (`UIScenarios`).

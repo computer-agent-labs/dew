@@ -7,7 +7,8 @@ import DewCore
 /// The top bar's extensions from a launch's first frame (`ExtensionsModel.shown`): three launches on one profile,
 /// `scripts/run-e2e.sh extensions-first-frame` (explicit only). The engine lists the extensions a second or more after
 /// the window shows; the bar draws the list it gave last time until then.
-/// - extensions-first-frame-seed: the probe extension (the run's `--load-extension`) pinned to the top bar.
+/// - extensions-first-frame-seed: the probe extension (the run's `--load-extension`) pinned to the top bar, on a profile
+///   with nothing seeded (`--e2e-no-profile-seed`): what the next launch draws is what this one saved.
 /// - extensions-first-frame-check: relaunched, the bar had the pin and the puzzle as the window first showed, before the
 ///   engine had listed them, where they are once it has. Then one more extension kept and pinned, as one removed while
 ///   Dew wasn't running leaves them.

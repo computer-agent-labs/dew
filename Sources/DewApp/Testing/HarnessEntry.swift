@@ -15,6 +15,8 @@ final class HarnessEntry: NSObject, HarnessHooks {
 
   func install(options: LaunchOptions, appDelegate: AppDelegate) { E2EHooks.install(options: options, appDelegate: appDelegate) }
 
+  func profileReady(options: LaunchOptions) { E2EProfileSeed.seed(options: options) }
+
   func runEngineHarness(engine: any BrowserEngine, options: LaunchOptions) { EngineHarness.run(engine: engine, options: options) }
 
   func runUIScenarios(app: AppState, window: NSWindow, options: LaunchOptions) {

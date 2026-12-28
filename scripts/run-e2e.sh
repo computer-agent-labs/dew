@@ -260,8 +260,9 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
                    webkit-held-pause-restored "--e2e-drm-routes=localhost,127.0.0.1") ;;
     webkit-blocker-relaunch) PHASES=("webkit-blocker-relaunch-seed:1" "webkit-blocker-relaunch-back:0") ;;   # WebKitBlockerRelaunchE2ESuites
     after-show-restored) PHASES=("after-show-restored-seed:1" "ui/after show: a restored web page*:0") ;;   # UILaunchAfterShowTests
-    extensions-first-frame)   # ExtensionsFirstFrameRelaunchE2ESuites
-      PHASES=("extensions-first-frame-seed:1" "extensions-first-frame-check:0" "extensions-first-frame-removed:0") ;;
+    extensions-first-frame)   # ExtensionsFirstFrameRelaunchE2ESuites: the first launch saves the list itself (no seed)
+      PHASES=("extensions-first-frame-seed:1" "extensions-first-frame-check:0" "extensions-first-frame-removed:0")
+      PHASE_EXTRA=(extensions-first-frame-seed "--e2e-no-profile-seed") ;;
     extension-pages-relaunch)   # ExtensionPagesRelaunchE2ESuites, with Tips on
       PHASES=("extension-pages-held:1" "extension-pages-back:0")
       PHASE_EXTRA=(extension-pages-held "--hints" extension-pages-back "--hints") ;;
