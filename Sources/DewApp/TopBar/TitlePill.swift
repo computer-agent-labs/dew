@@ -998,7 +998,7 @@ final class TitlePill: NSView {
   /// Whether the workspace's extension puzzle shows (installed list non-empty).
   static func hasExtensionPuzzle(_ app: AppState) -> Bool {
     guard let extensions = app.extensions, app.currentWorkspace != nil else { return false }
-    return !extensions.model.installed.isEmpty
+    return !extensions.model.shown.isEmpty
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order (`TitlePill.foldable`): copy link, the
@@ -1167,7 +1167,7 @@ final class TitlePill: NSView {
     let foldsPins = s.extensionPlaces > 0 && !inSidebar
     // Every pin to start with (`.max`), never more than the workspace has or the row could hold side by side, as in
     // `layout`: the walk folds them one at a time.
-    let pinned = foldsPins ? s.extensionWorkspace.flatMap { app.extensions?.model.pinnedExtensions(in: $0).count } ?? 0 : 0
+    let pinned = foldsPins ? s.extensionWorkspace.flatMap { app.extensions?.model.shownPinnedExtensions(in: $0).count } ?? 0 : 0
     let startPins = min(maxInlinePins, pinned, Int(max(0, width) / (ExtensionPillCluster.placeWidth + ExtensionPillCluster.gap)))
     let (projects, own) = (steps.map(\.project), steps.map(\.own))
     let walked = ProjectFold.walk(pins: foldsPins ? startPins : 0, steps: steps.count,
@@ -1826,7 +1826,7 @@ final class TitlePill: NSView {
     let hasExt = s.extensionPlaces > 0
     let wsID = s.extensionWorkspace
     // Every pin to start with, never more than the row could hold side by side; step 2 folds them one at a time.
-    let pinned = hasExt ? wsID.flatMap { app.extensions?.model.pinnedExtensions(in: $0).count } ?? 0 : 0
+    let pinned = hasExt ? wsID.flatMap { app.extensions?.model.shownPinnedExtensions(in: $0).count } ?? 0 : 0
     let pinPitch = ExtensionPillCluster.placeWidth + ExtensionPillCluster.gap
     var maxInlinePins = min(pinned, Int(max(0, bounds.width) / pinPitch))
     func extPlaces(pins: Int) -> Int {

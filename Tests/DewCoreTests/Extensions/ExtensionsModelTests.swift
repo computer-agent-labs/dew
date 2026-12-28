@@ -1,3 +1,6 @@
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import DewCore
 
@@ -828,10 +831,12 @@ final class ExtensionsModelTests: XCTestCase {
   }
 
   /// Pins were gone after every restart. The model starts at launch before the engine has listed Chrome's
-  /// extensions (an empty list) and pruned every pin and scope against it.
+  /// extensions (an empty list) and pruned every pin and scope against it. The top bar draws the list the engine gave
+  /// last time (`shown`) until it lists them again, so the puzzle and the pins are there from the first frame.
   func testPinsSurviveARelaunchBeforeTheEngineListsExtensions() {
     let persistence = InMemoryExtensionSettingsPersistence()
-    let first = ExtensionsModel(controller: controller, persistence: persistence)
+    let memory = InMemoryExtensionsBarMemoryStore()
+    let first = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory)
     first.setPinned(onePassword, in: work, pinned: true)
     first.move(grammar, to: .workspace(work), from: work)
     first.setPinned(grammar, in: work, pinned: true)
@@ -839,15 +844,21 @@ final class ExtensionsModelTests: XCTestCase {
     let installed = controller.installed
     controller.installed = []
     controller.isInstalledListCurrent = false
-    let relaunched = ExtensionsModel(controller: controller, persistence: persistence)
+    let relaunched = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory)
     XCTAssertFalse(relaunched.isInstalledListCurrent, "not listed yet: views say nothing about what's installed")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "not listed yet: nothing pruned")
     XCTAssertTrue(relaunched.isPinned(grammar, in: work))
+    let pinsBefore = relaunched.shownPinnedExtensions(in: work).map(\.id)
+    XCTAssertEqual(pinsBefore, [onePassword, grammar], "not listed yet: the bar draws last launch's pins")
+    XCTAssertEqual(relaunched.shown.map(\.id), installed.map(\.id), "and has the puzzle")
+    XCTAssertNil(relaunched.info(onePassword), "a remembered extension is only drawn, never acted on")
 
     controller.installed = installed
     controller.isInstalledListCurrent = true
     relaunched.reloadInstalled()
     XCTAssertTrue(relaunched.isInstalledListCurrent, "listed")
+    XCTAssertEqual(relaunched.shownPinnedExtensions(in: work).map(\.id), pinsBefore, "listed unchanged: nothing moves")
+    XCTAssertTrue(relaunched.remembered.isEmpty, "the engine's list is the bar's from now on")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "listed: pins kept")
     XCTAssertEqual(relaunched.scope(of: grammar, in: work), .workspace(work))
     XCTAssertTrue(relaunched.isPinned(grammar, in: work))
@@ -856,6 +867,79 @@ final class ExtensionsModelTests: XCTestCase {
     relaunched.reloadInstalled()
     XCTAssertFalse(relaunched.settings.workspacePinnedIDs.values.contains { $0.contains(grammar) }, "uninstalled: leaves the lists")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work))
+    XCTAssertEqual(memory.saved?.extensions.map(\.id), controller.installed.map(\.id), "kept for the next launch")
+
+    // Removed while Dew wasn't running: drawn from the first frame, gone once the engine's list comes without it.
+    controller.installed = []
+    controller.isInstalledListCurrent = false
+    let third = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory)
+    XCTAssertEqual(third.shownPinnedExtensions(in: work).map(\.id), [onePassword])
+    controller.installed = installed.filter { $0.id != grammar && $0.id != onePassword }
+    controller.isInstalledListCurrent = true
+    third.reloadInstalled()
+    XCTAssertEqual(third.shownPinnedExtensions(in: work).map(\.id), [])
+
+    // A later listing that fails draws nothing remembered: the bar has the engine's lists from its first on.
+    controller.installed = []
+    controller.isInstalledListCurrent = false
+    third.reloadInstalled()
+    XCTAssertTrue(third.shown.isEmpty)
+
+    // Nothing kept (a first launch, or a profile with no extensions): nothing drawn until the engine lists them.
+    let fresh = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(),
+                                barMemory: InMemoryExtensionsBarMemoryStore())
+    XCTAssertTrue(fresh.shown.isEmpty)
+  }
+
+  /// The kept list's icons are 36 px copies (the engine gives each extension's largest manifest icon, 128 px for most):
+  /// the bar decodes small pictures before the first frame. An unchanged icon isn't copied again, a changed one replaces
+  /// its copy, one gone takes its copy with it, and an entry without a copy reads the engine's icon. No list kept is
+  /// nothing kept, whatever icons the engine saved: the bar waits for the engine's list.
+  func testKeptListIconsAreSmallCopies() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("bar-memory-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: directory) }
+    func png(red: CGFloat) -> Data {
+      let context = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.setFillColor(red: red, green: 0.4, blue: 0.6, alpha: 1)
+      context.fillEllipse(in: CGRect(x: 0, y: 0, width: 128, height: 128))
+      let out = NSMutableData()
+      let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil)!
+      CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+      XCTAssertTrue(CGImageDestinationFinalize(destination))
+      return out as Data
+    }
+    func side(_ data: Data?) -> Int? {
+      guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+      return properties[kCGImagePropertyPixelWidth] as? Int
+    }
+    let (first, second) = (png(red: 1), png(red: 0))
+    let a = ExtensionsBarMemory.Entry(id: "a", name: "A", isEnabled: true, needsPermissionApproval: false)
+    let b = ExtensionsBarMemory.Entry(id: "b", name: "B", isEnabled: true, needsPermissionApproval: false)
+    ExtensionsBarMemory(extensions: [a, b]).save(in: directory, icons: ["a": first, "b": second])
+    let loaded = try XCTUnwrap(ExtensionsBarMemory.load(from: directory))
+    XCTAssertEqual(side(loaded.icons["a"]), ExtensionsBarMemory.smallIconPixels)
+    XCTAssertEqual(side(loaded.icons["b"]), ExtensionsBarMemory.smallIconPixels)
+
+    let small = ExtensionsBarMemory.smallIconDirectory(in: directory)
+    let copy = small.appendingPathComponent(try XCTUnwrap(loaded.memory.extensions.first?.icon))
+    try Data("kept".utf8).write(to: copy)
+    ExtensionsBarMemory(extensions: [a, b]).save(in: directory, icons: ["a": first, "b": second])
+    XCTAssertEqual(try Data(contentsOf: copy), Data("kept".utf8), "unchanged: not copied again")
+
+    ExtensionsBarMemory(extensions: [a]).save(in: directory, icons: ["a": second])
+    let left = try files.contentsOfDirectory(atPath: small.path)
+    XCTAssertEqual(left.count, 1, "b gone, and a's old copy replaced: \(left)")
+    XCTAssertEqual(ExtensionsBarMemory.load(from: directory)?.icons["a"].flatMap(side), ExtensionsBarMemory.smallIconPixels)
+
+    let uncopied = directory.appendingPathComponent("uncopied")
+    try files.createDirectory(at: ExtensionsBarMemory.iconDirectory(in: uncopied), withIntermediateDirectories: true)
+    try first.write(to: ExtensionsBarMemory.iconDirectory(in: uncopied).appendingPathComponent("a.png"))
+    XCTAssertNil(ExtensionsBarMemory.load(from: uncopied), "no list kept: nothing drawn from the engine's saved icons")
+    ExtensionsBarMemory(extensions: [a]).save(in: uncopied)
+    XCTAssertEqual(ExtensionsBarMemory.load(from: uncopied)?.icons["a"], first, "an entry without a copy: the engine's icon")
   }
 
   func testOverlappingChromeSyncsEndOnTheLastWorkspace() async {

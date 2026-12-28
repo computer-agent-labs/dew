@@ -154,14 +154,23 @@ final class ExtensionPillCluster: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// What `sync` builds from, value-compared: a refresh that writes the same extensions back lays nothing out.
+  /// What `sync` builds from, value-compared: a refresh that writes the same extensions back lays nothing out. Of each
+  /// extension, only what its button takes from it (`ExtensionIconButton.show`: its id and name); its icon and look follow
+  /// the model on their own. So the engine's first list, taking over from the one it gave last time
+  /// (`ExtensionsModel.shown`), lays nothing out when it has the same extensions.
   private struct Shown: Equatable {
     var layout: ExtensionPillLayout
-    var installed: [ExtensionInfo]
+    var extensions: [Drawn]
+  }
+
+  private struct Drawn: Equatable {
+    var id: String
+    var name: String
   }
 
   private func readShown() -> Shown {
-    Shown(layout: system.pillLayout(in: workspaceID, maxInline: maxInlinePins), installed: system.model.installed)
+    Shown(layout: system.pillLayout(in: workspaceID, maxInline: maxInlinePins),
+          extensions: system.model.shown.map { Drawn(id: $0.id, name: $0.name) })
   }
 
   override var isFlipped: Bool { true }
@@ -227,7 +236,7 @@ final class ExtensionPillCluster: NSView {
     }
     if let id = layout.temporary, let info = model.info(id) { shown.append(button(info, temporary: true)) }
     // Inline pins sit to the puzzle's left, oldest nearest the puzzle so pinning or folding newest-first never moves surviving pins.
-    for info in layout.inline.reversed().compactMap(model.info) { shown.append(button(info, temporary: false)) }
+    for info in layout.inline.reversed().compactMap(model.shownInfo) { shown.append(button(info, temporary: false)) }
     if layout.showPuzzle {
       let view = puzzle ?? {
         let view = ExtensionPillOverflowButton(app: app, system: system, workspaceID: workspaceID)
@@ -502,9 +511,9 @@ final class ExtensionIconButton: NSView {
     var state = State()
     state.action = interactive ? system.actionAppearance(info.id, in: workspaceID) : nil
     state.isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
-    state.needsApproval = system.model.info(info.id)?.needsPermissionApproval == true
+    state.needsApproval = system.model.shownInfo(info.id)?.needsPermissionApproval == true
     state.reportsFrame = interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID
-    if interactive, let live = system.model.info(info.id), live.isEnabled, !live.needsPermissionApproval {
+    if interactive, let live = system.model.shownInfo(info.id), live.isEnabled, !live.needsPermissionApproval {
       state.isActive = system.model.isActive(info.id, in: workspaceID)
     }
     return state
@@ -1247,7 +1256,7 @@ final class ExtensionPillOverflowList: NSView {
       self?.needsLayout = true
     }
     activeObservation = StateObservation(
-      value: { [weak self] in self?.activeIDs() ?? [] },
+      value: { [weak self] in self?.activeInfos() ?? [] },
       changed: { [weak self] _ in self?.rebuild(preserveOrder: true) }
     )
     rebuild(preserveOrder: false)
@@ -1272,12 +1281,14 @@ final class ExtensionPillOverflowList: NSView {
   /// The first tile, when it takes the keyboard (Full Keyboard Access on).
   var firstKeyView: NSView? { ordered.first.flatMap { $0.acceptsFirstResponder ? $0 : nil } }
 
-  private func activeIDs() -> [String] {
-    system.model.activeExtensions(in: workspaceID).map(\.id)
+  /// Whole infos, not ids: the engine's list taking over from the remembered one (`ExtensionsModel.shown`) gives the
+  /// tiles its extensions, with what they act on.
+  private func activeInfos() -> [ExtensionInfo] {
+    system.model.shownActiveExtensions(in: workspaceID)
   }
 
   private func orderedExtensions(preserveOrder: Bool) -> [ExtensionInfo] {
-    let active = system.model.activeExtensions(in: workspaceID)
+    let active = system.model.shownActiveExtensions(in: workspaceID)
     let byID = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
     if preserveOrder, !snapshot.isEmpty {
       var result = snapshot.compactMap { byID[$0] }
@@ -1288,7 +1299,7 @@ final class ExtensionPillOverflowList: NSView {
       snapshot = result.map(\.id)
       return result
     }
-    let pinnedIDs = system.model.pinnedExtensions(in: workspaceID).map(\.id)
+    let pinnedIDs = system.model.shownPinnedExtensions(in: workspaceID).map(\.id)
     let pinned = pinnedIDs.compactMap { byID[$0] }
     let pinnedSet = Set(pinned.map(\.id))
     let unpinned = active.filter { !pinnedSet.contains($0.id) }

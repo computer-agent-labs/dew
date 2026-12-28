@@ -76,6 +76,18 @@ public final class ExtensionsModel {
   /// `controller.isInstalledListCurrent` as of the last `reloadInstalled()`, observable: until the engine's first listing
   /// after launch (and after a failed one) `installed` is empty, not "nothing installed", so views say nothing about it.
   public private(set) var isInstalledListCurrent = false
+  /// The extensions as the engine listed them in an earlier run (`ExtensionsBarMemory`), until its first listing in this
+  /// one; empty after it, and with nothing kept.
+  public private(set) var remembered: [ExtensionInfo] = []
+  @ObservationIgnored private let barMemory: (any ExtensionsBarMemoryStore)?
+  @ObservationIgnored private var keptMemory: ExtensionsBarMemory?
+  /// The icons `keptMemory` was saved with, as the engine gave them; nil until this launch saved it.
+  @ObservationIgnored private var keptIcons: [String: Data]?
+  /// What the top bar draws: the engine's list, or until its first listing, the one it gave last time (`remembered`), so
+  /// the puzzle and the pins are where they'll stay from the first frame. Only drawn: nothing acts on a remembered one
+  /// until the engine lists it (`ExtensionsSystem.togglePopup`).
+  public var shown: [ExtensionInfo] { isInstalledListCurrent || remembered.isEmpty ? installed : remembered }
+  public func shownInfo(_ id: String) -> ExtensionInfo? { shown.first { $0.id == id } }
 
   /// Names as Dew shows them (the catalog name for known extensions).
   static func withDisplayNames(_ infos: [ExtensionInfo]) -> [ExtensionInfo] {
@@ -193,9 +205,15 @@ public final class ExtensionsModel {
   /// app installs them.
   @ObservationIgnored public var onDefaultsWaiting: (@MainActor () -> Void)?
 
-  public init(controller: any ExtensionsController, persistence: any ExtensionSettingsPersistence) {
+  public init(controller: any ExtensionsController, persistence: any ExtensionSettingsPersistence,
+              barMemory: (any ExtensionsBarMemoryStore)? = nil) {
     self.controller = controller
     self.persistence = persistence
+    self.barMemory = barMemory
+    if let remembered = barMemory?.load() {
+      self.remembered = remembered
+      keptMemory = ExtensionsBarMemory(installed: remembered)
+    }
     let loaded = persistence.load()
     self.settings = loaded ?? ExtensionSettings()
     startedWithoutSettings = loaded == nil
@@ -244,6 +262,7 @@ public final class ExtensionsModel {
     if isInstalledListCurrent != controller.isInstalledListCurrent {
       isInstalledListCurrent = controller.isInstalledListCurrent
     }
+    if isInstalledListCurrent { keepForNextLaunch() }
     var changed = false
     var withdrawn: [String] = []
     for info in installed where !settings.knownIDs.contains(info.id) {
@@ -354,6 +373,19 @@ public final class ExtensionsModel {
   }
 
   public func info(_ id: String) -> ExtensionInfo? { installed.first { $0.id == id } }
+
+  /// The engine has listed them: that list is the bar's from now on, also through a later listing that fails, and is kept
+  /// for the next launch whenever what the bar draws of it changed.
+  private func keepForNextLaunch() {
+    if !remembered.isEmpty { remembered = [] }
+    guard let barMemory else { return }
+    let memory = ExtensionsBarMemory(installed: installed)
+    let icons = Dictionary(installed.compactMap { info in info.iconPNG.map { (info.id, $0) } }) { first, _ in first }
+    guard memory != keptMemory || icons != keptIcons else { return }
+    keptMemory = memory
+    keptIcons = icons
+    barMemory.save(memory, icons: icons)
+  }
 
   // MARK: Let agents debug (`AgentDebugExtensions`)
 
@@ -654,8 +686,12 @@ public final class ExtensionsModel {
   }
 
   /// Global ∪ workspace-active, sorted by (pinned, name) — unpinned first, each alphabetical.
-  public func activeExtensions(in workspace: UUID?) -> [ExtensionInfo] {
-    installed.filter { isActive($0.id, in: workspace) }.sorted { a, b in
+  public func activeExtensions(in workspace: UUID?) -> [ExtensionInfo] { active(installed, in: workspace) }
+  /// `activeExtensions` of what the top bar draws (`shown`).
+  public func shownActiveExtensions(in workspace: UUID?) -> [ExtensionInfo] { active(shown, in: workspace) }
+
+  private func active(_ list: [ExtensionInfo], in workspace: UUID?) -> [ExtensionInfo] {
+    list.filter { isActive($0.id, in: workspace) }.sorted { a, b in
       let pa = isPinned(a.id, in: workspace) ? 1 : 0, pb = isPinned(b.id, in: workspace) ? 1 : 0
       return pa != pb ? pa < pb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
@@ -676,13 +712,17 @@ public final class ExtensionsModel {
   /// Pinned extensions of a workspace, in the order they were pinned (`ExtensionSettings.pinStamps`), on everywhere or
   /// here alike, so one pinned later goes after the others and never moves them in the top bar. Pins from before the
   /// order was kept come first, in their lists' order.
-  public func pinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] {
+  public func pinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] { pinned(installed, in: workspace) }
+  /// `pinnedExtensions` of what the top bar draws (`shown`).
+  public func shownPinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] { pinned(shown, in: workspace) }
+
+  private func pinned(_ list: [ExtensionInfo], in workspace: UUID?) -> [ExtensionInfo] {
     let legacy = settings.globalPinnedIDs + (workspace.flatMap { settings.workspacePinnedIDs[key($0)] } ?? [])
     func rank(_ id: String) -> (Int, Int) {
       if let stamp = settings.pinStamps[pinStampKey(id, in: workspace)] { return (1, stamp) }
       return (0, legacy.firstIndex(of: id) ?? .max)
     }
-    return activeExtensions(in: workspace).filter { isPinned($0.id, in: workspace) }
+    return active(list, in: workspace).filter { isPinned($0.id, in: workspace) }
       .enumerated().sorted { a, b in
         let ra = rank(a.element.id), rb = rank(b.element.id)
         return ra != rb ? ra < rb : a.offset < b.offset

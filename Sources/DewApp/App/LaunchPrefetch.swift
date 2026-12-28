@@ -50,6 +50,9 @@ enum LaunchPrefetch {
     var extensionSettings: ExtensionSettings?
     var hasExtensionSettings = false
     var unpackedRecord: UnpackedExtensionsRecord?
+    /// `ExtensionsBarMemory`'s stand-ins with their icons; read is set once it was looked for (nil infos: none kept).
+    var barMemory: [ExtensionInfo]?
+    var hasBarMemory = false
   }
 
   private struct Pending {
@@ -119,6 +122,8 @@ enum LaunchPrefetch {
       results.suggestionMemory = Suggestions.loadMemory(from: dataDirectory.appendingPathComponent("suggestions.json"))
       results.extensionSettings = JSONFileExtensionSettingsPersistence(url: dataDirectory.appendingPathComponent("extensions.json")).load()
       results.hasExtensionSettings = true
+      results.barMemory = ExtensionsBarMemory.load(from: dataDirectory).map { $0.memory.infos(icons: $0.icons) }
+      results.hasBarMemory = true
       results.unpackedRecord = UnpackedExtensionsStore(directory: dataDirectory.appendingPathComponent("UnpackedExtensions", isDirectory: true)).load()
       _ = DewBackendConfig.machineID()
     }
@@ -155,6 +160,7 @@ enum LaunchPrefetch {
   @MainActor private static var cachedSuggestionMemory: (directory: URL, memory: SuggestionMemory)?
   @MainActor private static var cachedExtensionSettings: (directory: URL, settings: ExtensionSettings?)?
   @MainActor private static var cachedUnpackedRecord: (directory: URL, record: UnpackedExtensionsRecord)?
+  @MainActor private static var cachedBarMemory: (directory: URL, infos: [ExtensionInfo]?)?
 
   /// The database opened early and the library's rows read from it, if they were for `databaseURL`; once. Nil: nothing
   /// started, already taken, another file, or the open failed (the caller opens and reads in place). `rows` nil: the read
@@ -205,9 +211,13 @@ enum LaunchPrefetch {
     if let unpacked = results.unpackedRecord {
       cachedUnpackedRecord = (dir, unpacked)
     }
+    if results.hasBarMemory {
+      cachedBarMemory = (dir, results.barMemory)
+    }
     results.suggestionMemory = nil
     results.extensionSettings = nil
     results.unpackedRecord = nil
+    results.barMemory = nil
     releaseIfTaken()
   }
 
@@ -243,6 +253,15 @@ enum LaunchPrefetch {
     guard let cached = cachedExtensionSettings, cached.directory == dataDirectory.standardizedFileURL else { return (false, nil) }
     cachedExtensionSettings = nil
     return (true, cached.settings)
+  }
+
+  /// Consumes the early read of `extensions-bar.json` once, when `ExtensionsSystem` initializes: `.some(nil)` when it
+  /// found none, nil when nothing was read early (read in place then).
+  @MainActor static func takeExtensionsBarMemory(for dataDirectory: URL) -> [ExtensionInfo]?? {
+    collectAuxiliaryIfNeeded()
+    guard let cached = cachedBarMemory, cached.directory == dataDirectory.standardizedFileURL else { return nil }
+    cachedBarMemory = nil
+    return .some(cached.infos)
   }
 
   /// Consumes pre-loaded `UnpackedExtensions/record.json` once when `ExtensionsSystem` initializes.

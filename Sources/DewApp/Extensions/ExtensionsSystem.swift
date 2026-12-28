@@ -36,6 +36,9 @@ final class ExtensionsSystem {
   /// Extensions' side panels in the right panel (`chrome.sidePanel`).
   let sidePanels = ExtensionSidePanels()
   private(set) var popup: PopupSession?
+  /// A click on a remembered extension the engine hasn't listed yet, run once it has (`togglePopup`, `runHeldClick`) if the
+  /// page in front is still the one it was clicked on (`activeTabDidChange`).
+  @ObservationIgnored private(set) var heldClick: (id: String, placement: Placement?)?
   /// The docked popup that just left the right panel (back to its icon, or to the center) while the panel slides shut:
   /// the side view keeps showing it, its page as a mirror (`PageMirror`), until the slide is over
   /// (`endLeavingSide`). Nil when nothing slides (animations off).
@@ -279,7 +282,9 @@ final class ExtensionsSystem {
     let persistence: any ExtensionSettingsPersistence = prefetchedExt.loaded
       ? PrefetchedExtensionSettingsPersistence(preloaded: prefetchedExt.settings, backing: JSONFileExtensionSettingsPersistence(url: extURL))
       : JSONFileExtensionSettingsPersistence(url: extURL)
-    self.model = ExtensionsModel(controller: controller, persistence: persistence)
+    let barMemory = FileExtensionsBarMemoryStore(dataDirectory: userDataDirectory,
+                                                 preloaded: LaunchPrefetch.takeExtensionsBarMemory(for: userDataDirectory))
+    self.model = ExtensionsModel(controller: controller, persistence: persistence, barMemory: barMemory)
     commands.extensions = self
     // Fewer extensions open to agents (however it went): what a DevTools client may hold of them goes.
     self.model.onAgentDebugNarrowed = { AppExtras.commandLineStart?.agentDebugTurnedOff() }
@@ -457,7 +462,8 @@ final class ExtensionsSystem {
   /// install prompt's, so a new extension doesn't show as a puzzle piece.
   func icon(_ id: String) -> NSImage? {
     if let icon = icons[id] { return icon }
-    if let data = model.info(id)?.iconPNG, let image = NSImage(data: data) {
+    // Until the engine lists them, a remembered extension's icon as it was saved (`ExtensionsModel.shown`).
+    if let data = (model.info(id) ?? model.shownInfo(id))?.iconPNG, let image = NSImage(data: data) {
       icons[id] = image
       return image
     }
@@ -534,6 +540,9 @@ final class ExtensionsSystem {
     case .specific(let ids): resetActionState(for: ids)
     case .all: actionStateMayHaveReset()
     }
+    // The engine's first list replaces the remembered one the bar drew from (`ExtensionsModel.shown`): unchanged, nothing
+    // moves; else the bar takes it as it takes any change to its extensions (an extension removed while Dew was closed
+    // goes at once, as one unpinned does).
     model.reloadInstalled()
     // A SigmaOS import's extension came in and took SigmaOS's places: Chrome's enable state follows them.
     if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState(for: currentWorkspaceID) } }
@@ -551,6 +560,7 @@ final class ExtensionsSystem {
     NotificationCenter.default.post(name: .chromiumExtensionsChanged, object: nil)
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
+    runHeldClick()
     announceNewPermissions()
     keyClashesMayChange(announce: true)
     sidePanels.extensionsDidChange()
@@ -575,9 +585,10 @@ final class ExtensionsSystem {
   }
 
   /// Main tab changed: the docked popup goes back to the manager; an anchored one closes, and one still being created is
-  /// dropped (they act on the old page).
+  /// dropped, as is a click held for the engine's list (they act on the old page).
   func activeTabDidChange() {
     pendingOpen = nil
+    heldClick = nil
     switch popup?.placement {
     case .side: closePopup(returnToManager: true)
     case .anchored: closePopup()
@@ -611,7 +622,15 @@ final class ExtensionsSystem {
       closePopup(returnToManager: popup?.placement == .side, refocusPage: true)
       return
     }
-    guard let info = model.info(id) else { return }
+    guard let info = model.info(id) else {
+      // A pin or a tile drawn from the remembered list (`ExtensionsModel.shown`) before the engine has listed it: the
+      // click is kept, and runs once the list has it (`installedDidChange`). A second click takes it back, as a second
+      // click closes a popup.
+      if model.shownInfo(id) != nil {
+        heldClick = heldClick?.id == id ? nil : (id, override)
+      }
+      return
+    }
     // Chrome turned it off until its new permissions are accepted: Dew's prompt, wherever it was clicked.
     if info.needsPermissionApproval {
       reviewNewPermissions(id)
@@ -634,6 +653,14 @@ final class ExtensionsSystem {
       }
       return (try? await controller.openAction(id, for: target ?? tab, presentation: .hosted)) ?? nil
     }
+  }
+
+  /// The engine's list came: a click held for an extension it hadn't listed yet (`togglePopup`) runs now if the list has
+  /// it, and goes if it doesn't (uninstalled since the last launch).
+  private func runHeldClick() {
+    guard model.isInstalledListCurrent, let (id, placement) = heldClick else { return }
+    heldClick = nil
+    if model.info(id) != nil { togglePopup(id, placement: placement) }
   }
 
   /// The Chromium tab extension `id` acts on for `tab` when `tab` is a WebKit page the bridge serves (its stand-in), else
