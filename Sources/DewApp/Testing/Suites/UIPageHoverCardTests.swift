@@ -110,6 +110,11 @@ extension UISuites {
       ctx.expect(!shown.hasShadow && shown.ignoresMouseEvents, "click-through, its shadow its own")
       ctx.expect(toolTip() == nil, "the card replaces the cut-off title's tooltip")
       save("with-picture", around: row)
+      // macOS tells every window its screen changed whenever any display's setup does (another app's display coming or
+      // going), also when the window stays on the screen it was on: the row is where it was, so the card stays.
+      NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: w)
+      await ctx.sleep(0.1)
+      ctx.expect(card()?.tabID == pageA.id, "it stays when its window is told of a screen change that leaves it where it was")
 
       // On to b: moved over after a short rest, gliding (not jumping) to the same x, by b.
       let startY = layout.card.minY
