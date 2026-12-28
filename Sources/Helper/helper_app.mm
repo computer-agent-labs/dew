@@ -58,6 +58,7 @@ constexpr char kMsgMedia[] = "dew.media";
 constexpr char kMsgColors[] = "dew.colors";
 constexpr char kMsgScripts[] = "dew.scripts";
 constexpr char kMsgDrmWatch[] = "dew.drmwatch";  // WebKit routing's EME hooks on / silent, in the frame's documents
+constexpr char kMsgFloatVideo[] = "dew.float";  // a video its page blocks from Picture in Picture (patch 0118)
 constexpr char kMsgPopupTarget[] = "dew.popuptarget";
 constexpr char kMsgProcess[] = "dew.pid";
 constexpr char kMsgEdited[] = "dew.edited";
@@ -739,6 +740,17 @@ NativeBootstrapExports& NativeBootstrap() {
     return out;
   }();
   return ex;
+}
+
+// Chromium patch 0118: floats the video left in the current context's `__dewFloatVideo` though the page blocks Picture in
+// Picture for it; 1 when its window was asked for. Null without the patch.
+using FloatVideoFn = int (*)();
+FloatVideoFn FloatVideoExport() {
+  static const FloatVideoFn fn = [] {
+    std::string lookup;
+    return reinterpret_cast<FloatVideoFn>(FrameworkExport("float_video_v1", lookup));
+  }();
+  return fn;
 }
 
 bool NativePasskeyGateActive();
@@ -2645,6 +2657,24 @@ class PrintHoldNative : public CefV8Handler {
   IMPLEMENT_REFCOUNTING(PrintHoldNative);
 };
 
+// The function Dew's own Picture in Picture script gets for a video its page blocks (kMsgFloatVideo): floats the video
+// it's given. Only that script ever holds it, never the page.
+class FloatVideoNative : public CefV8Handler {
+ public:
+  bool Execute(const CefString&, CefRefPtr<CefV8Value>, const CefV8ValueList& arguments, CefRefPtr<CefV8Value>& retval,
+               CefString&) override {
+    CefRefPtr<CefV8Context> context = CefV8Context::GetCurrentContext();
+    const bool asked = context && FloatVideoExport() && !arguments.empty() && arguments[0]->IsObject() &&
+                       context->GetGlobal()->SetValue("__dewFloatVideo", arguments[0], V8_PROPERTY_ATTRIBUTE_DONTENUM) &&
+                       FloatVideoExport()() == 1;
+    retval = CefV8Value::CreateBool(asked);
+    return true;
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(FloatVideoNative);
+};
+
 std::string NativeRandomHex(size_t byte_count = 16) {
   std::vector<uint8_t> buf(byte_count);
   arc4random_buf(buf.data(), buf.size());
@@ -2741,7 +2771,7 @@ std::string PasswordReplyDictToJSON(CefRefPtr<CefDictionaryValue> dict) {
 //
 // Returns the control the engine calls ("dew.mediactl"): "play", "pause", "next", "previous", with the id of the
 // document the button was pressed for: one meant for a document that just left does nothing in the next one.
-const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nativeMediaHook, drmWatch, nativeAudioTap) {
+const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nativeMediaHook, drmWatch, nativeAudioTap, floatsBlocked) {
   const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   let last = '', lastSession = '', sessionPlays = false, pollEvery = 0, pending = false, soonQueued = false, protPoll = 0, metaPoll = 0;
   const known = new Set();
@@ -2821,7 +2851,8 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
         watchPlaying(el);
         nowPlaying.add(el);
         if (!el.seeking && el.readyState > 2) playingVideo = true;
-        if (!el.disablePictureInPicture) video = true;
+        // One the page marked goes too where Dew's own Picture in Picture can take it (patch 0118), as on WebKit pages.
+        if (floatsBlocked || !el.disablePictureInPicture) video = true;
       }
       if (inDoc && el.tagName === 'VIDEO' && el.mediaKeys) prot = true;
       if (!el.isConnected && el.paused && el !== current) known.delete(el);
@@ -5932,6 +5963,16 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       SetMainFrameFullRate(dew::RendererMainFrameFullRate(message->GetArgumentList()->GetBool(0), IsPdfRenderer()));
       return true;
     }
+    if (name == kMsgFloatVideo) {
+      CefRefPtr<CefV8Context> context = frame && FloatVideoExport() ? frame->GetV8Context() : nullptr;
+      if (context && context->Enter()) {
+        const std::string script = message->GetArgumentList()->GetString(0).ToString();
+        RunWithFunction(context, script.c_str(), CefV8Value::CreateFunction("float", new FloatVideoNative()),
+                        CefV8Value::CreateBool(true));
+        context->Exit();
+      }
+      return true;
+    }
     if (name == kMsgDrmWatch) {
       CefRefPtr<CefListValue> args = message->GetArgumentList();
       const bool on = args->GetBool(0);
@@ -7267,7 +7308,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                                        CefV8Value::CreateBool(from_keeper),
                                        CefV8Value::CreateBool(native_media_hook),
                                        CefV8Value::CreateBool(drm_watch),
-                                       CefV8Value::CreateBool(native_audio_tap)});
+                                       CefV8Value::CreateBool(native_audio_tap),
+                                       CefV8Value::CreateBool(FloatVideoExport() != nullptr)});
       if (res && res->IsArray()) {
         CefRefPtr<CefV8Value> control = res->GetValue(0);
         if (control && control->IsFunction()) {

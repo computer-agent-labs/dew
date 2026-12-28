@@ -761,6 +761,49 @@ extension UISuites {
       ctx.expect(p.tab.liveState.isInPictureInPicture, "the first still floats")
     }
 
+    // The page's block holds for the page's own request, as in Chrome; Dew's command and its automatic float go past it
+    // (Chromium patch 0118), as on a WebKit page. Never the page's larger muted loop, nor a frame's video.
+    for (name, query, error) in [("its video marked disablePictureInPicture", ["mark": "1", "frame": "1"], "InvalidStateError"),
+                                 ("its permissions policy without Picture in Picture", ["pip": "off"], "SecurityError")] {
+      s.test("auto picture in picture: a page that blocks it, \(name): Dew's toggle and leaving the page float the video, the page's own request is still refused",
+             timeout: 90, requires: web.union([.foreground])) { ctx in
+        try ctx.requireChromiumPatch("0118", "0118 (Dew floats a video its page blocks)")
+        let p = try await NowPlayingScene(ctx, path: "/media/pip-blocked.html", query: query)
+        let pips = AutoPictureInPictureScene(ctx, p.app)
+        ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+        try await p.play()
+        try await ctx.waitUntil("the page shows a video", timeout: 5) { p.tab.liveState.hasVideo }
+        @MainActor func expectOwnRequestRefused(_ when: String) async throws {
+          _ = try await ctx.js(p.browser, "document.getElementById('own').click(), true", userGesture: true)
+          _ = await ctx.poll(timeout: 3) { await p.result("own") == .string(error) }
+          ctx.expectEqual(await p.result("own"), .string(error), "the page's own request is refused \(when)")
+        }
+        try await expectOwnRequestRefused("before Dew's")
+
+        p.browser.togglePictureInPicture()
+        try await ctx.waitUntil("Dew's toggle floats it", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+        try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+        ctx.expectEqual(await p.result("floating"), .string("a"), "the main video, not the muted loop")
+        ctx.expectEqual(await p.result("paused"), .bool(false), "and plays on")
+        ctx.expectEqual(try await ctx.js(p.browser, "'__dewFloatVideo' in window"), .bool(false), "nothing of Dew's is left in the page")
+        if query["mark"] != nil {
+          _ = try await ctx.js(p.browser, "document.getElementById('a').setAttribute('disablepictureinpicture', ''), true")
+          let closed = await ctx.poll(timeout: 1) { !p.tab.liveState.isInPictureInPicture }
+          ctx.expect(!closed, "marked again by its player, it stays afloat")
+        }
+        p.browser.togglePictureInPicture()
+        try await ctx.waitUntil("and back", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+        try await expectOwnRequestRefused("after Dew's")
+
+        try await p.leave()
+        try await ctx.waitUntil("the video floats by itself", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+        ctx.expectEqual(await p.result("floating"), .string("a"), "the main video again")
+        if let screen = p.w.screen { _ = ctx.captureScreen(screen, "auto-pip-blocked-" + (query["pip"] == nil ? "marked" : "policy")) }
+        try await p.back()
+        try await ctx.waitUntil("coming back closes it", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+      }
+    }
+
     s.test("auto picture in picture: going to another workspace, minimizing the window or the page's mini-window, or hiding Dew floats it on screen, and quit takes it away with Dew; the page closed floats nothing",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])

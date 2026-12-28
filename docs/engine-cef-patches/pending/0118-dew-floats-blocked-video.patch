@@ -1,0 +1,309 @@
+blink: the embedder can float a video its page blocks from Picture-in-Picture
+
+A page can keep a video out of Picture-in-Picture with the
+`disablePictureInPicture` attribute or with its permissions policy
+(`picture-in-picture=()`). Chromium checks both in requestPictureInPicture() and
+again once the window is open. Dew floats a video on the person's own command
+and when they leave the page, so its command goes past both.
+
+Export dew_float_video_v1(): takes the video the renderer helper left in the
+current V8 context and enters Picture-in-Picture with a flag that lets those two
+refusals through, in both checks. Every other refusal stays (no metadata, no
+video track, Picture-in-Picture off, a document Picture-in-Picture window). The
+page's own requestPictureInPicture() never carries the flag: it is refused as in
+Chrome.
+
+The browser process checks the permissions policy once more when the document
+asks for its Picture-in-Picture service, and ends a renderer that asks without
+leave. Export dew_allow_video_float_v1(): the embedder allows that document's next
+request, in the browser process, right before the renderer's call.
+
+A video already marked when it floats stays afloat when its player sets the mark
+again; newly marking a floating video still closes it, as in Chrome.
+
+--- a/content/browser/browser_interface_binders.cc
++++ b/content/browser/browser_interface_binders.cc
+@@ -15,6 +15,8 @@
+ #include "base/no_destructor.h"
+ #include "base/supports_user_data.h"
+ #include "base/task/thread_pool.h"
++#include "base/token.h"
++#include "base/unguessable_token.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "cc/base/switches.h"
+@@ -81,6 +83,7 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/content_browser_client.h"
+ #include "content/public/browser/device_service.h"
++#include "content/public/browser/document_user_data.h"
+ #include "content/public/browser/global_routing_id.h"
+ #include "content/public/browser/permission_controller.h"
+ #include "content/public/browser/permission_descriptor_util.h"
+@@ -904,6 +907,22 @@
+       ->Bind(std::move(receiver));
+ }
+ 
++// Dew (patch 0118): the embedder is about to float a video of this document that
++// its permissions policy blocks (dew_allow_video_float_v1), so the document's
++// next Picture-in-Picture service is bound in spite of it. Used up by that.
++class DewVideoFloatAllowed : public DocumentUserData<DewVideoFloatAllowed> {
++ public:
++  ~DewVideoFloatAllowed() override = default;
++
++ private:
++  explicit DewVideoFloatAllowed(RenderFrameHost* host)
++      : DocumentUserData(host) {}
++
++  friend DocumentUserData<DewVideoFloatAllowed>;
++  DOCUMENT_USER_DATA_KEY_DECL();
++};
++DOCUMENT_USER_DATA_KEY_IMPL(DewVideoFloatAllowed);
++
+ void BindPictureInPictureService(
+     RenderFrameHost* host,
+     mojo::PendingReceiver<blink::mojom::PictureInPictureService> receiver) {
+@@ -917,7 +936,12 @@
+   }
+ 
+   // Enforce Permissions Policy browser-side.
+-  if (!host->IsFeatureEnabled(
++  const bool dew_allowed = DewVideoFloatAllowed::GetForCurrentDocument(host);
++  if (dew_allowed) {
++    DewVideoFloatAllowed::DeleteForCurrentDocument(host);
++  }
++  if (!dew_allowed &&
++      !host->IsFeatureEnabled(
+           network::mojom::PermissionsPolicyFeature::kPictureInPicture)) {
+     bad_message::ReceivedBadMessage(
+         host->GetProcess(),
+@@ -2011,5 +2035,34 @@
+   PopulateServiceWorkerBinders(host, map);
+ }
+ 
++// Dew (patch 0118): lets the current document of the frame (its renderer's child
++// id and its frame token) float one video past its permissions policy. Asked in
++// the browser process right before dew_float_video_v1() in that frame, so a
++// renderer never gets the service on its own word. UI thread. False when there
++// is no such frame.
++extern "C" __attribute__((visibility("default"))) bool
++dew_allow_video_float_v1(int child_id, const char* frame_token);
++extern "C" __attribute__((visibility("default"))) bool
++dew_allow_video_float_v1(int child_id, const char* frame_token) {
++  const std::optional<base::Token> token =
++      base::Token::FromString(frame_token ? frame_token : "");
++  if (!token) {
++    return false;
++  }
++  const std::optional<base::UnguessableToken> unguessable =
++      base::UnguessableToken::Deserialize(token->high(), token->low());
++  if (!unguessable) {
++    return false;
++  }
++  RenderFrameHost* host =
++      RenderFrameHost::FromFrameToken(GlobalRenderFrameHostToken(
++          child_id, blink::LocalFrameToken(*unguessable)));
++  if (!host || !host->IsRenderFrameLive()) {
++    return false;
++  }
++  DewVideoFloatAllowed::GetOrCreateForCurrentDocument(host);
++  return true;
++}
++
+ }  // namespace internal
+ }  // namespace content
+--- a/third_party/blink/renderer/core/html/media/html_video_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_video_element.cc
+@@ -1295,7 +1295,9 @@
+ 
+   UpdatePictureInPictureAvailability();
+ 
+-  if (params.new_value.IsNull()) {
++  // Dew (patch 0118): one already marked can float on the embedder's command, so
++  // marking it again changes nothing.
++  if (params.new_value.IsNull() || !params.old_value.IsNull()) {
+     return;
+   }
+ 
+--- a/third_party/blink/renderer/modules/document_picture_in_picture/picture_in_picture_controller_impl.cc
++++ b/third_party/blink/renderer/modules/document_picture_in_picture/picture_in_picture_controller_impl.cc
+@@ -19,6 +19,7 @@
+ #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_html_video_element.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_document_picture_in_picture_cef_options.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_document_picture_in_picture_options.h"
+@@ -42,6 +43,7 @@
+ #include "third_party/blink/renderer/platform/widget/frame_widget.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "ui/gfx/geometry/point.h"
++#include "v8/include/v8.h"
+ 
+ namespace blink {
+ 
+@@ -119,11 +121,15 @@
+ PictureInPictureControllerImpl::IsElementAllowedInternal(
+     const HTMLVideoElement& video_element,
+     bool is_immersive,
+-    bool report_failure) const {
++    bool report_failure,
++    bool past_page_block) const {
++  // The permissions policy is the last thing IsDocumentAllowed() looks at.
+   PictureInPictureController::Status status =
+-      IsDocumentAllowed(is_immersive, report_failure);
+-  if (status != Status::kEnabled)
++      IsDocumentAllowed(is_immersive, report_failure && !past_page_block);
++  if (status != Status::kEnabled &&
++      !(past_page_block && status == Status::kDisabledByPermissionsPolicy)) {
+     return status;
++  }
+ 
+   if (video_element.getReadyState() == HTMLMediaElement::kHaveNothing)
+     return Status::kMetadataNotLoaded;
+@@ -131,8 +137,11 @@
+   if (!video_element.HasVideo())
+     return Status::kVideoTrackNotAvailable;
+ 
+-  if (video_element.FastHasAttribute(html_names::kDisablepictureinpictureAttr))
++  if (!past_page_block &&
++      video_element.FastHasAttribute(
++          html_names::kDisablepictureinpictureAttr)) {
+     return Status::kDisabledByAttribute;
++  }
+ 
+   if (video_element.IsInAutoPIP())
+     return Status::kAutoPipAndroid;
+@@ -153,10 +162,24 @@
+                                 /*resolver=*/nullptr);
+ }
+ 
++bool PictureInPictureControllerImpl::EnterPictureInPicturePastPageBlock(
++    HTMLVideoElement& video_element) {
++  if (IsElementAllowedInternal(video_element, /*is_immersive=*/false,
++                               /*report_failure=*/false,
++                               /*past_page_block=*/true) != Status::kEnabled) {
++    return false;
++  }
++  EnterPictureInPictureInternal(&video_element, /*request_immersive=*/false,
++                                /*resolver=*/nullptr,
++                                /*past_page_block=*/true);
++  return true;
++}
++
+ void PictureInPictureControllerImpl::EnterPictureInPictureInternal(
+     HTMLVideoElement* video_element,
+     bool request_immersive,
+-    ScriptPromiseResolver<PictureInPictureWindow>* resolver) {
++    ScriptPromiseResolver<PictureInPictureWindow>* resolver,
++    bool past_page_block) {
+   if (!video_element->GetWebMediaPlayer()) {
+     if (resolver) {
+       // TODO(crbug.com/1293949): Add an error message.
+@@ -221,13 +244,14 @@
+       video_element->GetWebMediaPlayer()->GetSpatialFormat(),
+       BindOnce(&PictureInPictureControllerImpl::OnEnteredPictureInPicture,
+                WrapPersistent(this), WrapPersistent(video_element),
+-               request_immersive, WrapPersistent(resolver)));
++               request_immersive, WrapPersistent(resolver), past_page_block));
+ }
+ 
+ void PictureInPictureControllerImpl::OnEnteredPictureInPicture(
+     HTMLVideoElement* element,
+     bool is_immersive,
+     ScriptPromiseResolver<PictureInPictureWindow>* resolver,
++    bool past_page_block,
+     mojo::PendingRemote<mojom::blink::PictureInPictureSession> session_remote,
+     const gfx::Size& picture_in_picture_window_size) {
+   // If |session_ptr| is null then Picture-in-Picture is not supported by the
+@@ -250,7 +274,8 @@
+       std::move(session_remote),
+       element->GetDocument().GetTaskRunner(TaskType::kMediaElementEvent));
+   if (IsElementAllowedInternal(*element, is_immersive,
+-                               /*report_failure=*/true) != Status::kEnabled) {
++                               /*report_failure=*/true,
++                               past_page_block) != Status::kEnabled) {
+     if (resolver &&
+         IsInParallelAlgorithmRunnable(resolver->GetExecutionContext(),
+                                       resolver->GetScriptState())) {
+@@ -707,4 +732,43 @@
+   return picture_in_picture_request_token_.ConsumeIfActive();
+ }
+ 
++// Dew (patch 0118): floats the video the renderer helper left in the current V8
++// context's temporary `window.__dewFloatVideo` (taken and deleted at once, as
++// patch 0045 takes its hook), past the page's own block. Returns 1 when the
++// window was asked for, 0 when the video can't float.
++extern "C" __attribute__((visibility("default"))) int dew_float_video_v1();
++extern "C" __attribute__((visibility("default"))) int dew_float_video_v1() {
++  v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  if (!isolate) {
++    return 0;
++  }
++  v8::HandleScope handle_scope(isolate);
++  v8::Local<v8::Context> context = isolate->GetCurrentContext();
++  if (context.IsEmpty()) {
++    return 0;
++  }
++  v8::TryCatch try_catch(isolate);
++  v8::Local<v8::Object> global = context->Global();
++  v8::Local<v8::String> name =
++      v8::String::NewFromUtf8Literal(isolate, "__dewFloatVideo");
++  v8::Local<v8::Value> value;
++  const bool got = global->Get(context, name).ToLocal(&value);
++  (void)global->Delete(context, name);
++  if (!got) {
++    return 0;
++  }
++  HTMLVideoElement* video = V8HTMLVideoElement::ToWrappable(isolate, value);
++  if (!video || !video->isConnected()) {
++    return 0;
++  }
++  if (!PictureInPictureControllerImpl::From(video->GetDocument())
++           .EnterPictureInPicturePastPageBlock(*video)) {
++    return 0;
++  }
++  // As requestPictureInPicture() does: the activation the embedder ran its
++  // script with isn't left to the page.
++  LocalFrame::ConsumeTransientUserActivation(video->GetDocument().GetFrame());
++  return 1;
++}
++
+ }  // namespace blink
+--- a/third_party/blink/renderer/modules/document_picture_in_picture/picture_in_picture_controller_impl.h
++++ b/third_party/blink/renderer/modules/document_picture_in_picture/picture_in_picture_controller_impl.h
+@@ -128,6 +128,12 @@
+ 
+   void Trace(Visitor*) const override;
+ 
++  // Dew (patch 0118): floats `video_element` on the embedder's own command,
++  // though the page blocks Picture-in-Picture for it (its
++  // `disablePictureInPicture`, or the document's permissions policy). Whatever
++  // else refuses still does. Returns whether it asked for the window.
++  bool EnterPictureInPicturePastPageBlock(HTMLVideoElement& video_element);
++
+   bool IsSessionObserverReceiverBoundForTesting() {
+     return session_observer_receiver_.is_bound();
+   }
+@@ -135,15 +141,18 @@
+  private:
+   Status IsElementAllowedInternal(const HTMLVideoElement&,
+                                   bool is_immersive,
+-                                  bool report_failure) const;
++                                  bool report_failure,
++                                  bool past_page_block = false) const;
+   void EnterPictureInPictureInternal(
+       HTMLVideoElement*,
+       bool request_immersive,
+-      ScriptPromiseResolver<PictureInPictureWindow>*);
++      ScriptPromiseResolver<PictureInPictureWindow>*,
++      bool past_page_block = false);
+   void OnEnteredPictureInPicture(
+       HTMLVideoElement*,
+       bool is_immersive,
+       ScriptPromiseResolver<PictureInPictureWindow>*,
++      bool past_page_block,
+       mojo::PendingRemote<mojom::blink::PictureInPictureSession>,
+       const gfx::Size&);
+   void OnExitedPictureInPicture(ScriptPromiseResolver<IDLUndefined>*) override;

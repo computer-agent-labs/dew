@@ -31,7 +31,7 @@ public struct AutoPictureInPicture: Equatable, Sendable {
     /// Its media session plays now (sound a person could hear: never a muted autoplay, never a sound under 5 s).
     public var isPlaying: Bool
     /// The page has a video: what plays is one that may float (`PageMediaSession.hasVideo`), or the page shows one
-    /// (`TabLiveState.hasVideo`: a WebKit page's session doesn't offer a video marked `disablePictureInPicture`, which
+    /// (`TabLiveState.hasVideo`: a page's session doesn't offer a video the page blocks from Picture in Picture, which
     /// floats all the same). The page's script finds the one heard, or floats nothing.
     public var hasVideo: Bool
     /// Muted in Dew (the page row's speaker).

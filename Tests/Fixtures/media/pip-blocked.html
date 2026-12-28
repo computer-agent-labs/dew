@@ -1,0 +1,56 @@
+<!doctype html>
+<html data-fixture="media.pip-blocked">
+<head>
+<meta charset="utf-8">
+<title>Picture in Picture blocked</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Picture in Picture blocked by the page</h1>
+<p>The main video plays with sound, beside a larger muted loop marked <code>disablePictureInPicture</code> that must never be the one that floats.
+Query: <code>mark=1</code> (the main video marked too), <code>pip=off</code> (the server sends <code>Permissions-Policy: picture-in-picture=()</code>),
+<code>frame=1</code> (a playing video in a frame of another site as well). <code>__result.floating</code>: the id of the video that floats, or null;
+<code>__result.own</code>: what the page's own request got.</p>
+<div class="row"><button id="play">Play</button><button id="own">The page's own request</button>
+<a href="?mark=1">marked</a> <a href="?pip=off">policy</a> <a href="?mark=1&pip=off">both</a> <a href="?">not blocked</a></div>
+<video id="a" src="/media/test-vp9.webm" width="320" loop playsinline preload="auto"></video>
+<video id="loop" src="/media/test-vp9.webm" width="640" loop muted playsinline autoplay disablepictureinpicture></video>
+<div id="host"></div>
+<div id="log"></div>
+<script>
+(function () {
+  const a = document.getElementById('a');
+  a.volume = 0.1;
+  a.disablePictureInPicture = F.params.get('mark') === '1';
+  F.report('allowedByPolicy', document.pictureInPictureEnabled);
+  F.report('floating', null);
+  F.report('own', null);
+  F.report('paused', true);
+  document.addEventListener('enterpictureinpicture', function (e) { F.report('floating', e.target.id); });
+  document.addEventListener('leavepictureinpicture', function () { F.report('floating', null); });
+  for (const type of ['pause', 'playing']) a.addEventListener(type, function () { F.report('paused', a.paused); });
+  document.getElementById('play').onclick = async function () {
+    try {
+      await a.play();
+      navigator.mediaSession.metadata = new MediaMetadata({title: 'Blocked from floating', artist: 'The Fixtures'});
+    } catch (e) { F.report('playError', F.errorString(e)); }
+  };
+  document.getElementById('own').onclick = async function () {
+    F.report('own', 'asked');
+    try { await a.requestPictureInPicture(); F.report('own', 'floats'); } catch (e) { F.report('own', e.name); }
+  };
+  if (F.params.get('frame') === '1') {
+    const frame = document.createElement('iframe');
+    frame.id = 'frame';
+    frame.allow = 'autoplay';
+    frame.style.cssText = 'width: 100%; height: 420px; border: 1px solid #888';
+    frame.src = F.config.altOrigin + '/media/session.html?mode=video&auto=1';
+    document.getElementById('host').appendChild(frame);
+  }
+  F.ready();
+})();
+</script>
+</body>
+</html>

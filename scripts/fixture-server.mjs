@@ -47,6 +47,7 @@
 //   /download/slow?size=n&rate=bytesPerSec&name=f  throttled attachment with Content-Length
 //   /download/pdf?name=f.pdf&title=t   tiny valid PDF as attachment (title: its document Title metadata)
 //   /auth/basic?user=u&pass=p    HTTP Basic auth (realm "Dew E2E")
+//   any file with ?pip=off       its page blocks Picture in Picture (Permissions-Policy: picture-in-picture=())
 //   /echo/headers                JSON of request headers
 //   /ua-hints                    UA client hints lab: the page, a same-origin iframe (/ua-hints/frame) and a dedicated
 //                                worker (/ua-hints/worker.js) each read navigator.userAgent / userAgentData (with
@@ -792,7 +793,10 @@ function handler(isAlt) {
       const handled = await route(req, res, url, isAlt);
       if (handled === false && url.pathname.startsWith('/cacheable/')) {
         serveStatic(req, res, url.pathname.slice('/cacheable'.length), 'private, max-age=0');
-      } else if (handled === false) serveStatic(req, res, url.pathname);
+      } else if (handled === false) {
+        if (url.searchParams.get('pip') === 'off') res.setHeader('Permissions-Policy', 'picture-in-picture=()');
+        serveStatic(req, res, url.pathname);
+      }
     } catch (e) {
       log(`error ${req.url}: ${e.stack || e}`);
       if (!res.headersSent) send(res, 500, 'internal error: ' + e.message);
