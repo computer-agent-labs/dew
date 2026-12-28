@@ -1994,6 +1994,45 @@ extension SelfTestRunner {
     try? await ext.uninstall(id)
   }
 
+  /// Chromium's count of `getAuthToken` outcomes, which `ChromeOnlySignInWatch` reads, keeps its name and its states'
+  /// numbers: a call refused for having no Chrome sign-in adds one at `refusedState` and nowhere else, one that may
+  /// show nothing adds none there.
+  func chromeSignInCountChecks() async {
+    let ext = engine.extensions
+    let url = EngineHarness.fixturesRoot(harness.options).deletingLastPathComponent().appendingPathComponent("extension/chrome-only-sign-in")
+    guard let id = try? await ext.loadUnpacked(at: url) else { return check("chrome-sign-in-count", false, "fixture not loaded") }
+    let page = harness.newTab(url: fixture("basic.html"))
+    _ = await waitLoaded(page.handle)
+    func counts() async -> [Int: Int] {
+      let (json, _) = await DewEngineBootstrap.devTools(page.handle, method: "Browser.getHistogram",
+                                                       params: "{\"name\":\"\(ChromeOnlySignInWatch.histogram)\"}")
+      let histogram = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }?["histogram"] as? [String: Any]
+      return (histogram?["buckets"] as? [[String: Any]] ?? []).reduce(into: [:]) { $0[$1["low"] as? Int ?? -1] = $1["count"] as? Int }
+    }
+    // The quiet call first: its answer says the worker runs and hears clicks (one in an install's first moments has no
+    // listener yet).
+    let start = await counts()
+    let control = harness.newTab(url: URL(string: "chrome-extension://\(id)/control.html")!)
+    _ = await waitLoaded(control.handle)
+    _ = await eval(control.handle, "chrome.runtime.sendMessage('quiet')")
+    let before = await counts()
+    check("chrome-sign-in-count-quiet", before != start && before[ChromeOnlySignInWatch.refusedState] == start[ChromeOnlySignInWatch.refusedState],
+          "before=\(start) after a quiet call=\(before)")
+
+    do { _ = try await ext.openAction(id, for: page.handle, presentation: .hosted) } catch { notes.append("chrome-only-sign-in openAction: \(error)") }
+    var after = before
+    for _ in 0..<40 where after == before {
+      try? await Task.sleep(for: .milliseconds(100))
+      after = await counts()
+    }
+    var wanted = before
+    wanted[ChromeOnlySignInWatch.refusedState, default: 0] += 1
+    check("chrome-sign-in-count", after == wanted, "before=\(before) after a click=\(after) wanted=\(wanted)")
+    harness.closeTab(control)
+    harness.closeTab(page)
+    try? await ext.uninstall(id)
+  }
+
   /// An extension's `chrome.debugger` session (patch 0075): reported as it attaches, with the extension and its page,
   /// whatever the silent switch; ended from Dew as Chrome's own Cancel (the extension hears "canceled_by_user") and its
   /// end reported; an attach Dew refuses fails in the extension; one let through again is reported again; the page's
@@ -2213,6 +2252,7 @@ extension SelfTestRunner {
     check("on-change-fired", changes >= 1, "changes=\(changes)")
     await passwordSavingControllerChecks()
     await extensionDebuggerChecks()
+    await chromeSignInCountChecks()
     guard let probeID else { return }
     await extensionProcessesChecks(probeID)
 

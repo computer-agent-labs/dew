@@ -9865,7 +9865,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site) {
 // MARK: DevTools protocol (per page)
 
 static BOOL IsStatelessDevToolsMethod(NSString* method) {
-  return [method isEqualToString:@"Page.captureScreenshot"] ||
+  return [method isEqualToString:@"Browser.getHistogram"] ||
+         [method isEqualToString:@"Page.captureScreenshot"] ||
          [method isEqualToString:@"Page.getNavigationHistory"] ||
          [method isEqualToString:@"Page.navigateToHistoryEntry"] ||
          [method isEqualToString:@"Runtime.evaluate"] ||

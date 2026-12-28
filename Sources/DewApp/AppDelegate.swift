@@ -1835,6 +1835,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     extensions.installsDefaultExtensions = !Self.isAutomatedRun
     extensions.engineDescription = { [weak app] in app?.engine.versionDescription }
     extensions.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
+    extensions.postOneToast = { [weak app] toast in
+      guard let app else { return }
+      for window in app.allWindows where window !== app.activeApp { window.toasts.dismiss(id: toast.id) }
+      app.activeApp.toasts.post(toast)
+    }
+    extensions.dismissToast = { [weak app] id in app?.allWindows.forEach { $0.toasts.dismiss(id: id) } }
+    app.services.extensionPagesAfterTour.pageShown = { [weak extensions] opener in
+      extensions?.chromeOnlySignIns.pageOpened(by: opener?.extensionID)
+    }
     extensions.frontPageURL = { [weak app] in app?.activeApp.focusedTab?.url }
     extensions.installKeyClashPageLines(runtime: app.runtime, tabs: { [weak app] in app?.library.allTabs ?? [] })
     extensions.isSetupShowing = { [weak app] in app?.onboarding != nil }

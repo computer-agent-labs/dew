@@ -267,6 +267,7 @@ final class ExtensionSidePanels {
     }
     // The right panel follows: the active window's (the shell does nothing when it already shows it there).
     showInRightPanel?(session?.extensionID)
+    system?.watchExtensionPageInput()
     guard let session, !session.announced, let page = session.page else { return }
     session.announced = true
     controller?.sidePanelDidChange(session.extensionID, url: session.url, for: page, isPageSpecific: session.isPageSpecific,
@@ -390,9 +391,11 @@ final class SidePanelPageDelegate: BrowserHandleDelegate {
     // A link from the panel opens as a Dew page; the panel stays (Chrome opens it in a tab beside).
     guard let system = panels?.system else { return .block }
     if system.runtime?.keepsWindow(openedBy: browser, over: system.activeBrowser() ?? session?.page, url: url, disposition: disposition) == true {
+      system.chromeOnlySignIns.pageOpened(by: session?.extensionID)
       return .allow
     }
     guard let url else { return .block }
+    system.chromeOnlySignIns.pageOpened(by: session?.extensionID)
     if let runtime = system.runtime, TabRuntime.opensExtensionLink(url, disposition: disposition) {
       runtime.openExtensionLink(url, disposition: disposition, over: system.activeBrowser() ?? session?.page)
       return .handled

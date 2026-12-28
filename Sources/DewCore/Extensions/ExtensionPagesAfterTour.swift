@@ -72,6 +72,8 @@ public final class ExtensionPagesAfterTour {
   /// Opens it, in front (once).
   public var openFolderPage: @MainActor () -> Void = {}
   public var now: @MainActor () -> Date = Date.init
+  /// A page or window Chrome made by itself is shown, and the extension that opened it, when Chromium says.
+  public var pageShown: @MainActor (ExtensionOpener?) -> Void = { _ in }
 
   public init(runtime: TabRuntime, defaults: UserDefaults, setupDone: Bool) {
     self.runtime = runtime
@@ -108,6 +110,7 @@ public final class ExtensionPagesAfterTour {
     let decision = ChromeMadePageRules.decide(browser.extensionOpener, popup: disposition == .newPopup, state, now: now())
     // The person is using it: what it opened by itself meanwhile comes too, behind.
     if let id = decision.releases { release(extensionID: id) }
+    if decision.fate == .show { pageShown(browser.extensionOpener) }
     return decision.fate
   }
 

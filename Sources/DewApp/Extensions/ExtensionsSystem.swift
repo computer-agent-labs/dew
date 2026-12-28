@@ -92,6 +92,15 @@ final class ExtensionsSystem {
   @ObservationIgnored var dewKeysObservation: StateObservation?
   /// Shows a toast in the window in front (set by the app).
   @ObservationIgnored var postToast: ((Toast) -> Void)?
+  /// The same, for a toast there is one of whichever window it's in, and takes one back from the window it's in.
+  @ObservationIgnored var postOneToast: ((Toast) -> Void)?
+  @ObservationIgnored var dismissToast: ((_ id: String) -> Void)?
+  /// An extension's sign-in that only works in Chrome (`ExtensionChromeOnlySignIn.swift`).
+  @ObservationIgnored lazy var chromeOnlySignIns = makeChromeOnlySignInWatch()
+  /// Whether each extension with the `identity` permission can ask for that sign-in, by its version's manifest.
+  @ObservationIgnored var chromeSignInUsers: [String: (version: String, uses: Bool)] = [:]
+  /// The monitor of clicks and keys in such an extension's popup or side panel, while one shows.
+  @ObservationIgnored var extensionPageInput: Any?
   /// The address of the page in front (set by the app): no toast for a clash its dew://extensions/shortcuts shows.
   @ObservationIgnored var frontPageURL: (() -> URL?)?
   /// Where pages showing Chromium's extensions page are found (`installKeyClashPageLines`).
@@ -563,6 +572,7 @@ final class ExtensionsSystem {
     runHeldClick()
     announceNewPermissions()
     keyClashesMayChange(announce: true)
+    if model.isInstalledListCurrent { findChromeSignInUsers() }
     sidePanels.extensionsDidChange()
     activateDefaultsEverywhere()
     defer { passwordDefaultMayAsk() }
@@ -640,16 +650,20 @@ final class ExtensionsSystem {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
     }
+    personUses(id)
     // `openPanelOnActionClick`: the click toggles the extension's side panel (Chrome's toolbar does this first, and the
     // panel is Chromium's on every page).
     if sidePanels.toggleOnAction(id, tab: tab) { return }
     // A WebKit page: the extension's Chromium copy acts on the page's stand-in (Chrome's click, its popup with the
     // stand-in as its current tab), shown over the WebKit page; a page with none yet gets one for the click (a private
     // page, which the click allows the extension on).
-    present(id, tab: tab, placement: override) { [controller] in
+    present(id, tab: tab, placement: override) { [weak self, controller] in
       var target: (any BrowserHandle)?
       if #available(macOS 15.4, *), tab is WebKitBrowserHandle {
         target = await WebKitExtensionBridge.shared.clickTarget(for: tab, extension: id)
+        // A stand-in made for the click is the first page there is to read the refusals from.
+        self?.personUses(id)
+        await Task.yield()
       }
       return (try? await controller.openAction(id, for: target ?? tab, presentation: .hosted)) ?? nil
     }
@@ -718,6 +732,7 @@ final class ExtensionsSystem {
       self.popupDelegate = delegate
       self.applyPopupSizeLimits(to: handle, placement: placement)
       self.popup = PopupSession(extensionID: id, placement: placement, workspaceID: workspace, handle: handle)
+      self.watchExtensionPageInput()
       if let size = handle.state.preferredContentSize { self.popupContentSizeDidChange(size) }
       self.enter(placement, extensionID: id)
     }
@@ -842,6 +857,7 @@ final class ExtensionsSystem {
     guard let session = popup else { return }
     popup = nil
     popupDelegate = nil
+    watchExtensionPageInput()
     // ‹ Back to the manager in the open panel (no close and open: that slid the card out and back): the popup's slot
     // shows the Extensions list over the popup, its page closes once a frame of a commit holding the list was shown,
     // then the kind becomes Extensions (`SidePopupBackCloser`). Taken out first, its page left a committed frame with the
@@ -1410,9 +1426,11 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
     guard let system, isShown(browser) else { return .block }  // closed by Dew: only windows it opened before that still come
     if system.runtime?.keepsWindow(openedBy: browser, over: system.activeBrowser() ?? page, url: url, disposition: disposition) == true {
       keptForWindows = self
+      system.chromeOnlySignIns.pageOpened(by: extensionID)
       return .allow
     }
     guard let url else { return .block }
+    system.chromeOnlySignIns.pageOpened(by: extensionID)
     if let runtime = system.runtime, TabRuntime.opensExtensionLink(url, disposition: disposition) {
       let over = system.activeBrowser() ?? page
       // Pointer action: link-command-click

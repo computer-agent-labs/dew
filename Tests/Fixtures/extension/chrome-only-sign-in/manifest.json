@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Web Clipper",
+  "version": "1.0",
+  "action": {"default_title": "Web Clipper", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png"},
+  "background": {"service_worker": "sw.js"},
+  "permissions": ["identity", "storage"],
+  "oauth2": {"client_id": "000000000000-clipper.apps.googleusercontent.com", "scopes": ["email"]}
+}
