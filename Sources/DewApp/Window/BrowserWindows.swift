@@ -799,6 +799,9 @@ extension BrowserWindows: ActionEffects {
     app.activeFavorite = nil
     return workspace
   }
+  func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool {
+    entries.contains { $0.app !== active && !$0.app.isClosed && $0.app.activeFavorite === tab }
+  }
   /// Undo of that close: the window other than the active one showing `workspace`, with no favorite open, opens `tab`
   /// again; its panes show it (and make its page) at once.
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {

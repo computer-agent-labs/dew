@@ -1935,6 +1935,47 @@ extension UISuites {
       await d.e2eCloseTab(id: made["b"])
       try await ctx.waitUntil("back on e, visited before b", timeout: 3) { d.e2eActiveTabID() == made["e"] }
 
+      // A favorite counts as well: a link in it opens in Peek, kept as a page and marked as done, back on the favorite.
+      // e, under the favorite, stays the workspace's page.
+      let favoritesBefore = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { Self.removeFavorites(app, except: favoritesBefore) }
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free favorite place", "\(favoritesBefore.count) favorites")
+      let favorite = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/popup/links.html"), open: false), "favorite")
+      try await ctx.waitUntil("its tile shows", timeout: 3) { Self.favoriteTileFrame(app, favorite, in: w) != nil }
+      let tile = try ctx.unwrap(Self.favoriteTileFrame(app, favorite, in: w), "its tile")
+      await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      try await ctx.waitUntil("the favorite is shown", timeout: 10) { app.displayedPrimaryTab === favorite }
+      let page = try await ctx.readyBrowser(d, w, favorite.id.uuidString, fixtureReady: false)
+      try await ctx.loadFixture(page, "/popup/links.html")
+      try await Self.favoriteDocumentSettled(ctx, page)
+      try await self.windowAtRest(ctx, "the favorite's page at rest", in: w)
+      @MainActor func peeked() -> Bool { app.runtime.popupHandle(for: favorite).map { app.runtime.isPeek($0) } == true }
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: page), in: w)
+      // Once in a while the first click right after a page loaded isn't taken (`favoriteLeaveByScript`): once more, said.
+      if !(await ctx.poll(timeout: 3) { peeked() }) {
+        ctx.log("the first click didn't open the link: clicking it again")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: page), in: w)
+      }
+      try await ctx.waitUntil("its link opens in Peek", timeout: 10) {
+        peeked() && app.runtime.popupHandle(for: favorite)?.state.isLoading == false && E2EViewFrames.frame("peek.keep", in: w) != nil
+      }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "page-after-closing-favorite-1-peek")
+      let keep = try ctx.unwrap(E2EViewFrames.frame("peek.keep", in: w), "Keep as page")
+      await E2EInput.click(at: NSPoint(x: keep.midX, y: keep.midY), in: w)
+      try await ctx.waitUntil("the Peek is a page, shown", timeout: 5) { app.displayedPrimaryTab?.liveState.opener === favorite }
+      let kept = try ctx.unwrap(app.displayedPrimaryTab, "the kept page")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "page-after-closing-favorite-2-kept")
+      env.run(.doneMainPage, keyboardShortcut: true)
+      try await ctx.waitUntil("the kept page is closed", timeout: 5) { app.displayedPrimaryTab !== kept }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "page-after-closing-favorite-3-closed")
+      ctx.expect(app.displayedPrimaryTab === favorite, "back on the favorite it was opened from",
+                 app.displayedPrimaryTab?.titleForTabRow ?? "no page")
+      await d.e2eSelectTab(id: made["e"])
+      try await ctx.waitUntil("e again", timeout: 5) { d.e2eActiveTabID() == made["e"] }
+
       // In the split screen the Side page closed goes back to the side page shown before it; Main stays.
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == made.ws }, "workspace")
       let sides = try ["/nav/a.html", "/nav/b.html", "/nav/c.html"].map { path in

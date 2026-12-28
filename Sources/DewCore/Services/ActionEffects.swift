@@ -135,6 +135,8 @@ public protocol ActionEffects: AnyObject {
   /// Free (unload) by hand on a favorite open in a window other than the active one (the active window's is the library's
   /// `activeFavorite`): that window closes it, and the workspace it shows is returned. Nil when no other window has it open.
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace?
+  /// Favorite `tab` is open in a window other than the active one.
+  func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool
   /// Its Undo: the window other than the active one that shows `workspace`, with no favorite open, opens favorite `tab`
   /// again. False when no window does.
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool
@@ -220,6 +222,7 @@ public extension ActionEffects {
   func closePeekQuietly(of tab: BrowserTab) {}
   func showSidebarAfterUnload(in workspace: Workspace) {}
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { nil }
+  func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool { false }
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool { false }
   func workspaceProfileDidChange(_ workspace: Workspace) {}
   func deleteProfileData(_ profile: ProfileKind) {}
@@ -264,6 +267,7 @@ final class UndoMutedEffects: ActionEffects {
   func closePeekQuietly(of tab: BrowserTab) { base.closePeekQuietly(of: tab) }
   func showSidebarAfterUnload(in workspace: Workspace) { base.showSidebarAfterUnload(in: workspace) }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { base.closeFavoriteInOtherWindow(tab) }
+  func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool { base.isFavoriteOpenInOtherWindow(tab) }
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
     base.reopenFavoriteInOtherWindow(tab, showing: workspace)
   }
@@ -371,6 +375,7 @@ public final class RecordingEffects: ActionEffects {
     guard let index = otherWindowsFavorites.firstIndex(where: { $0.favorite === tab }) else { return nil }
     return otherWindowsFavorites.remove(at: index).workspace
   }
+  public func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool { otherWindowsFavorites.contains { $0.favorite === tab } }
   public func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
     guard !otherWindowsFavorites.contains(where: { $0.workspace === workspace }) else { return false }
     otherWindowsFavorites.append((tab, workspace))

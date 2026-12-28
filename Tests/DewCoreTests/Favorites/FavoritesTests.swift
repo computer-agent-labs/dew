@@ -567,6 +567,147 @@ final class FavoriteActionsTests: XCTestCase {
     XCTAssertTrue(effects.activated.last === favorite)
   }
 
+  /// "When closing a page: Last visited page" counts the favorites shown in the main pane: closing a page goes back to
+  /// the favorite that was on screen before it, over the workspace's own page, and not to one shown longer ago.
+  func testClosingAPageGoesBackToTheFavoriteShownBeforeItWithLastVisited() {
+    let first = tab("first"), a = tab("a")
+    let favorite = actions.addFavorite(url: URL(string: "https://f.com")!, open: false)!
+    let second = actions.addFavorite(url: URL(string: "https://g.com")!, open: false)!
+    func visit(_ page: BrowserTab) { actions.goToTab(page) }
+    /// A new page of its own, shown.
+    func open(_ name: String) -> BrowserTab {
+      let page = tab(name)
+      visit(page)
+      return page
+    }
+    func close(_ page: BrowserTab, shows favorite: BrowserTab?, over under: BrowserTab?, _ why: String, line: UInt = #line) {
+      XCTAssertEqual(actions.pageAfterClosing(page)?.title, (favorite ?? under)?.title, "\(why): loaded ahead", line: line)
+      actions.removeTab(page)
+      XCTAssertEqual(library.activeFavorite?.url, favorite?.url, why, line: line)
+      XCTAssertEqual(ws.primaryTab?.title, under?.title, "\(why): the workspace's page", line: line)
+    }
+
+    visit(first); visit(a); visit(favorite)
+    close(open("next"), shows: nil, over: a, "by default the list decides")
+
+    actions.preferences.pageAfterClosing = .lastVisited
+    visit(first); visit(a); visit(favorite)
+    let kept = open("kept")
+    close(kept, shows: favorite, over: a, "the favorite it was opened from")
+    effects.performUndo()
+    XCTAssertNil(library.activeFavorite, "Undo: the page is on screen again")
+    XCTAssertTrue(ws.primaryTab === kept)
+    close(kept, shows: favorite, over: a, "and closing it again goes back again")
+
+    visit(second); visit(favorite)
+    close(open("two-favorites"), shows: favorite, over: a, "the last of two favorites")
+    visit(a)
+    close(open("after-page"), shows: nil, over: a, "the page under the favorite, gone back to since, is the last visited")
+    visit(favorite)
+    actions.leaveFavorite()
+    close(open("after-leaving"), shows: nil, over: a, "the same when the favorite was closed onto it")
+
+    visit(favorite)
+    let behind = open("behind")
+    visit(second)
+    actions.removeTab(behind)
+    XCTAssertTrue(library.activeFavorite === second, "a page closed under an open favorite leaves the favorite open")
+    close(open("over-it"), shows: second, over: a, "which is still the last visited, not the page put under it")
+
+    visit(favorite)
+    let otherWindow = open("other-window")
+    effects.otherWindowsFavorites = [(favorite, other)]
+    actions.removeTab(otherWindow)
+    XCTAssertFalse(library.activeFavorite === favorite, "never taken from another window that shows it now")
+    effects.otherWindowsFavorites = []
+
+    // One set in every workspace on the profile: seen in one, it isn't what another was on before.
+    visit(favorite)
+    let elsewhere = tab("elsewhere", in: other)
+    other.primaryTab = elsewhere
+    actions.goToWorkspace(other)
+    let there = tab("there", in: other)
+    visit(there)
+    actions.removeTab(there)
+    XCTAssertNil(library.activeFavorite, "the workspace's own page was on screen since")
+    XCTAssertTrue(other.primaryTab === elsewhere)
+    // A page of a workspace the window doesn't show changes nothing on screen.
+    visit(favorite)
+    let hidden = tab("hidden")
+    ws.primaryTab = hidden
+    actions.goToTab(elsewhere)
+    actions.removeTab(hidden)
+    XCTAssertNil(library.activeFavorite)
+    XCTAssertTrue(library.currentWorkspace === other)
+  }
+
+  /// A profile's workspaces show one set of favorites: closing a page goes back to the favorite shown in its own
+  /// workspace, never to one only seen in another since. A page gone to from another workspace, closed, goes back there.
+  func testClosingAPageGoesBackOnlyToAFavoriteShownInThatWorkspace() {
+    actions.preferences.pageAfterClosing = .lastVisited
+    let a = tab("a"), older = tab("older", in: other), shown = tab("shown", in: other)
+    let favorite = actions.addFavorite(url: URL(string: "https://f.com")!, open: false)!
+    actions.goToTab(older)
+    actions.goToTab(shown)
+    actions.goToTab(a)
+    actions.goToFavorite(favorite)
+    actions.goToWorkspace(other)
+    XCTAssertTrue(actions.pageAfterClosing(shown) === older, "loaded ahead")
+    actions.removeTab(shown)
+    XCTAssertNil(library.activeFavorite, "never on screen in this workspace")
+    XCTAssertTrue(other.primaryTab === older)
+
+    // Seen here, then a page, then seen again only over there: the page is the last visited here.
+    actions.goToWorkspace(ws)
+    let b = tab("b"), c = tab("c")
+    actions.goToFavorite(favorite)
+    actions.goToTab(b)
+    actions.goToTab(c)
+    actions.goToWorkspace(other)
+    actions.goToFavorite(favorite)
+    actions.goToWorkspace(ws)
+    actions.removeTab(c)
+    XCTAssertNil(library.activeFavorite, "a page was visited here since")
+    XCTAssertTrue(ws.primaryTab === b)
+
+    // From the favorite to a page of the other workspace (a link rule, Lazy Search), closed: back where they were.
+    actions.goToFavorite(favorite)
+    let ruled = tab("ruled", in: other)
+    actions.goToTab(ruled)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertTrue(actions.pageAfterClosing(ruled) === favorite, "loaded ahead")
+    actions.removeTab(ruled)
+    XCTAssertTrue(library.currentWorkspace === ws, "the workspace the favorite was shown in")
+    XCTAssertTrue(library.activeFavorite === favorite)
+    XCTAssertTrue(ws.primaryTab === b, "under it")
+
+    // The favorite is gone meanwhile: the workspace's pages decide.
+    let d = tab("d")
+    actions.goToTab(d)
+    library.removeFavorite(favorite)
+    actions.removeTab(d)
+    XCTAssertNil(library.activeFavorite)
+    XCTAssertTrue(ws.primaryTab === b)
+  }
+
+  /// A page under an open favorite that goes by itself (its `window.close()`, a page left over once an app opened):
+  /// the favorite stays, over the workspace's last visited page, not over nothing.
+  func testAPageClosingItselfUnderAnOpenFavoriteLeavesAPageUnderIt() {
+    actions.preferences.pageAfterClosing = .lastVisited
+    let a = tab("a"), b = tab("b")
+    let favorite = actions.addFavorite(url: URL(string: "https://f.com")!, open: false)!
+    actions.goToTab(a)
+    actions.goToTab(b)
+    actions.goToFavorite(favorite)
+    actions.voluntaryChange = false
+    XCTAssertTrue(actions.pageAfterClosing(b) === a, "loaded ahead")
+    actions.removeTab(b, userInitiated: false)
+    XCTAssertTrue(library.activeFavorite === favorite)
+    XCTAssertTrue(ws.primaryTab === a)
+    actions.leaveFavorite()
+    XCTAssertTrue(ws.primaryTab === a, "and it's there once the favorite closes")
+  }
+
   func testAPrivateWorkspaceShowsTheSharedSetOnlyToOpen() {
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
@@ -1224,6 +1365,67 @@ final class FavoriteRuntimeTests: XCTestCase {
     XCTAssertTrue(kept.liveState.opener === favorite)
     XCTAssertTrue(ws.primaryTab === kept)
     XCTAssertNil(library.activeFavorite, "the kept page is shown")
+  }
+
+  /// A favorite's Peek kept as a page, then closed (Mark as done, or its own `window.close()`), with "Last visited page":
+  /// back to the favorite, loaded or not, in the workspace it was in.
+  func testClosingAFavoritesKeptPeekGoesBackToTheFavoriteWithLastVisited() async throws {
+    actions.preferences.pageAfterClosing = .lastVisited
+    let first = actions.createTab(in: ws, url: URL(string: "https://first.com")!, switchToTab: true)!
+    let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
+    func keptPeek(from source: BrowserTab, as disposition: OpenDisposition = .newForegroundTab) async throws -> BrowserTab {
+      runtime.ensureBrowser(for: source)
+      mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: disposition)
+      await settle()
+      let kept = try XCTUnwrap(runtime.keepPeek(try XCTUnwrap(runtime.popupHandle(for: source))))
+      runtime.setVisibleTabs([kept])
+      XCTAssertNil(library.activeFavorite)
+      return kept
+    }
+    actions.removeTab(try await keptPeek(from: favorite))
+    XCTAssertTrue(library.activeFavorite === favorite, "marked as done")
+    XCTAssertTrue(ws.primaryTab === first, "under it")
+
+    mock(try await keptPeek(from: favorite)).simulateWindowClose()
+    XCTAssertTrue(library.activeFavorite === favorite, "closed by itself")
+
+    let kept = try await keptPeek(from: favorite)
+    runtime.unload(favorite)
+    XCTAssertFalse(favorite.liveState.hasBrowser)
+    actions.removeTab(kept)
+    XCTAssertTrue(library.activeFavorite === favorite, "unloaded meanwhile")
+
+    // The same from a pinned page and an ordinary one, by ⌘⌥-click, both shown after the favorite.
+    let page = actions.createTab(in: ws, url: URL(string: "https://page.com")!, switchToTab: false)!
+    let pinned = actions.createTab(in: ws, url: URL(string: "https://pinned.com")!, switchToTab: false)!
+    actions.togglePin(pinned)
+    runtime.linkClickModifiers = { [.command, .option] }
+    for source in [pinned, page] {
+      actions.goToTab(source)
+      actions.removeTab(try await keptPeek(from: source, as: .newWindow))
+      XCTAssertNil(library.activeFavorite)
+      XCTAssertTrue(ws.primaryTab === source, "back on \(source.url!)")
+    }
+    runtime.linkClickModifiers = { [] }
+
+    // Next in the list: the list decides, as ever.
+    actions.preferences.pageAfterClosing = .nextInList
+    actions.goToFavorite(favorite)
+    actions.removeTab(try await keptPeek(from: favorite))
+    XCTAssertNil(library.activeFavorite)
+    actions.preferences.pageAfterClosing = .lastVisited
+    actions.goToTab(first)
+
+    // From a private workspace the page is kept in a normal one: back to the favorite where it was shown.
+    let priv = actions.createPrivateWorkspace()
+    _ = actions.createTab(in: priv, url: URL(string: "https://private.example")!, switchToTab: true)
+    actions.goToFavorite(favorite)
+    let moved = try await keptPeek(from: favorite)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    actions.removeTab(moved)
+    XCTAssertTrue(library.activeFavorite === favorite, "from a private workspace")
+    XCTAssertTrue(library.currentWorkspace === priv)
+    XCTAssertTrue(ws.primaryTab === first)
   }
 
   func testFavoriteKeptPeekAndPinnedSideLinkFollowNewPagePositionAndKeepClassicPlacement() async throws {

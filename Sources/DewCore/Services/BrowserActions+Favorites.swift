@@ -236,7 +236,7 @@ extension BrowserActions {
     }
     guard let workspace = library.currentWorkspace, workspace.favoriteScope == scope else { return }
     workspace.liveState.focusedOn = .primary
-    noteAccessed(tab)
+    noteFavoriteShown(tab, in: workspace)
     voluntaryChange = true
     if library.activeFavorite !== tab { library.activeFavorite = tab }
     fx.didActivate(tab)
@@ -281,6 +281,8 @@ extension BrowserActions {
   public func leaveFavorite() {
     guard library.activeFavorite != nil else { return }
     library.activeFavorite = nil
+    // The main page is on screen again from under it: visited after it.
+    if let page = library.currentWorkspace?.primaryTab { noteAccessed(page, settlesWalk: !page.isFreshNewPage) }
     if let page = library.currentWorkspace?.activeTab { fx.didActivate(page) }
   }
 
@@ -314,7 +316,15 @@ extension BrowserActions {
 
   /// The main pane is about to show one of the workspace's pages: the open favorite closes.
   func endFavoriteForMainPage(in workspace: Workspace) {
-    guard library.activeFavorite != nil, workspace === library.currentWorkspace else { return }
+    guard let favorite = library.activeFavorite, workspace === library.currentWorkspace else { return }
+    // On screen until now: visited after a page that took the pane under it meanwhile.
+    noteFavoriteShown(favorite, in: workspace)
     library.activeFavorite = nil
+  }
+
+  /// `favorite` is on screen in `workspace`'s main pane: used now, and the one closing a page there can go back to.
+  private func noteFavoriteShown(_ favorite: BrowserTab, in workspace: Workspace) {
+    noteAccessed(favorite)
+    if let at = favorite.lastAccessed { workspace.liveState.favoriteShown = .init(favorite: favorite, at: at) }
   }
 }

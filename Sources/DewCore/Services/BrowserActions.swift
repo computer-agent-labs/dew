@@ -399,6 +399,8 @@ public final class BrowserActions {
       endFavoriteForMainPage(in: workspace)
       if tab.isPrimary {
         workspace.liveState.focusedOn = .primary
+        // Back on screen from under the favorite: visited after it.
+        noteAccessed(tab, settlesWalk: !tab.isFreshNewPage)
         fx.didActivate(tab)
         return
       }
@@ -618,6 +620,7 @@ public final class BrowserActions {
     if !primary, workspace.attachedMain(of: tab) != nil { return nil }
     // Its unpinned subpages in its own section go with it (`removingTab`); the others only leave its family.
     let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.pinned }.map(\.id))
+    if let favorite = favoriteAfterClosing(tab, leaving: leaving)?.favorite { return favorite }
     if closingGoesToLastUsed(primary: primary) { return pageUsedLast(besides: tab, leaving: leaving) }
     return successor(ofClosed: tab, leaving: { leaving.contains($0.id) }, in: workspace, primary: primary)
   }
@@ -625,8 +628,31 @@ public final class BrowserActions {
   /// After a change the person didn't make (`voluntaryChange`: going to a page of another workspace), closing the page
   /// goes back to the page used last, whichever workspace it's in. Not Side with "Last visited page": it goes back in
   /// its own pages, or the main page beside it, stamped by the switch, would be the one used last and Side would close.
+  /// Nor a main page under an open favorite then: the favorite is the last visited, and stays, over the workspace's own.
   private func closingGoesToLastUsed(primary: Bool) -> Bool {
-    !voluntaryChange && (primary || preferences.pageAfterClosing != .lastVisited)
+    !voluntaryChange && (preferences.pageAfterClosing != .lastVisited || (primary && library.activeFavorite == nil))
+  }
+
+  /// With "Last visited page", the favorite that was on screen in the main pane before `tab`, the page shown there, and
+  /// the workspace it was shown in: it opens again there as `tab` closes, over the workspace's own page (`successor`).
+  /// Another workspace's only when closing goes to the page used last in any (`closingGoesToLastUsed`). Nil when a page
+  /// was visited since, and for a favorite another window has open now: closing a page here doesn't take it from there.
+  private func favoriteAfterClosing(_ tab: BrowserTab, leaving: Set<UUID> = []) -> (favorite: BrowserTab, workspace: Workspace)? {
+    guard preferences.pageAfterClosing == .lastVisited, !tab.displayInSideView, let workspace = tab.workspace,
+          workspace === library.currentWorkspace, !workspace.isAgents, library.activeFavorite == nil else { return nil }
+    let anywhere = closingGoesToLastUsed(primary: true)
+    let shown = (anywhere ? library.workspaces.filter { $0.archivedTimestamp == nil } : [workspace])
+      .compactMap { place -> (favorite: BrowserTab, workspace: Workspace, at: Date)? in
+        guard let last = place.liveState.favoriteShown, let favorite = last.favorite, !favorite.liveState.pendingDeletion,
+              library.favorites(for: place).contains(favorite), !fx.isFavoriteOpenInOtherWindow(favorite) else { return nil }
+        return (favorite, place, last.at)
+      }
+    guard let last = shown.max(by: { $0.at < $1.at }) else { return nil }
+    let page = anywhere
+      ? pageUsedLast(besides: tab, leaving: leaving)
+      : successor(ofClosed: tab, leaving: { leaving.contains($0.id) }, in: workspace, primary: true)
+    if let visited = page?.lastAccessed, visited >= last.at { return nil }
+    return (last.favorite, last.workspace)
   }
 
   /// The page a pane goes to as its page `shown` is marked as done, by "When closing a page" (`PageAfterClosing`): the
@@ -685,6 +711,7 @@ public final class BrowserActions {
     // (the page taking the pane prunes the New Page left behind).
     let unusedNewPage = action == .remove && tab.isFreshNewPage
     let favoriteBefore = unusedNewPage ? tab.liveState.favoriteBeforeNewPage : nil
+    let favoriteNext = action == .remove && !unusedNewPage ? favoriteAfterClosing(tab) : nil
     let focusBefore = unusedNewPage ? tab.liveState.focusBeforeNewPage : nil
     // Given up during a ⌥[ walk: going back to what was shown isn't a use of it either. Nothing is stamped, so the
     // walk goes on from where it was (⌥] forward again), whichever pane the New Page was in.
@@ -711,7 +738,8 @@ public final class BrowserActions {
     } else if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage || action == .move(follows: false)
-                || action == .moveInPlace || (action == .remove && !closingGoesToLastUsed(primary: primary)) {
+                || action == .moveInPlace || favoriteNext != nil
+                || (action == .remove && !closingGoesToLastUsed(primary: primary)) {
       // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
       // can be another workspace's.)
       let goes: (BrowserTab) -> Bool = { page in leaving.contains { $0 === page } }
@@ -722,6 +750,10 @@ public final class BrowserActions {
         if action == .moveInPlace {
           if primary { workspace.primaryTab = nil } else { workspace.secondaryTab = nil }
         }
+        // Under the favorite that opens over it (below), it isn't on screen: not a visit.
+        let stepping = steppingLastAccessed
+        if favoriteNext != nil { steppingLastAccessed = true }
+        defer { steppingLastAccessed = stepping }
         if primary { setPrimary(next, in: workspace) } else { setSecondary(next, in: workspace) }
       }
     } else if action == .remove {
@@ -747,6 +779,10 @@ public final class BrowserActions {
       }
     }
     if unusedNewPage { restoreView(favorite: favoriteBefore, focus: focusBefore, after: tab, in: workspace) }
+    if let favoriteNext {
+      if favoriteNext.workspace !== library.currentWorkspace { goToWorkspace(favoriteNext.workspace, userInitiated: false) }
+      goToFavorite(favoriteNext.favorite)
+    }
     // A Side New Page took the right panel from Dew Agent, Downloads or nothing (the panel hidden): given up, the panel is
     // as it was, not left on the split screen (or closed, when no Side page was there to show).
     if let panelBefore { fx.restoreRightPanel(panelBefore) }

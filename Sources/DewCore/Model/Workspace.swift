@@ -658,6 +658,13 @@ public final class WorkspaceLiveState {
   /// The loose side page Side showed last (`BrowserActions.setSecondary`): what it goes back to from another page's
   /// attached one (`letGoOfAttached`). Not kept.
   @ObservationIgnored public weak var lastLooseSide: BrowserTab?
+  /// The favorite its main pane showed last, and when it was last on screen here (`BrowserActions.noteFavoriteShown`):
+  /// the set is shared by workspaces, so the favorite's own `lastAccessed` can be from another one. Not kept.
+  @ObservationIgnored public var favoriteShown: FavoriteShown?
+  public struct FavoriteShown {
+    public weak var favorite: BrowserTab?
+    public let at: Date
+  }
   /// The main and side page last unloaded by hand from their pane (`BrowserActions.unloadByHand`), while it shows no
   /// page since: ↓ / ↑ step from their place in the list, not from its ends. Not kept.
   @ObservationIgnored public weak var unloadedMain: BrowserTab?
