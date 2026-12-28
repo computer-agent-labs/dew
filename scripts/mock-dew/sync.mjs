@@ -112,7 +112,7 @@ const COOKIE_FIELDS = new Set(['cookies', 'empty']);
 const OPAQUE = /^s\/[A-Za-z0-9_-]{16,64}$/;
 const fieldsOf = (...f) => ({fields: new Set(f)});
 const SEALED = {
-  profile: fieldsOf('name'), bookmark: fieldsOf('title', 'url', 'icon', 'keepsTitle', 'source', 'sourceId'), workspace: fieldsOf('title', 'icon', 'iconUrl', 'pinnedExtensions', 'theme'), folder: fieldsOf('name', 'icon'),
+  profile: fieldsOf('name'), bookmark: fieldsOf('title', 'url', 'icon', 'keepsTitle', 'source', 'sourceId'), workspace: fieldsOf('title', 'icon', 'iconUrl', 'iconImage', 'pinnedExtensions', 'theme'), folder: fieldsOf('name', 'icon'),
   divider: fieldsOf('name', 'icon'), page: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'pinnedUrl', 'lockedUrl'),
   favorite: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'pinnedUrl'),
   applet: fieldsOf('url', 'title', 'overriddenTitle', 'favicon', 'lockedUrl'),
@@ -126,6 +126,8 @@ const SEALED = {
   extdefaults: fieldsOf('passwordManager', 'adBlocker'), agentthread: fieldsOf('title', 'execution', 'executionMacName'),
   agentevent: fieldsOf('text', 'deliveryNote'), symbol: fieldsOf('name', 'svg'),
 };
+// As the server: what an older build's incognito stub leaves on a workspace's row.
+const leftOnStub = (collection, fields) => collection === 'workspace' && fields.incognito === true ? ['theme', 'iconImage'].filter((f) => fields[f] != null) : [];
 const SEALED_VALUE = /^e1\.([A-Za-z0-9_-]{16})\.[A-Za-z0-9+/]+={0,2}$/;
 const isSealedValue = (v, keyId) => { const m = typeof v === 'string' ? SEALED_VALUE.exec(v) : null; return m !== null && (keyId === undefined || m[1] === keyId); };
 const sealable = (c, keyId) => {
@@ -167,9 +169,12 @@ export function createSyncRoutes(ctx) {
     const row = l.rows.get(key);
     const cap = (t) => Math.min(t, Date.now() + 5 * 60 * 1000);
     const write = (fields, times, deletedAt) => {
-      // As the server: an incognito workspace's row keeps no colours of its own, on every write.
-      if (change.collection === 'workspace' && deletedAt === undefined && fields.incognito === true && fields.theme != null) {
-        fields = {...fields, theme: null}; times = {...times, theme: Math.max(times.theme ?? 0, ...Object.values(times))};
+      // As the server: an incognito workspace's row keeps no colours or icon picture of its own, on every write.
+      const left = deletedAt === undefined ? leftOnStub(change.collection, fields) : [];
+      if (left.length > 0) {
+        const newest = Math.max(...Object.values(times));
+        fields = {...fields, ...Object.fromEntries(left.map((f) => [f, null]))};
+        times = {...times, ...Object.fromEntries(left.map((f) => [f, newest]))};
       }
       l.seq += 1;
       const next = {collection: change.collection, id: change.id, seq: l.seq, device, fields, times};
@@ -209,8 +214,9 @@ export function createSyncRoutes(ctx) {
         fields[f] = value; times[f] = t; changed = true;
       }
     }
-    // An incognito workspace's colours are cleared in `write`, this one's too when only they are left (an older stub's).
-    if (change.collection === 'workspace' && fields.incognito === true && fields.theme != null) changed = true;
+    // An incognito workspace's colours and picture are cleared in `write`, this one's too when only they are left (an
+    // older stub's).
+    if (leftOnStub(change.collection, fields).length > 0) changed = true;
     if (changed) write(fields, times);
   }
 

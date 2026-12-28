@@ -210,6 +210,8 @@ public final class BrowserLibrary {
   /// the window that shows the new current workspace.
   @ObservationIgnored public var windowStateDidChange: (@MainActor () -> Void)?
 
+  /// The pictures picked as workspace icons, as they sync (the app sets it, for the open data folder; nil: they don't).
+  @ObservationIgnored public var workspaceIconPictures: WorkspaceIconPictures?
   /// Live sync: the workspaces another Mac turned incognito, kept here as they were and not synced, by id. Read from live
   /// sync's saved state (`LiveSyncState.detached`, which live sync sets this to read); none without live sync.
   @ObservationIgnored public var liveSyncDetachedWorkspaces: @MainActor () -> Set<String> = { [] }

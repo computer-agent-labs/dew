@@ -1594,7 +1594,7 @@ public final class LiveSyncService: LiveSyncTap {
                                                                skipping: blockedAgentWrites(ledger.state).union(heldMoves(ledger.state))))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
       // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
-      if chosen.contains(where: { $0.delete != nil || $0.set?["theme"] != nil }) {
+      if chosen.contains(where: { c in c.delete != nil || LiveSyncRecords.undoneInFlight[c.collection]?.contains { c.set?[$0] != nil } == true }) {
         ledger.mutate { state -> Set<String> in LiveSyncEngine.markSent(chosen, state: &state) }
       }
       // What the changes were made from (a cookie check may note more while the visits are read). Only copy the chosen
@@ -2376,7 +2376,15 @@ public final class LiveSyncService: LiveSyncTap {
     // Edits still in the session store's write delay are noted first (`diff` against `shown`), so the rows below don't
     // overwrite them: a pull writes the state after each page, but a push's answer (its own echo included) came with
     // nothing written since, and a rename made while the push was on its way was put back.
-    if !ledger.state.unapplied.isEmpty { session?.flush() }
+    if !ledger.state.unapplied.isEmpty {
+      session?.flush()
+      // A picture just picked as a workspace's icon isn't in its record until its small copy is made.
+      if let pictures = library.workspaceIconPictures, pictures.isMaking {
+        await pictures.finishMaking()
+        guard isActive, self.ledger === ledger, !ledger.state.joining, !ledger.state.baseUnread else { return }
+        session?.flush()
+      }
+    }
     openLearned()
     reopenLearnedSiteSearch()
     var summary = earlier

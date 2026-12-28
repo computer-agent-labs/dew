@@ -199,6 +199,63 @@ final class LiveSyncEngineTests: XCTestCase {
     XCTAssertTrue(LiveSyncEngine.hasUrgent(state))
   }
 
+  /// A workspace's first picture (`iconImage`), over a row that has none yet: one that was here before pictures synced is
+  /// older than any pick; one picked since has its own time, so between two Macs that haven't heard from each other the
+  /// later pick wins, whatever each of them is (a picture, or an emoji, which then says there's no picture).
+  func testAWorkspacesFirstPictureAgainstAnotherMacsPick() {
+    let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
+    func record(_ icon: String, _ picture: LiveValue) -> LiveFields { ["icon": .string(icon), "iconUrl": .null, "iconImage": picture] }
+    let making: LiveFields = ["icon": .string("🏠")], none = record("🏠", .null), mine = record("🏠", .string("mine"))
+    let now = 2_000_000_000_000.0
+    typealias Case = (name: String, here: [LiveFields], waiting: LiveFields?, theirs: Double, keepsMine: Bool)
+    let cases: [Case] = [
+      ("a picture from before", [mine], nil, now - 1000, false),
+      ("a picture from before, copied", [making, mine], nil, now - 1000, false),
+      ("a picture picked later here", [none, mine], nil, now - 1000, true),
+      ("and copied first", [none, making, mine], nil, now - 1000, true),
+      ("a picture picked earlier here", [none, mine], nil, now + 1000, false),
+      ("an emoji picked later here", [none, record("🚀", .null)], nil, now - 1000, true),
+      ("an emoji picked earlier here", [none, record("🚀", .null)], nil, now + 1000, false),
+      ("nothing picked here", [none, none], nil, now - 1000, false),
+      ("picked here, theirs in before the copy is made", [none, making], mine, now - 1000, true),
+      ("an emoji picked here as theirs waits", [none], record("🚀", .null), now - 1000, true),
+      ("from before, theirs in before the copy is made", [making], mine, now - 1000, false),
+    ]
+    for c in cases {
+      var state = LiveSyncState()
+      _ = receive([row(w, seq: 1, fields: ["icon": .string("🏠"), "iconUrl": .null], at: 10)], state: &state)
+      for (i, fields) in c.here.enumerated() { LiveSyncEngine.diff([w: fields], state: &state, now: i == c.here.count - 1 ? now : now - 5000) }
+      let theirs = LiveRow(collection: w.collection, id: w.id, seq: 2, device: "mac-b", fields: ["icon": .string("🏠"), "iconUrl": .null, "iconImage": .string("theirs")],
+                           times: ["icon": 10, "iconUrl": 10, "iconImage": c.theirs])
+      _ = LiveSyncEngine.receive([theirs], state: &state)
+      if let waiting = c.waiting { LiveSyncEngine.diff([w: waiting], state: &state, now: now) }
+      XCTAssertEqual(state.pending[w.string]?.fields["iconImage"]?.value, c.keepsMine ? (c.waiting ?? c.here.last!)["iconImage"] : nil, c.name)
+      XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["iconImage"], c.keepsMine ? nil : .string("theirs"), c.name)
+    }
+  }
+
+  /// Once another Mac's picture was applied, or came and couldn't be shown, an emoji picked here takes it away.
+  func testAnEmojiPickedOverAnotherMacsPictureClearsIt() {
+    let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
+    let none: LiveFields = ["icon": .string("🏠"), "iconUrl": .null, "iconImage": .null]
+    for declined in [false, true] {
+      var state = LiveSyncState()
+      _ = receive([row(w, seq: 1, fields: ["icon": .string("🏠"), "iconUrl": .null], at: 10)], state: &state)
+      LiveSyncEngine.diff([w: none], state: &state, now: 20)
+      XCTAssertFalse(state.hasPending, "no picture here says nothing")
+      let plan = LiveSyncEngine.receive([row(w, seq: 2, fields: none.merging(["iconImage": .string("theirs")]) { $1 }, at: 30)], state: &state)
+      var result = LiveApplyResult()
+      if declined { result.declined = [w: ["iconImage"]] }
+      LiveSyncEngine.applied(result, planned: Set(plan.upserts.keys), local: [w: none], state: &state)
+      if declined {
+        LiveSyncEngine.diff([w: none], state: &state, now: 40)
+        XCTAssertFalse(state.hasPending, "one that can't be shown here isn't taken from the others")
+      }
+      LiveSyncEngine.diff([w: none.merging(["icon": .string("🚀")]) { $1 }], state: &state, now: 50)
+      XCTAssertEqual(state.pending[w.string]?.fields["iconImage"], .init(value: .null, time: 50), "declined: \(declined)")
+    }
+  }
+
   /// A workspace's own colors (`theme`): null over a row that never had the field isn't sent (`absentIsNull`), so a Mac
   /// just updated doesn't clear colors another Mac set before it pulled them; colors, and "Follow app" over published
   /// ones, go up.
@@ -222,36 +279,41 @@ final class LiveSyncEngineTests: XCTestCase {
     XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, .null, "Follow app clears published colors")
   }
 
-  func testResetWhileWorkspaceColorsAreOnTheirWaySurvivesTheReply() {
+  func testResetWhileWorkspaceColorsOrPictureAreOnTheirWaySurvivesTheReply() throws {
     let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
-    for original: LiveFields in [[:], ["theme": .null], ["theme": .string("blue")]] {
-      var state = LiveSyncState()
-      _ = receive([row(w, seq: 1, fields: original, at: 10)], state: &state)
-      let swatch: LiveFields = ["theme": .string("green")]
-      LiveSyncEngine.diff([w: swatch], state: &state, now: 20)
-      _ = LiveSyncEngine.markSent(LiveSyncEngine.changes(state), state: &state)
-      let reset = original["theme"] ?? .null
-      for time in [20.0, 21.0] { LiveSyncEngine.diff([w: ["theme": reset]], state: &state, now: time) }
-      let reply = receive([row(w, seq: 2, fields: swatch, at: 20)], state: &state)
-      XCTAssertNil(reply.upserts[w]?["theme"])
-      XCTAssertEqual(state.pending[w.string]?.fields["theme"]?.value, reset)
-      _ = receive([row(w, seq: 3, fields: ["theme": reset], at: 21)], state: &state)
-      XCTAssertNil(state.pending[w.string])
+    let now = 1_793_000_000_000.0
+    for field in ["theme", "iconImage"] {
+      for original: LiveFields in [[:], [field: .null], [field: .string("blue")]] {
+        let name = "\(field) over \(original)"
+        var state = LiveSyncState()
+        _ = receive([row(w, seq: 1, fields: original, at: now)], state: &state)
+        let swatch: LiveFields = [field: .string("green")]
+        LiveSyncEngine.diff([w: swatch], state: &state, now: now + 10)
+        let sent = try XCTUnwrap(state.pending[w.string]?.fields[field]?.time, name)
+        _ = LiveSyncEngine.markSent(LiveSyncEngine.changes(state), state: &state)
+        let reset = original[field] ?? .null
+        for time in [10.0, 11.0] { LiveSyncEngine.diff([w: [field: reset]], state: &state, now: now + time) }
+        let reply = receive([row(w, seq: 2, fields: swatch, at: sent)], state: &state)
+        XCTAssertNil(reply.upserts[w]?[field], name)
+        XCTAssertEqual(state.pending[w.string]?.fields[field]?.value, reset, name)
+        _ = receive([row(w, seq: 3, fields: [field: reset], at: now + 11)], state: &state)
+        XCTAssertNil(state.pending[w.string], name)
+      }
     }
   }
 
-  /// A workspace whose colors an older build kept sealed waits for the key: applied now, they'd be lost and the "no
-  /// colors" left would go up over the other Mac's.
-  func testAWorkspaceWhoseKeptThemeIsStillSealedWaitsForTheKey() {
+  /// A workspace whose colors or picture an older build kept sealed waits for the key: applied now, they'd be lost and
+  /// the "none" left would go up over the other Mac's.
+  func testAWorkspaceWhoseKeptThemeOrPictureIsStillSealedWaitsForTheKey() { for field in ["theme", "iconImage"] {
     var state = LiveSyncState()
     let w = LiveRecordKey(LiveSyncRecords.workspace, "W1")
-    state.base[w.string] = .init(fields: ["title": .string("Home"), "theme": .string("e1.AAAAAAAAAAAAAAAA.AAAA")],
-                                 times: ["title": 1, "theme": 1], deletedAt: nil, device: "mac-b")
+    state.base[w.string] = .init(fields: ["title": .string("Home"), field: .string("e1.AAAAAAAAAAAAAAAA.AAAA")],
+                                 times: ["title": 1, field: 1], deletedAt: nil, device: "mac-b")
     state.unapplied = [w.string]
     XCTAssertNil(LiveSyncEngine.unappliedPlan(state).upserts[w])
-    state.base[w.string]?.fields["theme"] = .string("{}")
-    XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["theme"], .string("{}"), "opened: applied")
-  }
+    state.base[w.string]?.fields[field] = .string("{}")
+    XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?[field], .string("{}"), "\(field) opened: applied")
+  } }
 }
 
 @MainActor

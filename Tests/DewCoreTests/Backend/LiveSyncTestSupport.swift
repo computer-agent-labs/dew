@@ -852,6 +852,10 @@ final class LiveMac {
   /// A build from before the command settings synced: live sync has no store for them, nor knows the records
   /// `v9-command-settings` and the migrations after it apply again (`AppDatabase.learnedRecordSets`). `relaunch` to switch.
   var olderBuild = false
+  /// A build that syncs the pictures picked as workspace icons (`relaunch` to switch), kept in this Mac's `iconsFolder`.
+  var syncsIconPictures = true { didSet { useIconPictures() } }
+  private let dataFolder = FileManager.default.temporaryDirectory.appendingPathComponent("live-mac-\(UUID().uuidString)", isDirectory: true)
+  var iconsFolder: URL { WorkspaceIconFiles.directory(in: dataFolder) }
   /// The account's settings on this Mac (preferences, tips).
   let defaults: UserDefaults
   private(set) var tips: Tips
@@ -901,6 +905,13 @@ final class LiveMac {
                                                                       tips: tips),
                            session: session, history: history)
     configure(live)
+    useIconPictures()
+  }
+
+  deinit { try? FileManager.default.removeItem(at: dataFolder) }
+
+  private func useIconPictures() {
+    library.workspaceIconPictures = syncsIconPictures ? WorkspaceIconPictures(dataDirectory: dataFolder) : nil
   }
 
   private func makeLive() -> LiveSyncService {
@@ -990,6 +1001,7 @@ final class LiveMac {
     library = try SessionStore.loadLibrary(from: database, holdUnreadInLedger: true)
     // As the app does once it knows which Mac this is (`installBackend`).
     library.settleInterruptedReplies(thisMac: deviceID)
+    useIconPictures()
     session = SessionStore(database: database, library: library)
     session.startAutosave()
     live = makeLive()
@@ -1009,6 +1021,12 @@ final class LiveMac {
 
   func settle() async throws {
     await live.waitUntilSettled()
+    // A picked picture goes up once its small copy is made.
+    if let pictures = library.workspaceIconPictures, pictures.isMaking {
+      await pictures.finishMaking()
+      session.flush()
+      await live.waitUntilSettled()
+    }
   }
 
   func workspace(_ title: String) -> Workspace? { library.workspaces.first { $0.title == title } }

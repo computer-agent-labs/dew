@@ -19,7 +19,7 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     public var value: LiveValue
     /// When this Mac first had this value (ms since 1970).
     public var time: Double
-    /// A workspace color change has left this Mac. Until the reply arrives, even reverting to the old base is an edit.
+    /// A change of a field in `LiveSyncRecords.undoneInFlight` has left this Mac. Until the reply arrives, even reverting to the old base is an edit.
     var sent: Bool?
   }
 
@@ -56,9 +56,9 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
       if resealing?.isEmpty == true { resealing = nil }
     }
 
-    /// Only the fields the record still has stay pending, or marked.
-    public mutating func keepOnly(_ record: LiveFields) {
-      fields = fields.filter { record[$0.key] != nil }
+    /// Only the fields the record still has stay pending, or marked; and `leftOut`, which it only leaves out for now.
+    public mutating func keepOnly(_ record: LiveFields, and leftOut: [String] = []) {
+      fields = fields.filter { record[$0.key] != nil || leftOut.contains($0.key) }
       resealing = resealing?.filter { fields[$0] != nil }
       if resealing?.isEmpty == true { resealing = nil }
     }
@@ -113,7 +113,9 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var wireFormat = 0
   public var base: [String: Base] = [:]
   public var pending: [String: Pending] = [:]
-  /// An open page's fields that kept this Mac's value over the server's: not sent while they still have it.
+  /// An open page's fields that kept this Mac's value over the server's: not sent while they still have it. And null for
+  /// a workspace without a picture whose row says nothing of one (`LiveSyncRecords.keptUnsentBefore`): one here later was
+  /// picked since.
   public var held: [String: LiveFields] = [:]
   /// Rows taken in and not applied to the model yet: applied once a sync (or a whole join) has them all, so what a record
   /// points at is there first. One the model couldn't take (a page of a workspace this Mac doesn't have) stays, and is
@@ -219,6 +221,12 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public init() {}
 
   public var hasPending: Bool { !pending.isEmpty }
+
+  mutating func hold(_ value: LiveValue?, _ field: String, of k: String) {
+    var fields = held[k] ?? [:]
+    fields[field] = value
+    held[k] = fields.isEmpty ? nil : fields
+  }
 }
 
 /// What to do to the model: records to make or change (only the fields given), and records to delete.
@@ -285,15 +293,20 @@ public enum LiveSyncEngine {
           var pending = state.pending[k] ?? LiveSyncState.Pending()
           for (field, value) in fields where shown[field] != value {
             if value == .null, shown[field] == nil, LiveSyncRecords.absentIsNull[key.collection]?.contains(field) == true { continue }
+            // Here from before the field synced, and the row says something: the row's.
+            if shown[field] == nil, state.base[k]?.fields[field] != nil, LiveSyncRecords.keptUnsentBefore[key.collection]?.contains(field) == true { continue }
             note(field, value, in: &pending, now: max(now, (state.base[k]?.times[field] ?? 0) + 1))
           }
+          notePictureGone(fields, over: state.base[k], in: &pending)
           if key.collection == LiveSyncRecords.cookies {
             if pending.base == nil { pending.base = cookieTime(state.base[k]) }
             if !isEmptyCookieSet(pending) { pending.cleared = nil }
           }
           state.pending[k] = pending.isEmpty ? nil : pending
-          if shown != fields {
-            state.shown[k] = fields
+          var showing = fields
+          for field in LiveSyncRecords.iconLeftOut(of: fields, in: key.collection) { showing[field] = shown[field] }
+          if shown != showing {
+            state.shown[k] = showing
             changed.insert(k)
           }
         } else if state.base[k]?.isDeleted == false {
@@ -361,12 +374,29 @@ public enum LiveSyncEngine {
           continue
         }
         let time = first ? max(LiveSyncRecords.firstTime(now: now), (pending.fields.values.map(\.time).max() ?? 0) + 1) : max(now, after)
-        for (field, value) in fields { note(field, value, in: &pending, now: time) }
-        pending.keepOnly(fields)
+        for (field, value) in fields {
+          guard LiveSyncRecords.keptUnsentBefore[key.collection]?.contains(field) == true else {
+            note(field, value, in: &pending, now: time)
+            continue
+          }
+          if value != .null {
+            let isPick = state.held[k]?[field] != nil || pending.fields[field] != nil
+            note(field, value, in: &pending, now: isPick ? time : LiveSyncRecords.firstTime(now: now))
+            state.hold(nil, field, of: k)
+          } else if pending.fields[field]?.sent == true {
+            note(field, value, in: &pending, now: time)
+          } else {
+            // None: left out, so a Mac that has one from before the field synced doesn't take it for cleared.
+            pending.drop(field)
+            state.hold(.null, field, of: k)
+          }
+        }
+        pending.keepOnly(fields, and: LiveSyncRecords.iconLeftOut(of: fields, in: key.collection))
       } else {
         pending.create = false
         var held = state.held[k]
         for (field, value) in fields {
+          let wasHeld = held?[field] != nil
           if let kept = held?[field] {
             // What the engine stored of the server's set: not this Mac's change (but the server's set going up again,
             // `restore`, stays).
@@ -381,6 +411,7 @@ public enum LiveSyncEngine {
           // doesn't clear what another Mac set before this one heard of it.
           if value == .null, base!.fields[field] == nil, LiveSyncRecords.absentIsNull[key.collection]?.contains(field) == true {
             pending.drop(field)
+            if LiveSyncRecords.keptUnsentBefore[key.collection]?.contains(field) == true { held = held ?? [:]; held?[field] = .null }
             continue
           }
           // Later than the value it replaces, whatever this Mac's clock says (a clock behind the other Mac's would lose).
@@ -403,13 +434,18 @@ public enum LiveSyncEngine {
             // that value, so an edit made since on any Mac stays newer; a different value is this Mac's change.
             let time = base!.times[old] ?? 0
             note(field, value, in: &pending, now: was == value ? time : max(now, time + 1))
+          } else if base!.fields[field] == nil, LiveSyncRecords.keptUnsentBefore[key.collection]?.contains(field) == true {
+            // Picked since this Mac had none, or another; else here from before the field synced.
+            let isPick = wasHeld || pending.fields[field] != nil
+            note(field, value, in: &pending, now: isPick ? now : LiveSyncRecords.firstTime(now: now))
           } else {
             // Later than the value it replaces, under either name (a row's name before can be the newer).
             let before = LiveSyncNames.earlierField(field, in: key.collection, among: base!.times.keys).flatMap { base!.times[$0] } ?? 0
             note(field, value, in: &pending, now: max(now, (base!.times[field] ?? 0) + 1, before + 1))
           }
         }
-        pending.keepOnly(fields)
+        pending.keepOnly(fields, and: LiveSyncRecords.iconLeftOut(of: fields, in: key.collection))
+        if notePictureGone(fields, over: base, in: &pending) { held?["iconImage"] = nil }
         state.held[k] = held?.isEmpty == false ? held : nil
       }
       if key.collection == LiveSyncRecords.cookies {
@@ -518,6 +554,18 @@ public enum LiveSyncEngine {
     guard previous?.value != value else { return }
     let time = previous?.sent == true ? max(now, (previous?.time ?? 0) + 1) : now
     pending.fields[field] = .init(value: value, time: time, sent: previous?.sent)
+  }
+
+  /// An emoji, a symbol or a link picked here for a workspace that shows no picture here: a picture the row has that isn't
+  /// shown here (it can't be, or waits to be applied), or one another Mac is about to send, goes too, unless it's newer
+  /// than the pick. Returns whether that's noted now.
+  @discardableResult
+  private static func notePictureGone(_ record: LiveFields, over base: LiveSyncState.Base?, in pending: inout LiveSyncState.Pending) -> Bool {
+    guard record["iconImage"] == .null, pending.fields["iconImage"] == nil, base?.fields["iconImage"] != .null else { return false }
+    let picked = ["icon", "iconUrl"].filter { pending.resealing?.contains($0) != true }.compactMap { pending.fields[$0]?.time }.max()
+    guard let picked, picked > base?.times["iconImage"] ?? 0 else { return false }
+    note("iconImage", .null, in: &pending, now: picked)
+    return true
   }
 
   /// Whether a pending change should go now rather than with the next lazy push: anything but an open page's URL, title
@@ -679,6 +727,10 @@ public enum LiveSyncEngine {
       let k = row.key.string
       state.cursor = max(state.cursor, row.seq)
       if !state.unapplied.contains(k), shown[k] == nil, let expected = expectedFields(k, state) { shown[k] = expected }
+      // The row says something of a picture now: what's here is compared with that.
+      for field in LiveSyncRecords.keptUnsentBefore[row.key.collection] ?? [] where row.fields[field] != nil {
+        state.hold(nil, field, of: k)
+      }
       // A cookie set this Mac has already, as it applied it (another Mac sent it back after the server deleted it, or a
       // download of everything): not applied again. The cookies here may have changed since, not read yet (Cookies or
       // sync off); written, the site would get back cookies it replaced, and Google ends the session when it sees one.
@@ -767,9 +819,10 @@ public enum LiveSyncEngine {
         }
         continue
       }
-      // A workspace whose colors an older build kept sealed waits for the key (`openLearned`): applied now, they'd be
-      // lost, and the "no colors" left would go up over the other Mac's. A theme is JSON: sealed text is never one.
-      if key.collection == LiveSyncRecords.workspace, base.fields["theme"].map(SyncKey.isSealed) == true { continue }
+      // A workspace whose colors or icon picture an older build kept sealed waits for the key (`openLearned`): applied
+      // now, they'd be lost, and the "none" left would go up over the other Mac's. A theme is JSON and a picture base64:
+      // sealed text is never one.
+      if key.collection == LiveSyncRecords.workspace, ["theme", "iconImage"].contains(where: { base.fields[$0].map(SyncKey.isSealed) == true }) { continue }
       if base.isDeleted {
         if pending?.create != true {
           plan.deletes.insert(key)
@@ -796,7 +849,7 @@ public enum LiveSyncEngine {
     return plan
   }
 
-  /// Deletes and workspace colors going up may be undone before the server replies.
+  /// Deletes and `LiveSyncRecords.undoneInFlight`'s fields going up may be undone before the server replies.
   public static func markSent(_ changes: [LiveChange], state: inout LiveSyncState) -> Set<String> {
     var marked = Set<String>()
     for change in changes {
@@ -804,10 +857,12 @@ public enum LiveSyncEngine {
       if change.delete != nil, state.pending[k]?.delete != nil, state.pending[k]?.deleteSent != true {
         state.pending[k]?.deleteSent = true
         marked.insert(k)
-      } else if change.collection == LiveSyncRecords.workspace, change.set?["theme"] != nil,
-                let theme = state.pending[k]?.fields["theme"], theme.sent != true {
-        state.pending[k]?.fields["theme"]?.sent = true
-        marked.insert(k)
+      } else {
+        for field in LiveSyncRecords.undoneInFlight[change.collection] ?? [] where change.set?[field] != nil {
+          guard let mine = state.pending[k]?.fields[field], mine.sent != true else { continue }
+          state.pending[k]?.fields[field]?.sent = true
+          marked.insert(k)
+        }
       }
     }
     return marked

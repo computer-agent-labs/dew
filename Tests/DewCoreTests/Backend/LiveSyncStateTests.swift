@@ -104,7 +104,7 @@ final class LiveSyncStateTests: XCTestCase {
     let database = try AppDatabase.inMemory()
     let account = FakeLiveServer.accountID
     let w = LiveRecordKey(LiveSyncRecords.workspace, UUID().uuidString)
-    let count = AppDatabase.learnedRecordSets.count
+    let known = try XCTUnwrap(AppDatabase.learnedRecordSets.firstIndex(of: AppDatabase.workspaceThemeRecordKeys))
     for cursor in 1...3 {
       let incoming: LiveValue = cursor == 2 ? .null : .string("sky")
       let local: LiveValue = cursor == 2 ? .string("sky") : .null
@@ -113,7 +113,7 @@ final class LiveSyncStateTests: XCTestCase {
       try await database.writer.write { db in
         try LiveMetaRecord(key: LiveMetaRecord.account, value: account.uuidString).upsert(db)
         try LiveMetaRecord(key: LiveMetaRecord.cursor, value: String(cursor)).upsert(db)
-        try LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(count - 1) \(cursor)").upsert(db)
+        try LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(known) \(cursor)").upsert(db)
         try db.execute(sql: "INSERT OR REPLACE INTO workspace (id, createdAt, theme) VALUES (?, ?, ?)", arguments: [w.id, Date(), local.string])
         try LiveRecordRow(key: w.string, base: json, pending: nil, held: nil, unapplied: false, shown: nil).upsert(db)
       }
@@ -133,6 +133,38 @@ final class LiveSyncStateTests: XCTestCase {
       XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["theme"], incoming)
       XCTAssertEqual(state.pending[w.string]?.fields["title"]?.value, .string("Trip"), "keep an offline rename")
       XCTAssertNil(state.pending[w.string]?.fields["theme"])
+    }
+  }
+
+  /// A build from before icon pictures synced takes them in and leaves them. Updated, the Mac shows what the server says,
+  /// over a file it never sent too (the first Mac to send one wins), and an icon picked before its first sync stays.
+  func testAnOlderBuildCanReceiveAWorkspacesPictureAndLaterItsRemoval() async throws {
+    let account = FakeLiveServer.accountID
+    let known = try XCTUnwrap(AppDatabase.learnedRecordSets.firstIndex(of: AppDatabase.workspacePictureRecordKeys))
+    let file = "file:///icons/mine.png"
+    let cases: [(name: String, incoming: LiveValue, icon: String?, record: LiveValue, taken: Bool)] = [
+      ("a picture, over an emoji", .string("AAAA"), nil, .null, true),
+      ("a picture, over a file never sent", .string("AAAA"), file, .string("BBBB"), true),
+      ("its removal, over a file never sent", .null, file, .string("BBBB"), true),
+      ("a picture, and one picked here since", .string("AAAA"), nil, .string("CCCC"), false),
+    ]
+    for c in cases {
+      let database = try AppDatabase.inMemory()
+      let w = LiveRecordKey(LiveSyncRecords.workspace, UUID().uuidString)
+      let base = LiveSyncState.Base(fields: ["iconImage": c.incoming, "title": .string("Home")], times: ["iconImage": 5], deletedAt: nil, device: "mac-b")
+      let json = String(decoding: try JSONEncoder().encode(base), as: UTF8.self)
+      try await database.writer.write { db in
+        try LiveMetaRecord(key: LiveMetaRecord.account, value: account.uuidString).upsert(db)
+        try LiveMetaRecord(key: LiveMetaRecord.cursor, value: "1").upsert(db)
+        try LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(known) 1").upsert(db)
+        try db.execute(sql: "INSERT INTO workspace (id, createdAt, iconURL) VALUES (?, ?, ?)", arguments: [w.id, Date(), c.icon])
+        try LiveRecordRow(key: w.string, base: json, pending: nil, held: nil, unapplied: false, shown: nil).upsert(db)
+      }
+      var state = try await LiveSyncLedger.load(accountID: account, from: try AppDatabase(database.writer)).state
+      LiveSyncEngine.diff([w: ["iconImage": c.record, "title": .string("Trip")]], state: &state, now: 10)
+      XCTAssertEqual(LiveSyncEngine.unappliedPlan(state).upserts[w]?["iconImage"], c.taken ? c.incoming : nil, c.name)
+      XCTAssertEqual(state.pending[w.string]?.fields["iconImage"]?.value, c.taken ? nil : c.record, c.name)
+      XCTAssertEqual(state.pending[w.string]?.fields["title"]?.value, .string("Trip"), "\(c.name): a rename made offline stays")
     }
   }
 

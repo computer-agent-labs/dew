@@ -23,11 +23,11 @@ public struct AppDatabase: Sendable {
     // An older copy may have synced since migration. Capture what it left on screen before an offline edit can
     // change it. The ledger advances its stamp when sync starts, leaving already waiting rows alone.
     try writer.writeWithoutTransaction { db in
-      guard let stamp = try LiveMetaRecord.fetchOne(db, key: LiveMetaRecord.learned)?.value,
-            let index = Self.learnedRecordSets.firstIndex(of: Self.workspaceThemeRecordKeys) else { return }
+      guard let stamp = try LiveMetaRecord.fetchOne(db, key: LiveMetaRecord.learned)?.value else { return }
       let cursor = Int(try LiveMetaRecord.fetchOne(db, key: LiveMetaRecord.cursor)?.value ?? "") ?? 0
-      if let from = LiveSyncLedger.learnedSince(stamp, cursor: cursor), from <= index {
-        try Self.applyLearnedRecords(db, keys: Self.workspaceThemeRecordKeys)
+      guard let from = LiveSyncLedger.learnedSince(stamp, cursor: cursor) else { return }
+      for keys in [Self.workspaceThemeRecordKeys, Self.workspacePictureRecordKeys] {
+        if let index = Self.learnedRecordSets.firstIndex(of: keys), from <= index { try Self.applyLearnedRecords(db, keys: keys) }
       }
     }
     try? writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA shrink_memory") }
@@ -580,6 +580,10 @@ public struct AppDatabase: Sendable {
       try db.create(index: "historyVisit_on_itemId_visitedAt_id", on: "historyVisit", columns: ["itemId", "visitedAt", "id"],
                     options: [.ifNotExists])
     }
+    // A picture picked as a workspace's icon syncs (`WorkspaceIconPictures`): one an earlier build took in and left.
+    m.registerMigration("v41-workspace-icon-pictures", foreignKeyChecks: .immediate) { db in
+      try applyLearnedRecords(db, keys: workspacePictureRecordKeys)
+    }
     return m
   }
 
@@ -723,6 +727,9 @@ public struct AppDatabase: Sendable {
   /// Colors an earlier build received but never applied, including an explicit reset.
   static let workspaceThemeRecordKeys = #"key >= 'workspace/' AND key < 'workspace0' AND base LIKE '%"theme":%'"#
 
+  /// Icon pictures an earlier build received but never showed, including one taken away again.
+  static let workspacePictureRecordKeys = #"key >= 'workspace/' AND key < 'workspace0' AND base LIKE '%"iconImage":%'"#
+
   /// Every set of records a migration applies again (`applyLearnedRecords`), in the order builds learned them: a build
   /// knows the first `count`. The migration runs once, when a build first meets the data; when an older build runs on
   /// the data after it (someone opened an older copy for a while), it takes the same records in and leaves them again,
@@ -741,6 +748,7 @@ public struct AppDatabase: Sendable {
     siteSearchRecordKeys,     // v31-site-search-sync
     pageProfileRecordKeys,    // v34-page-profile
     workspaceThemeRecordKeys, // v39-workspace-theme
+    workspacePictureRecordKeys, // v41-workspace-icon-pictures
   ]
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
@@ -752,6 +760,22 @@ public struct AppDatabase: Sendable {
           shown = json_set(json_extract(base, '$.fields'), '$.theme', (SELECT theme FROM workspace WHERE id = substr(key, length('workspace/') + 1)))
         WHERE (\(keys)) AND unapplied = 0 AND json_valid(base)
           AND json_type(base, '$.fields.theme') IS NOT NULL AND (pending IS NULL OR (json_valid(pending) AND json_type(pending, '$.fields.theme') IS NULL))
+        """)
+      return
+    }
+    if keys == workspacePictureRecordKeys {
+      // As the colors above. An icon that's a file here was never sent: what was on screen isn't known as the record
+      // would say it, so it's left out, and the row's picture is taken (`LiveSyncEngine.diff`). A row already waiting
+      // holds the picture as the server had it, which this Mac didn't show either; done once, it has none there, and an
+      // icon picked since stays this Mac's change.
+      let fields = "CASE WHEN unapplied = 1 THEN shown ELSE json_extract(base, '$.fields') END"
+      try db.execute(sql: """
+        UPDATE liveRecord SET unapplied = 1,
+          shown = CASE WHEN (SELECT iconURL FROM workspace WHERE id = substr(key, length('workspace/') + 1)) LIKE 'file:%'
+            THEN json_remove(\(fields), '$.iconImage') ELSE json_set(\(fields), '$.iconImage', NULL) END
+        WHERE (\(keys)) AND json_valid(base) AND json_type(base, '$.fields.iconImage') IS NOT NULL
+          AND (pending IS NULL OR (json_valid(pending) AND json_type(pending, '$.fields.iconImage') IS NULL))
+          AND (unapplied = 0 OR (json_valid(shown) AND json_type(shown, '$.iconImage') = 'text'))
         """)
       return
     }

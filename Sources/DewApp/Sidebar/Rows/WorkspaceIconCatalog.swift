@@ -21,6 +21,7 @@ extension AppState {
        previous.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path,
        previous.lastPathComponent.hasPrefix(workspace.id.uuidString) {
       try? FileManager.default.removeItem(at: previous)
+      library.workspaceIconPictures?.forget(previous)
     }
   }
 }

@@ -31,7 +31,8 @@ public struct LiveSyncSources {
 
 /// The session as live sync's records, one item at a time: what this Mac
 /// would have on the server for it now, or nil when it has none (gone, or never synced). Every record of a collection has
-/// every field (`.null` for none), so a field missing on one side is never a difference.
+/// every field (`.null` for none), so a field missing on one side is never a difference. (A workspace's icon is left out
+/// while its picture's small copy is being made: `iconFields`.)
 @MainActor
 public enum LiveSyncRecords {
   public nonisolated static let workspace = "workspace"
@@ -89,7 +90,8 @@ public enum LiveSyncRecords {
     // `pinnedExtensions` (here and in `settings`): pins as earlier builds sent them, still sealed while they do;
     // no build reads them (an extension's pins go in its `webext` record).
     // `theme`: the workspace's own colors (`Workspace.theme`), as the person's theme is in `settings` (`customTheme`).
-    workspace: ["title", "icon", "iconUrl", "pinnedExtensions", "theme"],
+    // `iconImage`: the small copy of a picture picked as its icon (`WorkspaceIconPictures`).
+    workspace: ["title", "icon", "iconUrl", "iconImage", "pinnedExtensions", "theme"],
     folder: ["name", "icon"],
     divider: ["name", "icon"],
     // A page's and a favorite's pinned address, under its name before format 1 too (`lockedUrl`, a favorite under
@@ -126,7 +128,19 @@ public enum LiveSyncRecords {
   /// theme; a site's `engine`: none of its own). A Mac doesn't send null over a row that never had one (`LiveSyncEngine`):
   /// an earlier build's rows have no `theme` or `engine`, and a Mac just updated would otherwise clear what another Mac
   /// set before this one pulled it.
-  public nonisolated static let absentIsNull: [String: Set<String>] = [workspace: ["theme"], site: ["engine"]]
+  public nonisolated static let absentIsNull: [String: Set<String>] = [workspace: ["theme", "iconImage"], site: ["engine"]]
+  /// Per collection, the fields earlier builds kept on the Mac and never sent (a workspace icon's picture): one here when
+  /// this Mac first compares the record may be from long before, so it goes up older than any real edit
+  /// (`firstTime(now:)`), and what the row says by then wins. One picked after that has its own time: a record seen with
+  /// none is noted so (`LiveSyncState.held`).
+  nonisolated static let keptUnsentBefore: [String: Set<String>] = [workspace: ["iconImage"]]
+  /// Per collection, the fields put back to what they were while their change is still on its way up count as another
+  /// change (`LiveSyncEngine.markSent`): colors tried on, a picture picked and taken back.
+  nonisolated static let undoneInFlight: [String: Set<String>] = [workspace: ["theme", "iconImage"]]
+  /// The icon fields a workspace's record leaves out for now (`iconFields`): what this Mac last said of them stands.
+  nonisolated static func iconLeftOut(of record: LiveFields, in collection: String) -> [String] {
+    collection == workspace ? ["iconUrl", "iconImage"].filter { record[$0] == nil } : []
+  }
   /// Collections whose ids would say something (a site's host, a visit's url-derived uuid, a cookie set's site, an
   /// extension's Web Store id): opaque on the server (`SyncKey.opaqueID`, keyed per account, so dedupe holds).
   public nonisolated static let opaqueIDs: Set<String> = [site, visit, cookies, webext, siteSearch, siteSearchOff]
@@ -386,6 +400,8 @@ public enum LiveSyncRecords {
           let ws = library.workspace(withID: id), library.contains(ws),
           !ws.isBuiltIn, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
     var stub = workspaceFields(ws, in: library).mapValues { _ in LiveValue.null }
+    stub["iconUrl"] = .null
+    stub["iconImage"] = .null
     stub["incognito"] = .bool(true)
     return stub
   }
@@ -399,11 +415,10 @@ public enum LiveSyncRecords {
 
   private static func workspaceFields(_ ws: Workspace, in library: BrowserLibrary) -> LiveFields {
     let archived = !library.workspaces.contains(ws)
-    return [
+    let fields: LiveFields = [
       "incognito": .bool(false),
       "title": LiveValue(ws.title),
       "icon": LiveValue(ws.icon),
-      "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
       "profile": LiveValue(ws.profileID),
       // Its own colors as JSON (`CustomTheme.json`, sorted keys); null: the app's theme. Dew's own never have any.
       "theme": LiveValue(ws.isBuiltIn ? nil : ws.theme?.json),
@@ -413,6 +428,21 @@ public enum LiveSyncRecords {
       "archived": archived ? .number(seconds(ws.archivedTimestamp) ?? 1) : .null,
       "order": .number(ws.sortKey),
     ]
+    return fields.merging(iconFields(ws, in: library)) { $1 }
+  }
+
+  /// A workspace's icon beside its emoji or symbol: a link (`iconUrl`), a picture (`iconImage`), or neither; never both.
+  /// Neither field while the picture's small copy is being made (it says nothing of the icon, and the two go up
+  /// together after), and no `iconImage` for a file that can't be read here: another Mac may still have the picture.
+  private static func iconFields(_ ws: Workspace, in library: BrowserLibrary) -> LiveFields {
+    guard let url = ws.iconURL, url.isFileURL else {
+      return ["iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil), "iconImage": .null]
+    }
+    switch library.workspaceIconPictures?.picture(of: url, for: ws) {
+    case .ready(let picture): return ["iconUrl": .null, "iconImage": .string(picture)]
+    case .making: return [:]
+    case .unreadable, nil: return ["iconUrl": .null]
+    }
   }
 
   /// A page of a synced workspace, not in the undo window, not a fresh New Page, tour practice page or Dew's own moment's

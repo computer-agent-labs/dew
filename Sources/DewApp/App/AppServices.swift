@@ -293,6 +293,7 @@ final class AppServices {
     self.library = library
     // Custom icons saved under another folder (the Mac's root, before each account had its own data) are this folder's.
     WorkspaceIconFiles.relocate(library.workspaces + library.archivedWorkspaces, to: userDataDirectory)
+    library.workspaceIconPictures = WorkspaceIconPictures(dataDirectory: userDataDirectory)
     LaunchMarks.mark("services.iconsRelocated")
     session = SessionStore(database: database, library: library)
     history = HistoryStore(database: database)

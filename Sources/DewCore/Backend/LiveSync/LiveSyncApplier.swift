@@ -252,10 +252,7 @@ public struct LiveSyncApplier {
         let workspace = ws!
         if let v = f["title"] { workspace.title = v.string }
         if let v = f["icon"] { workspace.icon = v.string }
-        if let v = f["iconUrl"] {
-          // A local icon file means nothing on the other Mac, so it never sends one: an icon of this Mac's own stays.
-          if let url = v.url { workspace.iconURL = url } else if LiveSyncRecords.isRemoteImageURL(workspace.iconURL) { workspace.iconURL = nil }
-        }
+        icon(f, of: workspace, key)
         // Its own colors: JSON replaces them, null puts it back on the app's theme, and anything else (an unknown
         // shape from a later build) leaves them as they are. Absent (an earlier build's record) changes nothing.
         if let v = f["theme"] {
@@ -296,6 +293,39 @@ public struct LiveSyncApplier {
         }
       }
       if reorder { library.syncWorkspaceOrder() }
+    }
+
+    /// A link (`iconUrl`) or a picture (`iconImage`). A link wins when a row has both: a Mac on an earlier build knows only
+    /// links, so one picked there leaves the picture it doesn't know beside it. No `iconImage` at all is such a build's row
+    /// too (or an earlier version's, restored), and says nothing of a picture this Mac has: it stays, and goes up again.
+    private mutating func icon(_ f: LiveFields, of workspace: Workspace, _ key: LiveRecordKey) {
+      if let url = f["iconUrl"]?.url {
+        workspace.iconURL = url
+        return
+      }
+      let hasLink = LiveSyncRecords.isRemoteImageURL(workspace.iconURL)
+      if f["iconUrl"] != nil, hasLink { workspace.iconURL = nil }
+      // A link picked here that's still to go up stays (its field isn't in the plan then).
+      guard let picture = f["iconImage"] else {
+        if workspace.iconURL?.isFileURL == true { workspace.touch() }
+        return
+      }
+      guard f["iconUrl"] != nil || !hasLink else { return }
+      if picture == .null {
+        if workspace.iconURL?.isFileURL == true { workspace.iconURL = nil }
+        return
+      }
+      let pictures = library.workspaceIconPictures
+      // The one this Mac sends for its own file: that file stays.
+      if let file = workspace.iconURL, let pictures, let text = picture.string, pictures.picture(of: file, for: workspace) == .ready(text) { return }
+      switch picture.string.flatMap({ pictures?.receive($0, for: workspace) }) {
+      case .saved(let file): workspace.iconURL = file
+      case .notSaved: fail(key)
+      case .refused, nil:
+        // Not one this build can show: its emoji, symbol or letter, kept here only (never sent as "no picture").
+        workspace.iconURL = nil
+        decline(key, "iconImage")
+      }
     }
 
     // MARK: Folders

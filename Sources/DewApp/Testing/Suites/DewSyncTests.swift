@@ -10,6 +10,23 @@ import DewEngine
 /// Auto-sync modal driven with real clicks (there's no sync button: auto-sync does it). Synthetic data on the throwaway
 /// profile `run-e2e.sh` makes; never in a private run (a real profile's session is never sent, even locally).
 final class DewSyncSuites: E2ESuiteProvider {
+  /// A PNG of a white disc on `color`.
+  private static func picture(_ color: NSColor, pixels: Int) throws -> Data {
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+          let context = NSGraphicsContext(bitmapImageRep: rep) else { throw CocoaError(.fileWriteUnknown) }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = context
+    let box = NSRect(x: 0, y: 0, width: pixels, height: pixels)
+    color.setFill()
+    box.fill()
+    NSColor.white.setFill()
+    NSBezierPath(ovalIn: box.insetBy(dx: CGFloat(pixels) / 4, dy: CGFloat(pixels) / 4)).fill()
+    guard let png = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+    return png
+  }
+
   override func suites() -> [E2ESuite] {
     [E2ESuite("sync") { s in
       s.summary = "Sync: live records both ways (structure, history, settings) and the Sync tiles — mock server"
@@ -382,6 +399,63 @@ final class DewSyncSuites: E2ESuiteProvider {
 
         sync.setAutoSync([], showNotification: false)
         ctx.expect(!live.isActive, "off again")
+      }
+
+      s.test("workspace icon: a picture picked here goes up small; another Mac's shows in the sidebar as it arrives, until an emoji replaces it",
+             requires: [.fixtures, .shellDriver]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let sync = try ctx.unwrap(try E2EDew.backend(ctx).sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-icon@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync, savedPoll = live.pollInterval, savedWorkspace = app.library.currentWorkspace
+        live.pollInterval = .seconds(1)
+        let ws = Workspace(title: "Pottery", icon: "🏺")
+        app.library.insertIntoWorkspaces(ws, at: CreateWorkspaceUseCase.insertionIndex(in: app.library))
+        ws.addToTabs(BrowserTab(url: try ctx.fixture("/nav/a.html"), title: "Glazes"))
+        app.library.currentWorkspace = ws
+        ctx.onCleanup {
+          app.library.currentWorkspace = savedWorkspace
+          app.library.removeFromWorkspaces(ws)
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          live.pollInterval = savedPoll
+        }
+        sync.setAutoSync([.session], showNotification: false)
+        func fields() async throws -> JSONValue? {
+          (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? [])
+            .first { $0["collection"].string == "workspace" && $0["id"].string == ws.id.uuidString }?["fields"]
+        }
+        func otherMac(_ set: [String: Any]) async throws {
+          let at = (Date().timeIntervalSince1970 + 1) * 1000
+          _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+            ["collection": "workspace", "id": ws.id.uuidString, "set": set.mapValues { [$0, at] }]]])
+        }
+        try await ctx.waitUntil("the workspace is a record", timeout: 15) { try await fields() != nil }
+        await ctx.sleep(0.5)
+        ctx.capture(w, "icon-emoji")
+
+        // Another Mac's picture.
+        try await otherMac(["iconImage": try Self.picture(.systemTeal, pixels: 64).base64EncodedString()])
+        try await ctx.waitUntil("the other Mac's picture is loaded here", timeout: 10) { WorkspaceIconImage.loadedImage(ws.workspaceIcon) != nil }
+        await ctx.sleep(0.5)
+        ctx.capture(w, "icon-picture")
+
+        // It picks an emoji: the picture goes here too.
+        try await otherMac(["icon": "🚀", "iconImage": NSNull()])
+        try await ctx.waitUntil("the other Mac's emoji replaces it", timeout: 10) { ws.workspaceIcon == .symbolOrEmoji("🚀") }
+
+        // A large picture picked here, as the icon picker saves it.
+        let picked = FileManager.default.temporaryDirectory.appendingPathComponent("e2e-icon-\(UUID().uuidString).png")
+        try Self.picture(.systemOrange, pixels: 1024).write(to: picked)
+        defer { try? FileManager.default.removeItem(at: picked) }
+        app.storeWorkspaceIcon(from: picked, for: ws)
+        try await ctx.waitUntil("its small copy is on the server", timeout: 10) { try await fields()?["iconImage"].string != nil }
+        let sent = try ctx.unwrap(try await fields()?["iconImage"].string.flatMap { Data(base64Encoded: $0) }, "the copy")
+        ctx.expect(sent.count <= WorkspaceIconPictures.maxBytes, "it's small", "\(sent.count) bytes")
+        ctx.expect(ws.iconURL?.isFileURL == true, "this Mac keeps its own file")
       }
 
       s.test("join: a Mac with its own session asks before joining an account that has one; nothing goes up until Combine",

@@ -73,6 +73,8 @@ public enum DataFormat {
     // Adds `historyItem.host` (nullable) and history query indexes: an older build ignores them, and rows it inserts
     // with a null host are still matched by the fallback path.
     "app:v40-history-indexes",
+    // Marks workspace records with an icon picture to be applied again: an older build applies what it knows of them.
+    "app:v41-workspace-icon-pictures",
     "hindsight:v1",
   ]
 

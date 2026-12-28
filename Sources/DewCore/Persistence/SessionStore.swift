@@ -1006,7 +1006,10 @@ public final class SessionStore {
         loadedWorkspaceRawIDs.insert(r.id)
         let wsKey = LiveRecordKey(LiveSyncRecords.workspace, id.uuidString)
         let parsedIconURL = r.iconURL.flatMap(URL.init(string:))
-        if r.iconURL != nil && parsedIconURL == nil { unread.markPartly(wsKey, "iconUrl") }
+        if r.iconURL != nil && parsedIconURL == nil {
+          unread.markPartly(wsKey, "iconUrl")
+          unread.markPartly(wsKey, "iconImage")
+        }
         let parsedWsProfile = r.profileId.flatMap(UUID.init(uuidString:))
         if r.profileId != nil && parsedWsProfile == nil { unread.markPartly(wsKey, "profile") }
         let parsedTheme = r.theme.flatMap { decodeJSON(CustomTheme.self, from: $0) }
