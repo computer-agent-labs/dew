@@ -492,6 +492,8 @@ extension UISuites {
       let bands = (0..<8).map { i in NSRect(x: width * 0.22, y: height * (0.06 + 0.11 * Double(i)), width: width * 0.7, height: height * 0.11) }
       var rect = bands[0]
       @MainActor func detail(_ name: String) throws -> Double {
+        // Composited as the window is now: a window in the background can be handed back as an older frame.
+        E2ESettledCapture.recomposite(w)
         let image = try ctx.unwrap(ctx.capture(w, "mission-control-blur-\(name)"), "\(name): window capture")
         return try ctx.unwrap(UISuites.fineContrast(image, rect, windowHeight: height, scale: CGFloat(image.width) / width),
                               "\(name): the page region")
@@ -505,7 +507,15 @@ extension UISuites {
       let off = try detail("off")
       app.missionControlBlur = true
       try await self.windowAtRest(ctx, "the blur on", in: w)
-      let on = try detail("on")
+      // The window's capture can trail its layers by a few frames after the glass's fade-in ends (its layers at rest,
+      // the capture still nearly the page): read it until two captures in a row agree.
+      var on = try detail("on")
+      for _ in 0..<20 {
+        await ctx.sleep(0.1)
+        let previous = on
+        on = try detail("on")
+        if abs(on - previous) < 0.1 { break }
+      }
       let apple = UISuites.appleGlassLayers(in: w)
       ctx.expect(apple.isEmpty, "the blur's glass is ours: no Apple's glass filter, no system material", apple.prefix(3).joined(separator: "; "))
       if !MaxGlass.drawsFlat {
