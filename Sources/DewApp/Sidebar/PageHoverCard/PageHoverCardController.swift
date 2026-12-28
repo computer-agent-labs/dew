@@ -47,6 +47,9 @@ final class PageHoverCardController {
   private var monitor: Any?
   /// The window whose moves take the card away, waiting or shown.
   private weak var watchedParent: NSWindow?
+  /// The screen its window was on when it last looked: macOS tells every window its screen changed whenever any
+  /// display's setup does (another app's display coming or going), also when this window's is the one it was on.
+  private var watchedScreen: ScreenPlace?
   private var parentObservers: [NSObjectProtocol] = []
   private var observers: [NSObjectProtocol] = []
   /// Its rows have buttons (the list's): a row's button hover (`SidebarState.pageButtonHoverID`) is this card's to keep
@@ -73,6 +76,7 @@ final class PageHoverCardController {
     observers = []
     parentObservers = []
     watchedParent = nil
+    watchedScreen = nil
   }
 
   // MARK: The list's hover
@@ -368,16 +372,40 @@ final class PageHoverCardController {
     monitor = nil
   }
 
+  /// Where a window's screen is: which display, its frame, and the window's scale on it.
+  private struct ScreenPlace: Equatable {
+    let display: UInt32
+    let frame: NSRect
+    let scale: CGFloat
+
+    init?(_ window: NSWindow) {
+      guard let screen = window.screen else { return nil }
+      display = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+      frame = screen.frame
+      scale = window.backingScaleFactor
+    }
+  }
+
   /// Its window moved, changed size or screen, or closed: the card goes (the row isn't where it was).
   private func watch(_ parent: NSWindow) {
     guard parent !== watchedParent else { return }
     watchedParent = parent
+    watchedScreen = ScreenPlace(parent)
     for observer in parentObservers { NotificationCenter.default.removeObserver(observer) }
     parentObservers = []
     for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification,
                  NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification] {
-      parentObservers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.dismiss(suppress: false) }
+      parentObservers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self, weak parent] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          // Still on the same screen, at the same place and scale: the row is where it was.
+          if name == NSWindow.didChangeScreenNotification, let parent {
+            let now = ScreenPlace(parent)
+            guard now != self.watchedScreen else { return }
+            self.watchedScreen = now
+          }
+          self.dismiss(suppress: false)
+        }
       })
     }
   }
