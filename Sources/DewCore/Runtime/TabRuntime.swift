@@ -13,6 +13,8 @@ public protocol TabRuntimeHost: AnyObject {
   /// An extension's own popup window (`chrome.windows.create({type: 'popup'})`) was just presented, not a page's sign-in
   /// pop-up and not one moved or shown again: the popup hanging from its icon closes, as in Chrome.
   func extensionWindowDidOpen()
+  /// An extension's own popup window closed, by itself or by the person: extensions act on the page in use again.
+  func extensionWindowDidClose()
   /// The page in the Peek `popup` went full screen (a video's full-screen button, `requestFullscreen()` after a click):
   /// the host makes it a page of its own, where a ⌘-click would have put it, and it goes full screen from there
   /// Called a turn after the engine's report, never inside it.
@@ -108,8 +110,8 @@ public protocol TabRuntimeHost: AnyObject {
   /// Dew is quitting or opening another account's data: a question the engine takes down then (its pages closing) drops
   /// its action rather than running it.
   var isEnding: Bool { get }
-  /// A click into `tab`'s page gave its pane of a split the keyboard (`focusedOn` changed): a Peek waiting with it
-  /// comes back over it.
+  /// A click into `tab`'s page gave its pane of a split the keyboard: a Peek waiting with it comes back over it, and
+  /// extensions act on it.
   func paneTookKeyboard(_ tab: BrowserTab)
 }
 
@@ -120,6 +122,7 @@ public extension TabRuntimeHost {
   func downloadsStoppedByCertificate(_ count: Int, for tab: BrowserTab?) {}
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
   func extensionWindowDidOpen() {}
+  func extensionWindowDidClose() {}
   func peekWentFullScreen(_ popup: any BrowserHandle) {}
   func popupDidClose(_ popup: any BrowserHandle) {}
   func presentPictureInPictureWindow(_ browser: any BrowserHandle, for source: BrowserTab?) {}
@@ -2168,6 +2171,8 @@ public final class TabRuntime {
   }
 
   public func closePopup(_ popup: any BrowserHandle) {
+    let wasExtensionWindow = isExtensionWindow(popup)
+    defer { if wasExtensionWindow { host?.extensionWindowDidClose() } }
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
     pendingSiteZoomBrowsers.remove(id)
@@ -6144,6 +6149,11 @@ public final class TabRuntime {
     return unparentedPopups.contains(id) && !askedForPopups.contains(id)
   }
 
+  /// A popup window an extension opened is over `tab`'s page (`isExtensionWindow`).
+  public func hasExtensionWindow(over tab: BrowserTab) -> Bool {
+    popups.contains { $0.value == tab.id && unparentedPopups.contains($0.key) && !askedForPopups.contains($0.key) }
+  }
+
   /// The Peek `popup` shows over (`isOverPeek`), while it's still one.
   private func peekUnder(_ popup: any BrowserHandle) -> BrowserID? {
     let id = registeredID(of: popup)
@@ -6186,9 +6196,11 @@ public final class TabRuntime {
 
   fileprivate func focusChanged(_ browser: any BrowserHandle, _ focused: Bool) {
     guard focused, let tab = tab(for: browser) else { return }
+    // Its pane can be the focused one already, by a click on a card over it, with the other page still current.
+    let isCurrent = PageActivation.last === browser as AnyObject
     if tab === library.activeFavorite {
       // The open favorite is the main pane's page.
-      guard let ws = library.currentWorkspace, ws.liveState.focusedOn != .primary else { return }
+      guard let ws = library.currentWorkspace, ws.liveState.focusedOn != .primary || !isCurrent else { return }
       ws.liveState.focusedOn = .primary
       host?.paneTookKeyboard(tab)
       return
@@ -6203,7 +6215,7 @@ public final class TabRuntime {
       ws = current
       pane = current.secondaryTab.map { library.shownPage($0) === tab } == true ? .secondary : .primary
     }
-    guard ws.liveState.focusedOn != pane else { return }
+    guard ws.liveState.focusedOn != pane || !isCurrent else { return }
     ws.liveState.focusedOn = pane
     host?.paneTookKeyboard(tab)
   }

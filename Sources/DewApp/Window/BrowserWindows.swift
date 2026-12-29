@@ -912,16 +912,30 @@ extension BrowserWindows: TabRuntimeHost {
   /// window has the focus: left open, it covered the card it opened (Checker Plus's compose window).
   func extensionWindowDidOpen() { services.extensions?.extensionWindowDidOpen() }
 
+  /// Chromium takes a page for the current one again by itself, and tells the extension nothing: a password manager kept
+  /// the empty list it made for its own window. Not while another of these windows is over the page in use: that one is
+  /// in use, and stays current.
+  func extensionWindowDidClose() {
+    guard !quitting, let page = pageInFocusedMiniWindow() ?? pageInFocusedWindow(),
+          !services.runtime.hasExtensionWindow(over: page) else { return }
+    active?.activateFocusedPage()
+  }
+
   func peekWentFullScreen(_ popup: any BrowserHandle) {
     guard let source = services.runtime.popupSource(of: popup) else { return }
     effects(for: source).peekWentFullScreen(popup, from: source)
   }
 
   /// The window showing `tab` (its open favorite, or its workspace) brings back the Peek waiting with it
-  /// (`AppState.reconcileParkedPeek`).
+  /// (`AppState.reconcileParkedPeek`), and the page is the one extensions act on, as the pane's shortcut makes it.
   func paneTookKeyboard(_ tab: BrowserTab) {
-    let app = entries.first { $0.app.activeFavorite === tab }?.app ?? tab.workspace.flatMap(window(showing:))
+    var app = entries.first { $0.app.activeFavorite === tab }?.app ?? tab.workspace.flatMap(window(showing:))
+    // An agent's page shown by a row pointing at it: no window shows its own workspace, so the one the page is in.
+    if app == nil, tab.workspace?.isAgents == true, let window = services.runtime.browser(for: tab)?.view.window {
+      app = entries.first { $0.controller?.window === window }?.app
+    }
     app?.reconcileParkedPeek()
+    app?.activateFocusedPage()
   }
 
   func popupDidClose(_ popup: any BrowserHandle) {

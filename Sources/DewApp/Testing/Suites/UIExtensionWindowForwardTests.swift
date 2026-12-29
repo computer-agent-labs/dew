@@ -30,9 +30,9 @@ extension UISuites {
       return false
     }
 
-    @MainActor func ask(_ ctx: E2EContext, _ asker: any BrowserHandle, _ what: String) async throws -> JSONValue {
+    @MainActor func ask(_ ctx: E2EContext, _ asker: any BrowserHandle, _ what: String, url: String = "") async throws -> JSONValue {
       let attr = "data-dewprobe-\(what)"
-      _ = try await ctx.js(asker, "(document.documentElement.removeAttribute('\(attr)'), window.postMessage({type: 'dewprobe-request', what: '\(what)'}, '*'), true)")
+      _ = try await ctx.js(asker, "(document.documentElement.removeAttribute('\(attr)'), window.postMessage({type: 'dewprobe-request', what: '\(what)', url: \(ctx.jsString(url))}, '*'), true)")
       _ = try await ctx.waitForJS(asker, "document.documentElement.hasAttribute('\(attr)')", timeout: 20)
       return JSONValue.parse(try await ctx.js(asker, "document.documentElement.getAttribute('\(attr)')").string)
     }
@@ -274,6 +274,125 @@ extension UISuites {
       _ = try await ask(ctx, shown, "close-window")
       try await ctx.waitUntil("the Peek is back on top", timeout: 8) { peekOnTop() }
       ctx.expect(unlockCards(app).isEmpty, "the unlock card went with its window")
+    }
+
+    // A password manager's menu lists the logins of the current window's active tab, and lists them again when it's told
+    // that window changed (`windows.onFocusChanged`): one not told keeps the empty list it made for its own window.
+    s.test("popup: in split view extensions act on the page clicked; an extension's window closed, they're told the page in use is current again, not while a second one is open over it",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      _ = try await ctx.probeExtension()
+      let t = try await ctx.workspace(d, "Current page", tree: [("main", []), ("side", [])],
+                                      urls: try ["main", "side"].map { try ctx.fixture("/extension/login.html", ["n": $0]) })
+      ctx.onCleanup {
+        for card in ctx.popupCards(app) { ctx.closeCard(card, app) }
+        app.effects.setSplitScreen(open: false)
+      }
+      let main = try await loginPage(ctx, d, w, t["main"])
+      app.actions.toggleTabInSideView(try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["side"]), "side")), "side"))
+      try await ctx.waitUntil("the side page shows", timeout: 10) { d.e2eBrowser(tabID: t["side"])?.view.window === w }
+      let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side")
+      try await ctx.waitForJS(side, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran' && document.readyState === 'complete'", timeout: 15)
+      await ctx.sleep(0.8)  // the side panel's slide
+
+      /// The page extensions take as the current one, and the one they were last told is.
+      @MainActor func current() async throws -> String {
+        let probe = try await ask(ctx, main, "probe")
+        @MainActor func name(_ url: String?) -> String {
+          guard let url = url.flatMap(URL.init(string:)) else { return "none" }
+          return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "n" }?.value ?? url.lastPathComponent
+        }
+        let told = (probe["log"].array ?? []).last { $0["ev"].string == "windowFocus" && ($0["windowId"].int ?? -1) >= 0 }?["windowId"].int
+        let window = (probe["all"].array ?? []).first { $0["windowId"].int == told }
+        return "\(name(probe["cur"].array?.first?["url"].string)), told \(name(window?["url"].string))"
+      }
+      @MainActor func expectCurrent(_ page: String, _ what: String) async throws {
+        let wanted = "\(page), told \(page)"
+        var seen = try await current()
+        for _ in 0..<10 where seen != wanted { await ctx.sleep(0.2); seen = try await current() }
+        ctx.expectEqual(seen, wanted, what)
+      }
+      /// Into the page's field, not the extension's menu, which an earlier click left over it.
+      @MainActor func click(_ page: any BrowserHandle) async throws {
+        _ = try await ctx.js(page, "(document.querySelectorAll('dewprobe-menu').forEach(e => e.remove()), true)")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#u", handle: page), in: w)
+      }
+      @MainActor func value(_ page: any BrowserHandle) async throws -> String? {
+        try await ctx.js(page, "document.querySelector('#u').value").string
+      }
+      /// A window the extension opens over the main page, the page in use: at `url`, else its unlock window.
+      @MainActor func open(_ url: URL? = nil) async throws -> any BrowserHandle {
+        let before = ctx.popupCards(app).map(\.id)
+        _ = try await ask(ctx, main, url == nil ? "bw-unlock" : "open-window", url: url?.absoluteString ?? "")
+        try await ctx.waitUntil("its card", timeout: 10) { ctx.popupCards(app).count == before.count + 1 }
+        let card = try ctx.unwrap(ctx.popupCards(app).first { !before.contains($0.id) }, "its card")
+        try await ctx.waitForJS(card, "document.readyState === 'complete'", timeout: 10)
+        await ctx.sleep(0.5)
+        return card
+      }
+      @MainActor func closed() async throws {
+        try await ctx.waitUntil("its card gone", timeout: 5) { ctx.popupCards(app).isEmpty }
+      }
+
+      try await ctx.step("the side page clicked and typed in, then the main page: each is current") {
+        try await click(main)
+        try await expectCurrent("main", "the main page, in use")
+        try await click(side)
+        await E2EInput.type("abc", in: w)
+        try await expectCurrent("side", "the side page, clicked")
+        ctx.expectEqual(try await value(side), "abc", "every letter typed right after the click")
+        try await click(main)
+        try await expectCurrent("main", "the main page, clicked again")
+      }
+      try await ctx.step("the extension closes its window: the page under it is current, and the extension told") {
+        _ = try await open()
+        try await expectCurrent("unlock.html", "its window, open")
+        _ = try await ask(ctx, main, "close-window")
+        try await closed()
+        try await expectCurrent("main", "closed by the extension")
+      }
+      try await ctx.step("its window closes while the side page is typed in: typing stays there, and that page is current") {
+        _ = try await open()
+        try await click(side)
+        let before = try await value(side) ?? ""
+        await E2EInput.type("gh", in: w)
+        _ = try await ask(ctx, main, "close-window")
+        try await closed()
+        await E2EInput.type("ij", in: w)
+        try await expectCurrent("side", "the side page, in use")
+        ctx.expectEqual(try await value(side), before + "ghij", "every letter typed as the window closed")
+        try await click(main)
+        try await expectCurrent("main", "the main page, clicked again")
+      }
+      // The click on its question makes its pane the focused one before the page has the keyboard.
+      try await ctx.step("the side page's question answered, then the page clicked: it's current") {
+        let request = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation])
+        app.effects.present(permission: request, for: app.displayedSecondaryTab)
+        let card = try await ctx.visibleControl("contentModal.card", in: w, "the question")
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.5)  // its answer guard
+        await E2EInput.click(at: NSPoint(x: card.midX, y: card.maxY - 24), in: w)
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("answered", timeout: 3) { request.decision != nil && !app.cards.anyShownInWindow }
+        try await click(side)
+        try await expectCurrent("side", "the side page, clicked")
+        try await click(main)
+        try await expectCurrent("main", "the main page, clicked again")
+      }
+      try await ctx.step("a second window over the page is being typed in as the first closes: it stays current, and the page is once it closes too") {
+        let first = try await open()
+        let second = try await open(try ctx.fixture("/extension/login.html", ["n": "second"]))
+        try await click(second)
+        await E2EInput.type("abc", in: w)
+        ctx.closeCard(first, app)
+        await E2EInput.type("def", in: w)
+        await ctx.sleep(0.5)
+        try await expectCurrent("second", "the second window, in use")
+        ctx.expectEqual(try await value(second), "abcdef", "every letter typed as the first closed")
+        ctx.closeCard(second, app)
+        try await closed()
+        try await expectCurrent("main", "both closed by the person")
+      }
     }
   }
 }
