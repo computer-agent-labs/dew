@@ -1222,6 +1222,14 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(context.log.contains("goToNextTab(primary:true)"))
     XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.upArrow, .command), snapshot: page), .consume)
     XCTAssertTrue(context.log.contains("goToPreviousWorkspace"))
+    // ⇧ with an arrow is its own shortcut, not the plain arrow's: ⇧↓ / ⇧↑ step through the side pages.
+    let splitPage = KeyboardFocusSnapshot(window: .main, responder: .webContent(.secondary))
+    for snapshot in [page, splitPage] {
+      XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.downArrow, .shift), snapshot: snapshot), .consume)
+      XCTAssertEqual(env.lastExecutedCommandID, .nextPageInSideView)
+      XCTAssertEqual(pipeline.handleKeyDown(arrowDown(KeyCode.upArrow, .shift), snapshot: snapshot), .consume)
+      XCTAssertEqual(env.lastExecutedCommandID, .previousPageInSideView)
+    }
   }
 
   // MARK: Remapping, layouts, single keys

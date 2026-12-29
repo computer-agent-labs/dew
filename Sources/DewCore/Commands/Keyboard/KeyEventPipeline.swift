@@ -1029,7 +1029,10 @@ public final class KeyEventPipeline {
       typedChar = nil
     }
     if let character = typedChar {
-      let key: MatchKey = flags.contains(.shift) && !flags.contains(.command) && !translator.types(character)
+      // An arrow or Page Up / Down is no layout's character, and ⇧ isn't part of it: ⇧↓ is its own shortcut (the next
+      // side page), not ↓'s.
+      let functionKey = character.unicodeScalars.allSatisfy { (0xF700...0xF8FF).contains($0.value) }
+      let key: MatchKey = flags.contains(.shift) && !flags.contains(.command) && !functionKey && !translator.types(character)
         ? .typedWithShift(character)
         : .character(character)
       tiers.append(MatchTier(key))
