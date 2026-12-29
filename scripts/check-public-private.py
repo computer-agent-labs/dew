@@ -84,7 +84,7 @@ PRIVATE_POINTS = re.compile(r'Private/(?:' + PATH_END[3:-1] + r'|(?:'
     r'|/DewCore/DesignSystem/Resources/Fonts/BrandDisplay\.ttf)?'
     r'|Tests(?:/DewCoreTests|/Fixtures)?|Config(?:/Server\.xcconfig)?'
     r'|Helpers(?:/PasswordsExport/prebuilt/PasswordsExport\.app)?'
-    r'|scripts(?:/(?:lint-known\.txt|unit_test_paths\.py|check-passwords-helper\.sh|dev-app-production-hosts'
+    r'|scripts(?:/(?:lint-known\.txt|unit_test_paths\.py|check-passwords-helper\.sh|embed-parts\.sh|dev-app-production-hosts'
     r'|dev-app-server\.zsh|mock-dew(?:/(?:billing|areas)\.mjs)?))?'
     r'|gate/internal-docs\.txt|server(?:/\.env\.local|/convex/live\.ts)?|private\.mk|\.git|ios)/?' + PATH_END + ')')
 # A path into Private/: from the root (`Private/…`) or relative (`../Private/…`), not a folder of that name elsewhere.

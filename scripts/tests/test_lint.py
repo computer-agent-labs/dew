@@ -1025,7 +1025,7 @@ class LintTests(unittest.TestCase):
              "Private/Tests", "Private/Tests/DewCoreTests", "Private/Tests/Fixtures", "Private/Config/",
              "Private/Config/Server.xcconfig", "Private/Helpers", "Private/Helpers/PasswordsExport/prebuilt/PasswordsExport.app",
              "Private/scripts/", "Private/scripts/lint-known.txt", "Private/scripts/unit_test_paths.py",
-             "Private/scripts/check-passwords-helper.sh", "Private/scripts/dev-app-production-hosts",
+             "Private/scripts/check-passwords-helper.sh", "Private/scripts/embed-parts.sh", "Private/scripts/dev-app-production-hosts",
              "Private/scripts/dev-app-server.zsh", "Private/scripts/mock-dew",
              "Private/scripts/mock-dew/billing.mjs", "Private/scripts/mock-dew/areas.mjs", "Private/server", "Private/server/.env.local",
              "Private/server/convex/live.ts", "Private/private.mk", "Private/ios", "Private/gate/internal-docs.txt",
