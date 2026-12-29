@@ -124,13 +124,16 @@ const negatives = [
   ['collapsed checkbox card number', input({ type: 'checkbox', name: 'cardNumber', rendered: false })],
 ];
 
-// Names of one lowercase word, as many checkouts write them.
+// Names with their words joined, as many checkouts write them, whole or beside a separator.
 const joined = {
   true: ['cardnumber', 'txtcardnumber', 'billingcardnumber', 'primarycardnumber', 'cardnumber1', 'txtcardnum', 'txtcardno', 'ccnumber', 'txtccnumber',
     'paymentccnumber', 'inputccnum', 'ccno', 'cardexpiry', 'cardexpirydate', 'cardexpirationmonth', 'txtexpirydate', 'ccexpiry', 'expirydate',
-    'cardexpdate', 'cardexpmonth', 'ccexpyear', 'cardcvc', 'txtcvv', 'cardcsc', 'txtcsc', 'cccsc2', 'csc', 'cardsecuritycode', 'txtsecuritycode'],
+    'cardexpdate', 'cardexpmonth', 'ccexpyear', 'cardcvc', 'txtcvv', 'cardcsc', 'txtcsc', 'cccsc2', 'csc', 'cardsecuritycode', 'txtsecuritycode',
+    'creditcard_number', 'creditcard-number', 'payment[creditcard_number]', 'Creditcard number', 'creditcard_num', 'txtcard_number', 'txtcc-number',
+    'txtsecurity_code', 'card_numberfield', 'cc-numfield', 'security_codefield', 'csccode', 'txtcsccode', 'card_cscfield'],
   false: ['accountnumber', 'txtaccountnumber', 'accnumber', 'rowaccnumber', 'accnum', 'accountno', 'accno', 'accessionnumber', 'scorecardnumber',
-    'discardnow', 'discardnotes', 'discountcode', 'experience', 'userexperience', 'physics', 'physicscode', 'discuss', 'cscart', 'cardholdernotes', 'phonenumber'],
+    'discardnow', 'discardnotes', 'discountcode', 'experience', 'userexperience', 'physics', 'physicscode', 'discuss', 'cscart', 'cardholdernotes', 'phonenumber',
+    'scorecard number', 'scorecard_number', 'account_number', 'txtaccount_number', 'acc-number', 'rowacc-number', 'idcardno', 'graphicsfield'],
 };
 for (const name of joined.true) positives.push([`joined: ${name}`, input({ name })]);
 for (const name of joined.false) negatives.push([`joined: ${name}`, input({ name })]);

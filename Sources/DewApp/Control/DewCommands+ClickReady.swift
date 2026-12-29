@@ -15,13 +15,13 @@ extension DewCommands {
   /// the same rule that judged it. Needs `pageHelpers`.
   static let gateFacts = #"""
     const gateFacts = (el) => {
-      // A card field by whole words of its name, id, placeholder or label (cardNumber, cc_num, CVC2, Expires), so
-      // "account number" and "accession number" aren't one.
+      // A card field by whole words of its name, id, placeholder or label (cardNumber, cc_num, CVC2, Expires), joined to
+      // others or not (creditcard_number, card_numberfield), so "account number" and "accession number" aren't one.
       const paymentAutocomplete = /^cc-/i;
-      const paymentWords = /(?:^| )(?:card (?:number|num|no|code|verification)|cc (?:number|num|no|exp|csc|cvv|cvc)|csc|cvn|security code|exp (?:date|month|year|mm|yy))\d*(?= |$)|^mm yy$/;
-      // The same in a name with its words joined (txtcardnumber, inputccnum, cardexpiry), where "accnumber" and
-      // "scorecardnumber" aren't one either.
-      const paymentToken = /^(?:credit|debit|payment|bank|new|my)?card(?:number|num|no)|(?<!score)card(?:num|no(?![a-z]))|(?<!a)ccnum|^cc(?:no|exp)|cvv|cvc|csc\d*$|securitycode|expir|(?:^|card|cc)exp(?:date|month|year|mm|yy)/;
+      const paymentWords = /(?:^| )(?:[a-z0-9]*(?:(?<!score)card num|(?<!a)cc num|security code)|(?:card (?:no|code|verification)|cc (?:no|exp|csc|cvv|cvc)|csc|cvn|exp (?:date|month|year|mm|yy))\d*(?= |$))|^mm yy$/;
+      // The same in a name with its words joined (txtcardnumber, inputccnum, cardexpiry), where "accnumber",
+      // "scorecardnumber" and "idcardno" aren't one either.
+      const paymentToken = /^(?:credit|debit|payment|bank|new|my)?card(?:number|num|no)|(?<!score)cardnum|(?<!score|^id)cardno(?![a-z])|(?<!a)ccnum|^cc(?:no|exp)|cvv|cvc|csc\d*$|(?<!i)csc(?:code|field)|securitycode|expir|(?:^|card|cc)exp(?:date|month|year|mm|yy)/;
       const normalizePaymentText = value => String(value || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
         .replace(/[^a-z0-9]+/gi, ' ').toLowerCase().trim().replace(/\s+/g, ' ');
       const paymentInput = e => {
