@@ -90,6 +90,7 @@ public enum TabDropResolver {
   /// pair. One Undo: the pages' places and the folder made.
   static func dropOnPage(_ target: BrowserTab, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let workspace = target.workspace, FolderLayout.isMain(target), !session.isSelected(target) else { return .cancelled }
+    let hoverPreviewBefore = actions.fx.isRightPanelHoverPreview
     let moves = PageMoveSnapshot(workspace, actions: actions)
     var made: PageFolder?
     actions.mutingUndo {
@@ -99,6 +100,8 @@ public enum TabDropResolver {
       if FolderLayout.membership(of: target) == nil, case .folder(let folder)? = actions.group([target] + session.roots) { made = folder }
     }
     guard moves.changed || made != nil else { return .cancelled }
+    // As `undoableDrop`: a split screen up only for the drag was closed before it.
+    if hoverPreviewBefore, moves.crossedSide { moves.markPanelClosedBeforeDrop() }
     moves.noteMoved(by: actions)
     // Its Undo: the pages back, and only the folder this drop made goes (one made since stays).
     actions.fx.registerUndo(title: made == nil ? "Page moved" : "Folder made", menuName: made == nil ? "Move Page" : "Make Folder",
@@ -486,7 +489,7 @@ public enum TabDropResolver {
     var section: TabListSection?
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s
-    case .workspace?, .newWorkspaceButton?, .splitScreen?, .pairWithMain?, .favorites?: return .cancelled
+    case .workspace?, .newWorkspaceButton?, .splitScreen?, .favorites?: return .cancelled
     case .folder(let id)?:
       guard let folder = workspace.folder(withID: id) else { return .cancelled }
       actions.unfavorite(tab, into: workspace)
@@ -555,19 +558,25 @@ public enum TabDropResolver {
     return .createdWorkspace
   }
 
-  /// Drop on the split-screen target: toggles the dragged tab only.
+  /// Drop on a page's card, or on the place beside the only one: the dragged page shows there.
+  /// `toSide`: the card's side (nil: across from the dragged page's section). Every root not there yet goes, the selection
+  /// too (several pages to Side in one go); a page of that section already is shown there, a side page out of its pair
+  /// loose (it lets go of its pair in every drop, `leavePair`). The page the other card shows trades places with this
+  /// one's (`tradesPanes`).
   @discardableResult
-  /// `toSide`: the target's way (nil: across from the dragged page's section). Every root not there yet goes, the selection
-  /// too (several pages to Side in one go); a side page out of its pair dropped on Side stays there,
-  /// loose (it lets go of its pair in every drop, `leavePair`).
   public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions, toSide: Bool? = nil) -> Outcome {
-    undoableDrop(session, actions) {
+    if let toSide, tradesPanes(session, toSide: toSide, actions: actions), let tab = session.draggingTab, let workspace = tab.workspace {
+      return actions.swapPanes(in: workspace, focus: tab) ? .splitScreenToggled : .cancelled
+    }
+    return undoableDrop(session, actions) {
       guard let tab = session.draggingTab else { return .cancelled }
       let toMain = !(toSide ?? !tab.displayInSideView)
       let moving = session.roots.filter { $0.workspace != nil && $0.displayInSideView == toMain }
       for page in moving { actions.toggleTabInSideView(page) }
-      // Out of its pair onto Side, already there: shown there, loose.
-      if moving.isEmpty, !toMain, tab.workspace != nil { actions.goToTab(tab, userInitiated: false) }
+      // In that section already: shown there.
+      if moving.isEmpty, tab.workspace != nil {
+        if toMain { actions.showInMain(tab) } else { actions.goToTab(tab, userInitiated: false) }
+      }
       // The side page let go on the main card: with nothing left in Side the split screen closes, so the next main page
       // dragged finds the side's drop area (it opens only over a closed split screen). In the drop, so
       // ⌘Z opens it again with the page.
@@ -577,6 +586,16 @@ public enum TabDropResolver {
       }
       return .splitScreenToggled
     }
+  }
+
+  /// Whether a drop on the card at `toSide` trades the two pages on screen: the one page dragged is the other card's.
+  /// Not over one page's room for a second (hover mode), where the page would only move.
+  public static func tradesPanes(_ session: TabDragSession, toSide: Bool, actions: BrowserActions) -> Bool {
+    guard session.roots.count == 1, let tab = session.draggingTab, let workspace = tab.workspace,
+          workspace === actions.library.currentWorkspace, actions.library.activeFavorite == nil, tab === (toSide ? workspace.primaryTab : workspace.secondaryTab),
+          let panel = actions.fx.rightPanelShown, panel.showing, panel.view == .sideWebView, !actions.fx.isRightPanelHoverPreview
+    else { return false }
+    return actions.canSwapPanes(in: workspace)
   }
 
   /// The pages a drop outside the window takes out (an agent thread's chat stays in the hub).

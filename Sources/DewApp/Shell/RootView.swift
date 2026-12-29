@@ -46,15 +46,23 @@ final class RootView: NSView {
     didSet { if sideCardLeaving != oldValue { sideCard.leaving = sideCardLeaving } }
   }
   private var sideCardFade = 0
-  /// Hover mode: where a dragged main page opens the split screen.
+  /// Hover mode: the page area, where a dragged main page opens beside the page shown (`SidePlace` shows the place).
   private let splitDropTarget: SplitDropTarget
-  /// Hover mode, beside it over the main page: where a dragged page pairs with the main page.
-  private let pairDropTarget: SplitDropTarget
-  /// RootView's `PaneDropTarget`s: the main card takes a dragged side page, the side card a dragged main page, with the
-  /// split screen open.
+  private let sidePlace = SidePlace()
+  /// With two pages open: the card a dragged page is let go on shows it, and steps back while the page is over it.
+  private let mainStep = CardStepBack()
+  private let sideStep = CardStepBack()
   private let mainPaneDropTarget: SplitDropTarget
   private let sidePaneDropTarget: SplitDropTarget
   private let splitHandle: SplitHandle
+  /// "Attach pages", under the handle.
+  private let pairButton: PairButton
+  /// The two pages traded by hand, over the cards and under the top bar's own controls.
+  let pageSlide = PageSlide()
+  /// The size each card has meanwhile: its own place's, or the other's it slides to.
+  private var slideSizes: [PageSlide.Place: PageSlide.Place] = [:]
+  /// The two pages sliding, where they're shown, and the one held.
+  private var slidPages: (workspace: Workspace, main: BrowserTab, side: BrowserTab, held: BrowserTab)?
   /// The override key's dim over the main and side holes, over the cards, under the top bar (RootView's `OverrideDimView`s).
   private let mainDim: OverrideDimView
   private let sideDim: OverrideDimView
@@ -151,10 +159,10 @@ final class RootView: NSView {
     sidePanel = PanelGlass(app: app)
     sideViews = SideViews(app: app)
     splitDropTarget = SplitDropTarget(app: app)
-    pairDropTarget = SplitDropTarget(app: app, slot: .pairCard)
     mainPaneDropTarget = SplitDropTarget(app: app, slot: .mainCard)
     sidePaneDropTarget = SplitDropTarget(app: app, slot: .sideCard)
     splitHandle = SplitHandle(app: app)
+    pairButton = PairButton(app: app, handle: splitHandle)
     mainDim = OverrideDimView(app: app, area: .main)
     sideDim = OverrideDimView(app: app, area: .side)
     sidebarDivider = SidebarDivider(app: app)
@@ -184,25 +192,32 @@ final class RootView: NSView {
     shell.frame = bounds
     addSubview(shell)
     shell.addSubview(frameBackground)
+    shell.addSubview(sidePlace)
     shell.addSubview(cardShadow)
+    shell.addSubview(mainStep.place)
     shell.addSubview(mainCard)
     // The side card's host (`SideCardHostView`): the page card, the panel glass and its side view, over its shadow.
     sideHost.app = app
     sideHost.host([sideCard, sidePanel, sideViews])
     sideHost.onFinish = { [weak self] shown in self?.sideSlid(shown: shown) }
+    shell.addSubview(sideStep.place)
     shell.addSubview(sideHost)
-    // The pair's drop area runs on under the side one (no strip of page between them).
-    shell.addSubview(pairDropTarget)
     shell.addSubview(splitDropTarget)
     shell.addSubview(mainPaneDropTarget)
     shell.addSubview(sidePaneDropTarget)
     shell.addSubview(mainDim)
     shell.addSubview(sideDim)
+    pageSlide.onResize = { [weak self] card, size, motion in self?.resizeSlidCard(card, to: size, motion: motion) }
+    pageSlide.onFit = { [weak self] card in (card == .main ? self?.mainCard : self?.sideCard)?.fitHeldPage() }
+    pageSlide.onRest = { [weak self] traded in self?.endPageSlide(traded: traded) }
     shell.addSubview(topBar)
+    // Over the top bar: a slid page's row goes with its card.
+    shell.addSubview(pageSlide)
     if let agentGlows { shell.addSubview(agentGlows) }
     if let agentLabels { shell.addSubview(agentLabels) }
     shell.addSubview(extensionMarkers)
     shell.addSubview(splitHandle)
+    shell.addSubview(pairButton)
     shell.addSubview(sidebar)
     // A panel docked in place hands its header over to the top bar's left segment as it lands.
     topBar.addressSidebar = sidebar
@@ -743,7 +758,8 @@ final class RootView: NSView {
       // A side page in the panel's place: the cheat sheet leaves it, right after this commit (stored state only here).
       if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
-        sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
+        let laid = slid(.side, card, content, geo)
+        sideCard.place(card: laid.card, content: laid.content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
                        motion: cardComes || bySlide ? nil : motion, neighbor: sideBySide ? geo.mainCard : nil)
         if cardComes { Self.fadeIn(sideCard, motion: bySlide ? nil : motion) }
         sideShadow = Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius)
@@ -790,25 +806,25 @@ final class RootView: NSView {
     // Behind a Peek, the side card's blur is its host's, so it slides with it (the modal layer's
     // `peekBlurred` keeps the main card, and hover mode's drop target); not while it's past the edge (hidden, parked).
     sideHost.showPeekBlur(peek && sideHost.phase != .hidden ? open?.sideCard : nil, cornerRadius: geo.cornerRadius)
-    // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
-    step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
-    // "Attach to" over the main card (shown while a page that can attach is dragged, `DragController.pairTakes`): in hover
-    // mode under the side drop area, its glyph and words in the part left of it (the side target is checked first where
-    // they overlap, `registryHit`); with the split screen open, the whole main card.
-    step("pairDropTarget") {
-      let hoverSide = state.showHover ? geo.sideCard : nil
-      pairDropTarget.place(hoverSide != nil || shown ? geo.mainCard : nil, cornerRadius: geo.cornerRadius,
-                           contentWidth: hoverSide.map { max(0, $0.minX - geo.mainCard.minX) })
+    // Hover mode: a page let go over the page area opens beside it. The area stays the same as the main card slides over.
+    step("splitDropTarget") {
+      splitDropTarget.show(state.showHover ? geo.sideCard.map { geo.mainCard.union($0) } : nil)
+      sidePlace.show(state.showHover && !state.input.rightPanelOverlay ? geo.sideCard : nil, cornerRadius: geo.cornerRadius, taken: shown)
     }
-    // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
+    // A page dragged with the split screen open: the card it's let go on shows it.
     step("paneDropTargets") {
-      mainPaneDropTarget.place(geo.mainCard, cornerRadius: geo.cornerRadius)
-      sidePaneDropTarget.place(shown ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
+      mainPaneDropTarget.place(shown ? geo.mainCard : nil)
+      sidePaneDropTarget.place(shown ? geo.sideCard : nil)
     }
     // A closed split shares the right sidebar's drag edge. Once open it has its own gutter.
     splitHandle.isHidden = geo.input.sidebarOnRight && !shown
     if !splitHandle.isHidden {
       step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
+    }
+    step("pairButton") {
+      // (Not `pageSlide.active`: the pass that ends a slide runs while it still is, and none follows.)
+      let atRest = shown && state.sideShowsPage && sideHost.landed && !peek && !state.showHover && slideSizes.isEmpty
+      pairButton.place(under: atRest && geo.sideCard != nil ? CGPoint(x: geo.handle.midX, y: geo.handle.midY) : nil, motion: motion)
     }
     // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
     let shadowMotion = peek != shadowPeek
@@ -819,7 +835,8 @@ final class RootView: NSView {
     step("cardShadow") { cardShadow.show([mainShadow], cutouts: sideShadow.map { [$0] } ?? [], animation: shadowMotion) }
     if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
     step("mainCard") {
-      mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
+      let laid = slid(.main, geo.mainCard, geo.mainContent, geo)
+      mainCard.place(card: laid.card, content: laid.content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                      peek: peek, motion: motion, neighbor: sideBySide ? geo.sideCard : nil, geometryInput: geo.input)
     }
     // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
@@ -896,6 +913,135 @@ final class RootView: NSView {
     keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     step("noteShellLayout") { (window as? MainWindow)?.noteShellLayout() }
+  }
+
+  // MARK: The two pages traded by hand (`PageSlide`)
+
+  /// Picks `tab`, a page the split shows, up by its address: pressed at `press`, the pointer now at `pointer` (window
+  /// coordinates). False when its two pages can't trade places here (then nothing has changed).
+  func beginPageSlide(_ tab: BrowserTab, press: NSPoint, pointer: NSPoint) -> Bool {
+    startPageSlide(tab) { place, main, side, look in
+      pageSlide.begin(place, main: main, side: side, look: look, press: shell.convert(press, from: nil), pointer: shell.convert(pointer, from: nil))
+    }
+  }
+
+  /// `tab`, a page the split shows, let go by its row on the other one's card: the two slide across and trade places, as
+  /// when one is carried there by its address. False when they can't here (then nothing has changed).
+  func tradePages(_ tab: BrowserTab) -> Bool {
+    startPageSlide(tab) { place, main, side, look in
+      stepBack(nil, animated: false)
+      return pageSlide.trade(place, main: main, side: side, look: look)
+    }
+  }
+
+  private func startPageSlide(_ tab: BrowserTab, _ start: (PageSlide.Place, PageSlide.Card, PageSlide.Card, PageSlide.Look) -> Bool) -> Bool {
+    guard !pageSlide.active, let workspace = app.currentWorkspace, app.actions.canSwapPanes(in: workspace),
+          let main = workspace.primaryTab, let side = workspace.secondaryTab, tab === main || tab === side,
+          app.displayedPrimaryTab === main, app.displayedSecondaryTab === side,
+          state.sideShowsPage, sideHost.landed, !state.peek, !state.showHover, heldHide == nil, !needsLayout,
+          let geo = geometry, let sideRect = geo.sideCard, let rows = topBar.slideRows(in: shell) else { return false }
+    func card(_ rect: CGRect, _ view: PageCard, _ row: (view: NSView, rect: CGRect), _ page: BrowserTab) -> PageSlide.Card {
+      PageSlide.Card(rect: rect, view: view, row: row.view, rowRect: row.rect,
+                     ground: page.liveState.pageBackgroundColor.map { NSColor.theme($0).cgColor(in: effectiveAppearance) })
+    }
+    pageSlide.frame = shell.bounds
+    let look = PageSlide.Look(staying: topBar.slideStays, cornerRadius: geo.cornerRadius, empty: app.palette.levels.background2Glass)
+    guard start(tab === main ? .main : .side, card(geo.mainCard, mainCard, rows.main, main),
+                card(sideRect, sideCard, rows.side, side), look) else { return false }
+    slideSizes = [.main: .main, .side: .side]
+    slidPages = (workspace, main, side, tab)
+    mainCard.holdsPage = true
+    sideCard.holdsPage = true
+    // The copies carry shadows of their own, and the divider waits for the drop.
+    for view in [cardShadow, sideHost.shadowView, splitHandle] as [NSView] { view.alphaValue = 0 }
+    pairButton.place(under: nil, motion: nil)
+    return true
+  }
+
+  /// The card a dragged page is over steps back (nil: none).
+  private func stepBack(_ card: PageSlide.Place?, animated: Bool = true) {
+    guard let geo = geometry else { return }
+    for (at, step, rect) in [(PageSlide.Place.main, mainStep, geo.mainCard), (.side, sideStep, geo.sideCard ?? .zero)] {
+      let back = card == at && !rect.isEmpty && !pageSlide.active
+      if back { step.place.paint(app.palette.levels.background2Glass) }
+      let views: [NSView] = (at == .main ? [cardShadow, mainCard] : [sideHost]) + topBar.paneRow(at)
+      step.set(back, card: rect, views: views, in: shell, cornerRadius: geo.cornerRadius, animated: animated)
+    }
+  }
+
+  /// The slide's pointer (window coordinates). False once it has gone to the sidebar or the strip: the cards go back, and
+  /// the page is the sidebar's to drag from there.
+  func movePageSlide(to pointer: NSPoint) -> Bool {
+    // Called off (Esc) or over: the press has nothing in hand any more.
+    guard pageSlide.active, !pageSlide.settling else { return true }
+    let point = shell.convert(pointer, from: nil)
+    if let geo = geometry, let side = geo.sideCard, shell.bounds.contains(point), sidebarTakes(point, geo, cards: geo.mainCard.union(side)) {
+      pageSlide.cancel()
+      return false
+    }
+    pageSlide.move(to: point)
+    return true
+  }
+
+  /// Whether a page held at `point` (the shell's) is the sidebar's or the strip's: past the cards with it docked, over it
+  /// floating, or at the edge a hidden one comes in from (a page dragged brings it in).
+  private func sidebarTakes(_ point: CGPoint, _ geo: ShellGeometry, cards: CGRect) -> Bool {
+    let input = geo.input, reach = Self.slideReach
+    if !input.sidebarVisible {
+      // The title is at the window's top itself, so only its very edge there.
+      if input.stripAtTop { return point.y <= 2 }
+      if input.stripAtBottom { return point.y >= shell.bounds.height - reach }
+      return input.sidebarOnRight ? point.x >= shell.bounds.width - reach : point.x <= reach
+    }
+    if !input.sidebarDocked { return (geo.strip ?? geo.sidebarPanel)?.contains(point) == true }
+    let near = cards.insetBy(dx: -reach, dy: -reach)
+    if geo.strip != nil { return !(near.minY...near.maxY).contains(point.y) || geo.rail?.contains(point) == true }
+    return !(near.minX...near.maxX).contains(point.x)
+  }
+
+  /// Let go at `pointer`: outside the window nothing changes places.
+  func dropPageSlide(at pointer: NSPoint) {
+    if shell.bounds.contains(shell.convert(pointer, from: nil)) { pageSlide.drop() } else { pageSlide.cancel() }
+  }
+
+  /// How far past the cards the pointer goes before the page is the sidebar's to drag.
+  private static let slideReach: CGFloat = 24
+
+  /// `card` and `content` of the pane at `place`, at the size its card has while it's slid.
+  private func slid(_ place: PageSlide.Place, _ card: CGRect, _ content: CGRect,
+                    _ geo: ShellGeometry) -> (card: CGRect, content: CGRect) {
+    guard let size = slideSizes[place], size != place, let side = geo.sideCard else { return (card, content) }
+    let wider = (size == .main ? geo.mainCard : side).width - card.width
+    return (CGRect(x: card.minX, y: card.minY, width: card.width + wider, height: card.height),
+            CGRect(x: content.minX, y: content.minY, width: max(0, content.width + wider), height: content.height))
+  }
+
+  private func resizeSlidCard(_ place: PageSlide.Place, to size: PageSlide.Place, motion: Animation?) {
+    slideSizes[place] = size
+    guard let geo = geometry, let side = geo.sideCard, let sideContent = geo.sideContent else { return }
+    let laid = place == .main ? slid(.main, geo.mainCard, geo.mainContent, geo) : slid(.side, side, sideContent, geo)
+    (place == .main ? mainCard : sideCard).place(card: laid.card, content: laid.content, cornerRadius: geo.cornerRadius,
+                                                 band: geo.toolbarBand, peek: false, motion: motion)
+    topBar.slideRow(place, to: size, motion: motion)
+  }
+
+  /// The copies are at rest: the pages trade panes for real, laid out in this pass, so the copies go in the commit that
+  /// shows them.
+  private func endPageSlide(traded: Bool) {
+    let slid = slidPages
+    slidPages = nil
+    slideSizes = [:]
+    topBar.endSlide()
+    mainCard.holdsPage = false
+    sideCard.holdsPage = false
+    // The two that slid, in their own workspace: another page or workspace shown while they settled trades nothing.
+    if traded, let slid, slid.workspace === app.currentWorkspace, slid.workspace.primaryTab === slid.main, slid.workspace.secondaryTab === slid.side {
+      app.actions.swapPanes(in: slid.workspace, focus: slid.held)
+      app.refreshDisplayedTabs(immediately: true)
+    }
+    for view in [cardShadow, sideHost.shadowView, splitHandle] as [NSView] { view.alphaValue = 1 }
+    needsLayout = true
+    app.flushShellUpdates?()
   }
 
   /// The main card takes more room in `new` than in `old`: what gave it up leaves (Reduce Motion's held hide).
@@ -1101,7 +1247,7 @@ final class RootView: NSView {
     init(_ state: ShellState) {
       sidebarVisible = state.input.sidebarVisible
       sidebarDocked = state.input.sidebarDocked
-      rightPanelWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      rightPanelWidth = state.input.rightPanelOverlay ? 0 : state.input.rightPanelWidth
       dividerCrossed = state.dividerCrossed
       peek = state.peek
     }
@@ -1158,7 +1304,7 @@ final class RootView: NSView {
     init(_ state: ShellState) {
       sidebarVisible = state.input.sidebarVisible
       sidebarDocked = state.input.sidebarDocked
-      rightWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      rightWidth = state.input.rightPanelOverlay ? 0 : state.input.rightPanelWidth
       topBarVisible = state.input.topBarVisible
       focus = state.focusMode
     }
@@ -1267,6 +1413,16 @@ final class RootView: NSView {
       if Self.movesPanels(old: old, new: new), !(widthMoved && app.rightPanel.dividerDragging) {
         (self.nextMotion, self.nextFade) = Motion.sidebarChange(self.nextMotion, reduceMotion: Motion.reduceMotion)
       }
+      // A page dragged over the page area: the page there keeps its size while its card slides over and back, and takes
+      // the narrower one once, at the drop. The page let go fades in over the empty place, which is where it opens.
+      if old.showHover != new.showHover {
+        self.mainCard.holdsPage = new.showHover
+        if new.showHover {
+          self.sidePlace.paint(app.palette.levels.background2Glass)
+        } else if !old.input.rightPanelOverlay, !widthMoved, new.input.rightPanelWidth > 0, self.nextMotion == nil {
+          self.nextFade = AnimationPolicy.app(.easeOut(duration: 0.24))
+        }
+      }
       if widthMoved, new.dividerCrossed { self.dividerSpringEnd = now + (self.nextMotion?.duration ?? 0) }
       // Set by every change that moves something (a width, or anything with a motion), so a later one in the same turn
       // (a ⌘→ after a drag event) never inherits it; one that moves nothing leaves it as the change before set it.
@@ -1343,6 +1499,9 @@ final class RootView: NSView {
       }
     }))
     // Signed in or out, setting up, the active window, the command system: what's in the shell's place and over it.
+    observations.append(StateObservation(value: { CardStepBack.card(app) }, changed: { [weak self] _ in
+      self?.stepBack(CardStepBack.card(app))
+    }))
     observations.append(StateObservation(value: { Presence(app) }, changed: { [weak self] _ in
       guard let self else { return }
       self.presence = Presence(app)

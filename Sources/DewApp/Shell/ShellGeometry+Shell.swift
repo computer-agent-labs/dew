@@ -10,6 +10,9 @@ extension AppState {
     return showsSidebarAddress ? false : nil
   }
 
+  /// A page dragged over the page area with one page open: the main card slides over and leaves the side one's place empty.
+  var makesRoomBeside: Bool { rightPanel.showHover && sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true) }
+
   var pageToolbarVisible: Bool { sidebarPageBars ?? layout.currentShowTopBar }
 
   enum StoplightPlacement { case left, rightSidebar, island }
@@ -47,7 +50,7 @@ extension ShellGeometry.Input {
       windowSize: windowSize,
       sidebarWidth: app.sidebar.liveResizeWidth,
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
-      rightPanelOverlay: app.rightPanel.showHover,
+      rightPanelOverlay: app.rightPanel.showHover && !app.makesRoomBeside,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: hasNotch ?? ((NSScreen.main?.safeAreaInsets.top ?? 0) > 0),
       stripRail: !app.workspaceRow.isOn)

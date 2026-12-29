@@ -57,14 +57,14 @@ final class DragController {
     isStripOriginDrag = fromStrip
     let session = attachTabDrag(tab, existingSession: existingSession, startedAt: startedAt)
     app.layout.isDraggingSidebarItem = true
-    // Open the split-screen drop target in hover mode for main tabs (restored at the end), and for a side page picked out
-    // of its pair (dropped on Side it stays a side page, loose). Not for a page of another
+    // Open the split-screen drop target in hover mode (restored at the end), for a side page too (dropped there it shows
+    // beside the page, loose if it was picked out of its pair). Not for a page of another
     // workspace (dragged out of a hovered one's list): the split screen on screen is the current workspace's.
     // (Not in Agents: its split screen is the page beside a thread's chat, which a click opens. Nor for a chat's or an
     // agent's page's row, which can't be dropped there.)
     if adoptingHoverSplit {
       session.openedSplitScreenForDrag = true
-    } else if (!tab.displayInSideView || tab.attachedToID != nil) && !app.rightPanel.showing && tab.workspace === app.currentWorkspace
+    } else if !app.rightPanel.showing && tab.workspace === app.currentWorkspace
       && tab.workspace?.isAgents != true && !tab.pointsAtAgents {
       app.rightPanel.showHover = true
       app.rightPanel.showing = true
@@ -864,11 +864,6 @@ final class DragController {
 
   private func registryHit(_ point: CGPoint) -> SidebarDropTarget? {
     let frames = app.sidebar.dropFrames
-    // The current workspace's split screen: a page of another workspace (out of a hovered one's list) would go to its own
-    // workspace's side.
-    if let f = frames.splitScreen, f.contains(point), app.sidebar.tabDrag?.draggingTab?.workspace === app.currentWorkspace {
-      return .splitScreen(toSide: true)
-    }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
     // Only into the set the tiles show (the current workspace's): a page of a workspace with another set would be pinned
     // where it can't be seen. Never from a private workspace, which shows the shared set only to open.
@@ -884,26 +879,32 @@ final class DragController {
        app.library.workspace(withID: id).map(TabDropResolver.tileTakesDrops) == true {
       return .workspace(id)
     }
-    // The other pane's card, with the split screen open (picked up by its title or its row): the main card sends a side
-    // page to Main (⇧←), the side card a main page to the split screen (⇧→). Last, so the floating sidebar's tiles, "+"
-    // and favorites over a card stay theirs.
-    if let tab = app.sidebar.tabDrag?.draggingTab, Self.otherPaneTakes(tab, app: app) {
-      if tab.displayInSideView, let f = frames.mainCard, f.contains(point) { return .splitScreen(toSide: false) }
-      // A side page picked out of its pair: the side card keeps it there, unpaired.
-      if !tab.displayInSideView || tab.attachedToID != nil, let f = frames.sideCard, f.contains(point) {
-        return .splitScreen(toSide: true)
-      }
+    // One page open: anywhere over the page area opens the dragged one beside it. Last, and never over the sidebar's
+    // column, as a floating sidebar lies over the area.
+    if let tab = app.sidebar.tabDrag?.draggingTab, tabList?.isInRowsColumn(point) != true, Self.opensBeside(tab, at: point, app: app) {
+      return .splitScreen(toSide: true)
     }
-    // "Attach to" over the main card: last too, and never over the sidebar's column (a floating sidebar over the card).
-    if let f = frames.pairCard, f.contains(point), tabList?.isInRowsColumn(point) != true,
-       let session = app.sidebar.tabDrag, let tab = session.draggingTab,
-       Self.pairTakes(tab, rootsCount: session.roots.count, app: app) {
-      return .pairWithMain
+    // Two pages open: the card a page is let go on shows it. Last too, so the floating sidebar's tiles, "+" and favorites
+    // over a card stay theirs, and never over the sidebar's column.
+    if let session = app.sidebar.tabDrag, let tab = session.draggingTab, tabList?.isInRowsColumn(point) != true,
+       let toSide = Self.paneTaking(tab, rootsCount: session.roots.count, at: point, app: app) {
+      return .splitScreen(toSide: toSide)
     }
     return nil
   }
 
-  /// Whether the other pane's card takes `tab` dragged over it (`PaneDropTarget`): a page of the current workspace
+  /// Whether `tab`, dragged to `point` (window, top-left) with one page open, would open beside that page: anywhere over
+  /// the page area, a little in from its edges at first, so a pass along the sidebar, the strip or the bar moves nothing.
+  /// The page shown there, picked up by its own title: over the area's right half, where it would go. A page of another
+  /// workspace (out of a hovered one's list) would go to its own workspace's side: never.
+  static func opensBeside(_ tab: BrowserTab, at point: CGPoint, app: AppState) -> Bool {
+    guard let area = app.sidebar.dropFrames.splitScreen, tab.workspace === app.currentWorkspace, area.contains(point) else { return false }
+    let open = app.makesRoomBeside
+    if tab === app.mainPaneTab { return point.x >= area.midX - (open ? 40 : 0) }
+    return open || area.insetBy(dx: 24, dy: 24).contains(point)
+  }
+
+  /// Whether the two panes' cards take pages while `tab` is dragged: a page of the current workspace
   /// (not Agents'; not a folder or divider, which only moves in the list), with the split screen open on a page or its
   /// home (not Dew Agent, Downloads or an extension's panel, which a drop would replace; not the drop area of a closed one,
   /// `showHover`).
@@ -913,7 +914,7 @@ final class DragController {
   }
 
   /// The non-group, non-favorite page currently being dragged by either the shared controller or the strip locally
-  /// (`SplitDropTarget` and `pairTakes` read this so pane and "Attach to" cards appear immediately on strip lift, 2026-12-06).
+  /// (`SplitDropTarget` reads this, so the panes' cards take a page as soon as the strip lifts it).
   static func activePageDrag(app: AppState) -> (tab: BrowserTab, rootsCount: Int)? {
     if let session = app.sidebar.tabDrag {
       guard !session.movesGroup, app.sidebar.favoriteDrag == nil, let tab = session.draggingTab else { return nil }
@@ -927,25 +928,25 @@ final class DragController {
     return nil
   }
 
-  /// Whether the main card's "Attach to" area takes `tab`: one page of the current workspace (not
-  /// several: only one page attaches; not Agents'; not a folder or divider), that can attach to the main page shown
-  /// and isn't attached to it already, over hover mode's drop area or with the split screen open on a page or its home.
-  static func pairTakes(_ tab: BrowserTab, rootsCount: Int? = nil, app: AppState) -> Bool {
-    let count: Int
-    if let rootsCount {
-      count = rootsCount
-    } else {
-      guard let active = activePageDrag(app: app), active.tab === tab else { return false }
-      count = active.rootsCount
+  /// Whether the card at `toSide` takes `tab`, with the two pages side by side: any page but the one it shows already.
+  /// Several pages: the ones across from it.
+  static func paneTakes(_ tab: BrowserTab, toSide: Bool, rootsCount: Int, app: AppState) -> Bool {
+    guard otherPaneTakes(tab, app: app) else { return false }
+    if rootsCount > 1 { return tab.displayInSideView != toSide }
+    return tab !== (toSide ? (app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil) : app.mainPaneTab)
+  }
+
+  /// The card that takes `tab` dragged to `point` (window, top-left): the side one's (true), the main one's (false), or
+  /// none. A little in from a card's edges at first, so a pass along the sidebar, the strip or the bar moves nothing.
+  static func paneTaking(_ tab: BrowserTab, rootsCount: Int, at point: CGPoint, app: AppState) -> Bool? {
+    let frames = app.sidebar.dropFrames
+    for (toSide, card) in [(false, frames.mainCard), (true, frames.sideCard)] {
+      guard let card, card.contains(point) else { continue }
+      let lit = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: toSide)
+      guard lit || card.insetBy(dx: 24, dy: 24).contains(point) else { return nil }
+      return paneTakes(tab, toSide: toSide, rootsCount: rootsCount, app: app) ? toSide : nil
     }
-    guard count == 1,
-          let workspace = tab.workspace, workspace === app.currentWorkspace, !workspace.isAgents,
-          let main = app.mainPaneTab, main.workspace === workspace, main !== tab, workspace.attachedMain(of: tab) !== main
-    else { return false }
-    // With the split screen open the main card takes a side page to Main (`otherPaneTakes`): only a main page attaches there.
-    let open = app.rightPanel.showing && !app.rightPanel.showHover && [.sideWebView, .home].contains(app.rightPanel.sideViewType)
-      && !tab.displayInSideView
-    return (app.rightPanel.showHover || open) && app.actions.canAttach(tab, to: main)
+    return nil
   }
 
   /// Whether a page's title in the top bar carries it (`beginAddressDrag`): the page a pane of the current workspace
@@ -1087,18 +1088,12 @@ final class DragController {
     case .favorites: TabDropResolver.dropOnFavorites(session: session, actions: actions)
     case .splitScreen(let toSide):
       session.openedSplitScreenForDrag = false
+      // The other card's page: the two slide across, and trade places once they're there.
+      if TabDropResolver.tradesPanes(session, toSide: toSide, actions: actions), let tab = session.draggingTab,
+         (window?.contentView as? RootView)?.tradePages(tab) == true { break }
       TabDropResolver.dropOnSplitScreen(session: session, actions: actions, toSide: toSide)
-    case .pairWithMain:
-      // Paired with the page on the main card. Hover mode this drag opened closes first, so the pair's Undo finds the
-      // split screen as it was before the drag; the pair opens it again to show itself.
-      if let main = app.mainPaneTab {
-        if session.openedSplitScreenForDrag {
-          app.rightPanel.showHover = false
-          app.rightPanel.showing = false
-          session.openedSplitScreenForDrag = false
-        }
-        if let tab = session.draggingTab { actions.attach(tab, to: main) }
-      }
+      // Its page comes in with its card, not a turn after it.
+      app.refreshDisplayedTabs(immediately: true)
     case .createPage(let section):
       TabDropResolver.dropOnCreatePage(section, session: session, actions: actions)
     case .pinnedSection:
@@ -1186,11 +1181,12 @@ final class DragController {
     if !preservingPanel, let session = app.sidebar.tabDrag {
       let wasHover = app.rightPanel.showHover
       if wasHover { app.rightPanel.showHover = false }
-      // Hover mode this drag opened closes unless a drop kept it (a drop on Side or "Attach to" clears the mark,
+      // Hover mode this drag opened closes unless a drop kept it (a drop on Side clears the mark,
       // or opening a real Side page cleared `showHover`): a side page picked out of its pair and let go elsewhere too.
       if session.openedSplitScreenForDrag, wasHover {
         app.rightPanel.showing = false
-      } else if session.draggingTab?.displayInSideView == true {
+      }
+      if session.draggingTab?.displayInSideView == true {
         if app.rightPanel.sideViewType != .sideWebView { app.rightPanel.sideViewType = .sideWebView }
       }
     }

@@ -164,7 +164,7 @@ public final class BrowserActions {
   }
 
   /// The right panel is open (or opening) on a side page, not a drag-to-split hover preview.
-  private var isSplitScreenShowingSidePage: Bool {
+  var isSplitScreenShowingSidePage: Bool {
     if fx.isRightPanelHoverPreview { return false }
     if let shown = fx.rightPanelShown { return shown.showing && shown.view == .sideWebView }
     return fx.isSplitScreenOpen
@@ -439,6 +439,17 @@ public final class BrowserActions {
       // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
       fx.didActivate(tab)
     }
+  }
+
+  /// Main page `tab` let go on the main page's card: shown there. Unlike opening it, this keeps a loose Side Page open
+  /// ("Close Side Page when navigating" is about opening pages): only the card it was dropped on changes.
+  func showInMain(_ tab: BrowserTab) {
+    guard let workspace = tab.workspace, !tab.displayInSideView else { return }
+    // Over a favorite, or from another workspace: opened as always.
+    guard workspace === library.currentWorkspace, library.activeFavorite == nil else { return goToTab(tab, userInitiated: false) }
+    if tab.parent?.collapseChildren == true { tab.parent?.collapseChildren = false }
+    workspace.liveState.focusedOn = .primary
+    setPrimary(tab, in: workspace)
   }
 
   /// The pages ↑ / ↓ walk, as the list shows them: a closed folder's (or divider's) pages are skipped, but the page shown.
@@ -1617,7 +1628,7 @@ public final class BrowserActions {
   }
 
   /// What ⇧→ / ⇧← is about to change on `tab`, for the way back (`SideTrip`); read before anything moves.
-  private func sideTrip(of tab: BrowserTab, in workspace: Workspace) -> SideTrip {
+  func sideTrip(of tab: BrowserTab, in workspace: Workspace) -> SideTrip {
     let parent = tab.parent
     var siblings: [BrowserTab] = []
     if let parent {
@@ -1642,7 +1653,7 @@ public final class BrowserActions {
   /// subpages collapse again if they were; a parent collapsed meanwhile opens while the pane shows the page. False when
   /// it was a subpage and its parent is gone or in the other section, or it has subpages of its own now: the caller
   /// places it as without a trip.
-  private func retrace(_ tab: BrowserTab, from trip: SideTrip, in workspace: Workspace) -> Bool {
+  func retrace(_ tab: BrowserTab, from trip: SideTrip, in workspace: Workspace) -> Bool {
     let shown = tab.displayInSideView ? workspace.secondaryTab : workspace.primaryTab
     if trip.collapsed, tab.childTabs.contains(where: { !$0.liveState.pendingDeletion }) {
       tab.collapseChildren = true
@@ -1744,7 +1755,7 @@ public final class BrowserActions {
   /// A page back in Main from the split screen, in a folder: at the end of its section (its top, `atEnd` false),
   /// wherever the folder is now. A folder shows where its first page is, so the page's old place would pull the folder
   /// back there if it moved.
-  private func placeBackInFolder(_ tab: BrowserTab, atEnd: Bool = true) {
+  func placeBackInFolder(_ tab: BrowserTab, atEnd: Bool = true) {
     guard let folder = FolderLayout.folder(of: tab), let workspace = tab.workspace else { return }
     let gap = FolderLayout.gap(in: folder, divider: FolderLayout.divider(of: tab), atEnd: atEnd,
                                excluding: { $0 === tab || $0.parent === tab })

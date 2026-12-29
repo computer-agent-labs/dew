@@ -106,25 +106,29 @@ enum Menus {
 /// items, order, titles, symbols, enabled states and actions.
 @MainActor
 enum TabRowMenu {
-  /// `AttachSideMenuItems`: Split with and Separate for pages paired with main pages (`BrowserActions.attach`): a page
-  /// joins the main page shown (from either section), the main page shown takes the side page shown; a pair's row
-  /// separates them. Not in Agents.
+  /// Attach and Detach, in the words of the button between the two pages (`PairButton`): a page joins the main page shown
+  /// (from either section), the main page shown takes the side page shown; a pair's row detaches them. Not in Agents.
   static func attachSideItems(for tab: BrowserTab, app: AppState) -> [DewMenuItem] {
     guard let workspace = tab.workspace, !workspace.isAgents else { return [] }
-    let split = "rectangle.split.2x1"
+    func attach(_ side: BrowserTab, with main: BrowserTab, named other: BrowserTab) -> [DewMenuItem] {
+      [.button("Attach to \(short(other.titleForTabRow))", image: PairGlyph.menuImage(attached: true)) { app.actions.attach(side, to: main) }]
+    }
+    func detach(_ side: BrowserTab, named other: BrowserTab) -> [DewMenuItem] {
+      [.button("Detach from \(short(other.titleForTabRow))", image: PairGlyph.menuImage(attached: false)) { app.actions.detach(side) }]
+    }
     if tab.displayInSideView {
       if let main = workspace.attachedMain(of: tab) {
-        return [.button("Separate from \(short(main.titleForTabRow))", systemImage: "xmark.rectangle") { app.actions.detach(tab) }]
+        return detach(tab, named: main)
       } else if let main = workspace.primaryTab, app.actions.canAttach(tab, to: main) {
-        return [.button("Split with \(short(main.titleForTabRow))", systemImage: split) { app.actions.attach(tab, to: main) }]
+        return attach(tab, with: main, named: main)
       }
-    } else if let side = workspace.attachedSide(of: tab) {
-      return [.button("Separate \(short(side.titleForTabRow))", systemImage: "xmark.rectangle") { app.actions.detach(side) }]
+    } else if let side = workspace.drawnSide(of: tab) {
+      return detach(side, named: side)
     } else if let main = workspace.primaryTab, main !== tab, app.actions.canAttach(tab, to: main) {
       // A main page not shown joins the one shown, as its side page.
-      return [.button("Split with \(short(main.titleForTabRow))", systemImage: split) { app.actions.attach(tab, to: main) }]
+      return attach(tab, with: main, named: main)
     } else if workspace.primaryTab === tab, let side = workspace.secondaryTab, app.actions.canAttach(side, to: tab) {
-      return [.button("Split with \(short(side.titleForTabRow))", systemImage: split) { app.actions.attach(side, to: tab) }]
+      return attach(side, with: tab, named: side)
     }
     return []
   }

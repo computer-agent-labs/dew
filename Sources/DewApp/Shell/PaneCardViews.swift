@@ -511,6 +511,9 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   /// The last `show` came with an animation: a direct change (a divider step) needs no hold.
   private var holdsThroughAnimation = false
   private var settleTimer: Timer?
+  /// The page keeps its size however long its card stands at another (`PageCard.holdsPage`): the settle pass doesn't fit
+  /// it. Let go, the card's next `show` or frame does.
+  var holdsPage = false
   /// True while the current `inLiveResize` came from pointer tracking (dragging a window edge/corner), false for
   /// system-animated window tiling (`Window → Fill` / `Center` / `Move & Resize`), where AppKit drives `setFrameSize`
   /// in the default run-loop mode and delays `viewDidEndLiveResize` by ~300–370 ms after the final frame.
@@ -854,10 +857,13 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     let wobble = !settled && holdsThroughAnimation && !live && targetSize != nil && atTarget
     let exact = pageSize(in: bounds.size)
     let fit = wobble ? pageSize(in: targetSize ?? bounds.size) : exact
-    let current = attachedFresh ? fit : page.frame.size
+    let joined = attachedFresh
+    let current = joined ? fit : page.frame.size
     attachedFresh = false
     var size = fit
-    if !settled, let grown = (window as? MainWindow)?.growthPageSize(exact, held: current) {
+    if holdsPage {
+      size = joined ? pageSize(in: targetSize ?? bounds.size) : heldSize ?? current
+    } else if !settled, let grown = (window as? MainWindow)?.growthPageSize(exact, held: current) {
       // The window moves to its frame (the card giving way; AppKit counts its animated frames as a live resize): the page
       // takes the size it ends at from the first step, and only the clip moves. Resized at each step, it held the window's
       // frames until it had drawn at every size.
@@ -941,6 +947,10 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     // Sized to the end while the card is a fraction of a point off it: fitted exactly once the card stands still.
     if size == exact || keeps, liveTop == nil {
       heldSize = nil
+      settleTimer?.invalidate()
+      settleTimer = nil
+    } else if holdsPage {
+      heldSize = size
       settleTimer?.invalidate()
       settleTimer = nil
     } else if divider, dividerResizeManaged {

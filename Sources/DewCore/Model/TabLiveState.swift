@@ -407,6 +407,9 @@ struct SideTrip {
   /// The pins it and its subpages let go of on the way to the split screen (`BrowserActions.unpinGoingToSide`), back on
   /// the way to Main.
   var pins: [Pin] = []
+  /// The side page it was paired with as it left Main, back beside it when the panes are swapped back
+  /// (`BrowserActions.swapPanes`).
+  weak var pairedSide: BrowserTab?
 
   /// A page's pin, with its pinned address.
   struct Pin {

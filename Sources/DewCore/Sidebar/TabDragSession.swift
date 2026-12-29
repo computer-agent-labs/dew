@@ -43,8 +43,6 @@ public enum SidebarDropTarget: Hashable {
   case workspace(UUID)
   case newWorkspaceButton
   case splitScreen(toSide: Bool)
-  /// Hover mode's drop area over the main page: the dragged page pairs with it, as its side page (`BrowserActions.attach`).
-  case pairWithMain
   /// The favorites section: pins the dragged page.
   case favorites
   /// An open folder without pages ("Drop pages here", also when there's no page to place a slot by): the pages go in.
@@ -536,7 +534,7 @@ public final class TabDragSession {
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
     case .workspace, .newWorkspaceButton, .favorites, .emptyArea, .folder: return true
-    case .splitScreen, .pairWithMain, .createPage, .pinnedSection: return false
+    case .splitScreen, .createPage, .pinnedSection: return false
     }
   }
 

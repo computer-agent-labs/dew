@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Trip plan</title><meta name="theme-color" content="#eef3fd">
+<style>body{margin:0;font:17px/1.6 -apple-system,sans-serif;color:#1d2433;background:#fff}main{max-width:680px;margin:0 auto;padding:36px 32px 900px}
+h1{font-size:38px;line-height:1.15;margin:0 0 6px}h2{margin:30px 0 6px;font-size:22px}p{margin:0 0 12px;color:#46506a}
+textarea{width:100%;box-sizing:border-box;height:76px;font:inherit;padding:10px 12px;border:1px solid #cfd8ea;border-radius:10px}
+.map{height:210px;border-radius:16px;margin:18px 0;background:linear-gradient(135deg,#b9d4ff,#d6f0dc 55%,#ffe6b8)}</style>
+<main><h1>Three days by the sea</h1><p>Trains, two hotels and a lot of walking.</p><div class="map"></div>
+<h2>Notes</h2><textarea id="note" placeholder="Write here"></textarea>
+<h2>Day one</h2><p>Take the early train and drop the bags at the hotel. Walk the harbor wall to the lighthouse, then lunch at the market hall.</p>
+<h2>Day two</h2><p>Rent bikes near the station. The coast path is flat for the first ten kilometers and has three good places to stop.</p>
+<h2>Day three</h2><p>Late breakfast, the small museum, and the slow train home along the water.</p></main>
+<script>window.loadedAt = performance.timeOrigin; window.frames_ = 0; (function f(){ window.frames_++; requestAnimationFrame(f) })()
+  // `?heavy`: a page as heavy to lay out as a big feed or a long document.
+  if (location.search === '?heavy') {
+    const box = document.createElement('section'), words = 'coast harbor train lighthouse market museum window garden slowly morning'.split(' ')
+    for (let i = 0; i < 3000; i++) {
+      const row = document.createElement('div'), say = n => Array.from({ length: n }, (_, k) => words[(i * 7 + k * 3) % words.length]).join(' ')
+      row.style.cssText = 'display:grid;grid-template-columns:auto 1fr auto;gap:10px;padding:8px;margin:8px 0;border-radius:10px;box-shadow:0 1px 4px #0002'
+      row.innerHTML = `<b>${i}</b><div style="display:flex;flex-wrap:wrap;gap:6px"><span>${say(9)}</span><i>${say(4)}</i><span>${say(14)}</span></div><span>${say(1)}</span>`
+      box.append(row)
+    }
+    document.querySelector('main').append(box)
+  }
+  addEventListener("load", () => { window.__ready = true })
+</script>

@@ -38,6 +38,7 @@ extension UISuites {
             defer { mouse.release() }
             let start = r.at(title)
             mouse.move(to: CGPoint(x: start.x, y: start.y - 18))
+            try await self.carryTitleToStrip(from: start, mouse: mouse, review: r)
             try await ctx.waitUntil("the actual title lifts the source", timeout: 3) {
               app.sidebar.addressDragTabID == source.id && drag.isExternal
             }
@@ -770,6 +771,7 @@ extension UISuites {
           let mouse = await StripProofMouse.press(at: start, in: w)
           defer { mouse.release() }
           mouse.move(to: CGPoint(x: start.x + 12, y: start.y))
+          if fromTitle { try await self.carryTitleToStrip(from: start, mouse: mouse, review: r) }
           try await ctx.waitUntil("the \(origin) lifts the source", timeout: 3) {
             drag.liftedPage === source && drag.isExternal == fromTitle
           }
@@ -893,6 +895,15 @@ extension UISuites {
     try await ctx.waitUntil("the source row is on screen", timeout: 3) { E2EViewFrames.visibleFrame(id, in: t.w) != nil }
     await ctx.sleep(0.35)
     return r.at(try ctx.unwrap(E2EViewFrames.visibleFrame(id, in: t.w), "the source row"), 0.35)
+  }
+
+  /// With two pages shown a title takes its card first (`PageSlide`): on to the strip, where the page is the strip's to drag.
+  @MainActor
+  private func carryTitleToStrip(from start: CGPoint, mouse: StripProofMouse, review r: StripMouseReview) async throws {
+    let root = try r.ctx.unwrap(r.t.w.contentView.flatMap { Self.rootView(in: $0) }, "the root view")
+    try await r.ctx.waitUntil("the title takes its card", timeout: 3) { root.pageSlide.active }
+    let strip = try r.ctx.unwrap(E2EViewFrames.frame("sidebar", in: r.t.w, pastLeftEdge: true), "the strip")
+    mouse.move(to: CGPoint(x: start.x, y: strip.midY))
   }
 
   @MainActor

@@ -15,7 +15,13 @@ final class SplitHandle: NSView {
   /// Short hover-intent wait before accenting and stretching the handle on quick pane crossings; drag responds at once.
   private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private var hovering: Bool { hoverIntent.isActive }
-  private var dragStart: (width: CGFloat, x: CGFloat)?
+  private var dragStart: (width: CGFloat, x: CGFloat)? {
+    didSet { if (dragStart == nil) != (oldValue == nil) { onDrag?(dragStart != nil) } }
+  }
+  /// The pointer rests on it or has left, and a press holds it or let go: the attach button under it (`PairButton`).
+  var onHover: ((Bool) -> Void)?
+  var onDrag: ((Bool) -> Void)?
+  private var toldHover = false
   /// Whether this press has moved past `clickSlop`: from then on the panel follows the pointer, back inside it too.
   private var dragMoved = false
   /// How far a press may move and still be a click (a trackpad click can drift a point or two).
@@ -82,6 +88,10 @@ final class SplitHandle: NSView {
   }
 
   private func update(animated: Bool) {
+    if hovering != toldHover {
+      toldHover = hovering
+      onHover?(hovering)
+    }
     let active = hovering || dragStart != nil
     let appearance = effectiveAppearance
     let spring = animated ? AnimationPolicy.app(.interactiveSpring()) : nil
@@ -141,7 +151,12 @@ final class SplitHandle: NSView {
       app.refreshDisplayedTabs()
       return
     }
-    dragStart = (app.rightPanel.showing ? app.rightPanel.width : 0, event.locationInWindow.x)
+    grab(at: event.locationInWindow.x)
+  }
+
+  /// Takes hold of the divider at `x` (window coordinates): the drag events that follow move it.
+  func grab(at x: CGFloat) {
+    dragStart = (app.rightPanel.showing ? app.rightPanel.width : 0, x)
     update(animated: false)
   }
 

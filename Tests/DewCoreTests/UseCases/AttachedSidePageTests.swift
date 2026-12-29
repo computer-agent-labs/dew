@@ -105,7 +105,7 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(effects.isSplitScreenOpen)
     XCTAssertEqual(ws.liveState.focusedOn, .secondary, "the page you were on keeps the keys")
     XCTAssertFalse(ws.secondaryTabs.contains(mail), "not in the Side section")
-    XCTAssertEqual(effects.undoStack.last?.title, "Paired")
+    XCTAssertEqual(effects.undoStack.last?.title, BrowserActions.pagesAttachedTitle)
 
     effects.performUndo()
     XCTAssertFalse(mail.displayInSideView)
@@ -131,7 +131,7 @@ final class AttachedSidePageTests: XCTestCase {
   }
 
   /// One side page per main page, one main page per side page; a page leaving Side (or a main page going there) lets go,
-  /// and the move's Undo puts the pair back. Separate and attach have their own Undo.
+  /// and the move's Undo puts the pair back. Letting go and keeping together have their own Undo.
   func testAPairStaysOneToOneAndMovesAndUndoKeepItStraight() throws {
     let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true), other = page("other", side: true)
     actions.attach(notes, to: docs)
@@ -154,9 +154,7 @@ final class AttachedSidePageTests: XCTestCase {
 
     XCTAssertTrue(actions.detach(other))
     XCTAssertNil(ws.attachedSide(of: mail))
-    XCTAssertFalse(other.displayInSideView, "Separate: a main page of its own")
-    let order = ws.primaryTabs
-    XCTAssertEqual(order.firstIndex(of: other), order.firstIndex(of: mail).map { $0 + 1 }, "right under Mail")
+    XCTAssertTrue(ws.secondaryTabs.contains(other), "let go: a side page of its own, in the Side section")
     effects.performUndo()
     XCTAssertTrue(ws.attachedSide(of: mail) === other)
     actions.attach(other, to: mail)
@@ -418,8 +416,8 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(ws.secondaryTab === fresh && ws.tabs.contains(fresh))
   }
 
-  /// Undo of a Separate after another page was opened puts the pair back, not its side page beside that page.
-  func testUndoingASeparateNeverPutsTheSidePageBesideAnotherPage() {
+  /// Undo of letting go after another page was opened puts the pair back, not its side page beside that page.
+  func testUndoingALetGoNeverPutsTheSidePageBesideAnotherPage() {
     let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
     actions.attach(notes, to: docs)
     actions.goToTab(docs)
@@ -431,7 +429,7 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertFalse(ws.secondaryTab === notes, "not beside Mail")
     XCTAssertFalse(effects.isSplitScreenOpen)
 
-    // Separated while not shown, Docs opened since: Undo pairs them, and Notes comes beside Docs.
+    // Let go while not shown, Docs opened since: Undo pairs them, and Notes comes beside Docs.
     XCTAssertTrue(actions.detach(notes))
     actions.goToTab(docs)
     XCTAssertNil(ws.secondaryTab)
@@ -449,7 +447,7 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(ws.secondaryTab === notes)
     XCTAssertFalse(effects.isSplitScreenOpen)
 
-    // Separated while not shown, Docs opened and Side opened empty by hand since: Undo puts Notes back in Side.
+    // Let go while not shown, Docs opened and Side opened empty by hand since: Undo puts Notes back in Side.
     actions.goToTab(mail)
     XCTAssertTrue(actions.detach(notes))
     actions.goToTab(docs)
@@ -480,16 +478,28 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertNil(ws.liveState.beforePair)
   }
 
-  /// Separated, a page goes right under its partner as a drop there would: in its folder.
-  func testASeparatedPageGoesIntoItsPartnersFolder() {
-    let docs = page("docs"), notes = page("notes", side: true)
-    let folder = PageFolder(name: "Work", icon: "📁")
-    ws.insertFolder(folder)
-    docs.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
-    FolderLayout.normalize(ws)
+  /// Letting go of the pair on screen changes nothing there: both pages stay, the split screen stays open, and the side
+  /// page is a loose one, which stays beside the next page opened. One Undo keeps them together again.
+  func testLettingGoOfAShownPairLeavesBothPagesOnScreen() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
     actions.attach(notes, to: docs)
+    actions.goToTab(docs)
+    actions.goToTab(notes)
     XCTAssertTrue(actions.detach(notes))
-    XCTAssertEqual(notes.membership?.folderID, folder.id)
+    XCTAssertTrue(ws.primaryTab === docs && ws.secondaryTab === notes, "both stay where they are")
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary, "the keys stay on the page that had them")
+    XCTAssertEqual(ws.secondaryTabs, [notes], "a row of its own in the Side section")
+    XCTAssertEqual(effects.undoStack.last?.title, BrowserActions.pagesDetachedTitle)
+
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes && ws.secondaryTab === notes)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+
+    XCTAssertTrue(actions.detach(notes))
+    actions.goToTab(mail)
+    XCTAssertTrue(ws.primaryTab === mail && ws.secondaryTab === notes, "loose: it stays beside the next page")
+    XCTAssertTrue(effects.isSplitScreenOpen)
   }
 
   /// Two Macs attached two pages to one main page at once: the first is its pair, the other stays a loose side page in
@@ -521,11 +531,11 @@ final class AttachedSidePageTests: XCTestCase {
     actions.attach(notes, to: docs)
     XCTAssertEqual(sideRows(), ["other"])
     actions.detach(notes)
-    XCTAssertEqual(sideRows(), ["other"])
+    XCTAssertEqual(sideRows(), ["notes", "other"])
     let mainRows = SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap {
       if case .tab(let tab, .main) = $0.kind { return tab.title } else { return nil }
     }
-    XCTAssertEqual(mainRows, ["docs", "notes"])
+    XCTAssertEqual(mainRows, ["docs"])
   }
 
   /// ⌘T's bar closing redraws only the rows whose page changed (`CommandBarCloseSuites`). Each main page's row asks
@@ -647,5 +657,125 @@ final class AttachedSidePageTests: XCTestCase {
     actions.goToTab(docs)
     actions.removeTab(notes, userInitiated: true)
     XCTAssertNotEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
+  }
+
+  // MARK: Swapping the pages shown (`BrowserActions.swapPanes`)
+
+  /// Everything a swap may touch, as text: each page's section, parent, folder, pin and partner, the list's order, the
+  /// panes and the keys.
+  private func arrangement() -> [String] {
+    let name = { (id: UUID?) in id.flatMap { id in self.ws.tabs.first { $0.id == id }?.title } ?? "-" }
+    return ws.tabs.map { page in
+      "\(page.title ?? "?") \(page.displayInSideView ? "side" : "main") under \(page.parent?.title ?? "-")"
+        + " folder \(page.membership?.folderID.uuidString ?? "-") pin \(page.pinned) \(page.pinnedURL?.absoluteString ?? "-")"
+        + " with \(name(page.attachedToID)) closed \(page.collapseChildren)"
+    } + ["shown \(ws.primaryTab?.title ?? "-") | \(ws.secondaryTab?.title ?? "-") keys \(ws.liveState.focusedOn)"]
+  }
+
+  /// The two pages shown trade places in one step, whatever they are; swapped back, or on one ⌘Z, everything is as it
+  /// was: pins, folders, parents, pairs, the order. The divider's panel is never touched, and no page is closed.
+  func testSwappingThePagesShownTwiceOrUndoingItPutsEverythingBack() {
+    typealias Setup = (_ main: BrowserTab, _ side: BrowserTab) -> Void
+    let folder = { (page: BrowserTab) in
+      let folder = PageFolder(name: "Work", icon: "📁")
+      self.ws.insertFolder(folder)
+      page.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+      FolderLayout.normalize(self.ws)
+    }
+    let pin = { (page: BrowserTab) in
+      (page.pinned, page.pinnedURL) = (true, page.url)
+      self.ws.place(page, after: self.ws.tabs[0], above: true)
+    }
+    let subpage = { (page: BrowserTab, parent: BrowserTab) in self.ws.attach(page, to: parent) }
+    let withSubpage = { (page: BrowserTab) in self.ws.place(Fixture.tab("https://sub.com", title: "sub", in: self.ws, parent: page), after: page) }
+    let cases: [(String, Setup)] = [
+      ("plain pages", { _, _ in }),
+      ("a pinned main page", { main, _ in pin(main) }),
+      ("a main page in a folder", { main, _ in folder(main) }),
+      ("a subpage in Main", { main, _ in subpage(main, self.ws.tabs[0]) }),
+      ("a subpage in Side", { _, side in subpage(side, self.ws.tabs.first { $0.title == "side0" }!) }),
+      ("a main page with a subpage", { main, _ in withSubpage(main) }),
+      ("a pair", { main, side in side.attachedToID = main.id }),
+      ("a pinned pair", { main, side in pin(main); side.attachedToID = main.id }),
+      ("a pair in a folder", { main, side in folder(main); side.attachedToID = main.id }),
+      ("a pair that can't turn round", { main, side in withSubpage(main); side.attachedToID = main.id }),
+    ]
+    for (name, setup) in cases {
+      for undoes in [false, true] {
+        library = Fixture.library()
+        ws = Fixture.workspace("W", in: library)
+        library.currentWorkspace = ws
+        effects = RecordingEffects()
+        actions = BrowserActions(library: library, preferences: preferences, effects: effects)
+        _ = page("first")
+        let main = page("main")
+        _ = (page("last"), page("side0", side: true))
+        let side = page("side", side: true)
+        _ = page("side2", side: true)
+        setup(main, side)
+        ws.primaryTab = main
+        ws.secondaryTab = side
+        effects.panel = RightPanelShown(showing: true, view: .sideWebView)
+        ws.liveState.focusedOn = .primary
+        let before = arrangement(), what = "\(name), \(undoes ? "undone" : "swapped back")"
+
+        XCTAssertTrue(actions.swapPanes(in: ws, focus: main), what)
+        XCTAssertTrue(ws.primaryTab === side && ws.secondaryTab === main, what)
+        XCTAssertTrue(main.displayInSideView && !side.displayInSideView && !main.pinned, what)
+        XCTAssertEqual(ws.liveState.focusedOn, .secondary, "the keys go with the page grabbed: \(what)")
+        XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView), what)
+        XCTAssertEqual(effects.undoStack.map(\.title), ["Pages swapped"], what)
+        assertRuns(ws, what)
+        if undoes { effects.performUndo() } else { XCTAssertTrue(actions.swapPanes(in: ws, focus: main), what) }
+        XCTAssertEqual(arrangement(), before, what)
+        assertRuns(ws, what)
+      }
+    }
+  }
+
+  /// A pair swapped is still a pair, the other way round, and its row stays where it was: the page now in Main takes
+  /// the row's place, folder and pin. One that can't turn round is set aside.
+  func testASwappedPairTurnsRoundInItsRow() {
+    _ = page("first")
+    let docs = page("docs"), notes = page("notes", side: true)
+    _ = page("last")
+    docs.pinned = true
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    actions.goToTab(docs)
+    let row = { SidebarRowsBuilder.rows(for: self.ws, drag: nil).compactMap { row -> String? in
+      if case .tab(let tab, .main) = row.kind { return tab.title } else { return nil }
+    } }
+    let before = row()
+    XCTAssertTrue(actions.swapPanes(in: ws))
+    XCTAssertTrue(ws.attachedSide(of: notes) === docs)
+    XCTAssertTrue(notes.pinned && !docs.pinned)
+    XCTAssertEqual(row(), before.map { $0 == "docs" ? "notes" : $0 })
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary, "the keys stay with Docs")
+    XCTAssertTrue(actions.detach(docs))
+    actions.swapPanes(in: ws)
+    XCTAssertNil(notes.attachedToID, "detached after the swap, they stay so when swapped back")
+    XCTAssertNil(docs.attachedToID)
+
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    _ = Fixture.tab("https://sub.com", title: "sub", in: ws, parent: docs)
+    XCTAssertTrue(actions.swapPanes(in: ws))
+    XCTAssertNil(docs.attachedToID)
+    XCTAssertNil(notes.attachedToID, "Docs has a subpage, so it can't be a pair's side page")
+    XCTAssertTrue(ws.secondaryTab === docs, "both pages still show")
+  }
+
+  /// An unused New Page is swapped, not pruned as a page left behind; a favorite and an empty pane swap nothing.
+  func testAnUnusedNewPageSwapsAndAFavoriteDoesNot() throws {
+    let docs = page("docs"), notes = page("notes", side: true)
+    actions.setPrimary(docs, in: ws)
+    actions.setSecondary(notes, in: ws)
+    actions.newPage()
+    let new = try XCTUnwrap(ws.primaryTab)
+    XCTAssertFalse(new === docs)
+    XCTAssertTrue(actions.swapPanes(in: ws))
+    XCTAssertTrue(ws.secondaryTab === new && ws.tabs.contains { $0 === new })
+    ws.secondaryTab = nil
+    XCTAssertFalse(actions.canSwapPanes(in: ws))
+    XCTAssertFalse(actions.swapPanes(in: ws))
   }
 }

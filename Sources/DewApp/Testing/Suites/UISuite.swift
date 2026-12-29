@@ -2655,6 +2655,8 @@ final class UISuites: E2ESuiteProvider {
       addSplitOpenStepTests(s)
       // MARK: The side page dragged by its address onto the main card goes to Main (UISidePageAddressDragTests.swift)
       addSidePageAddressDragTests(s)
+      // MARK: A page slid by its address over the other pane's trades places with it (UIPageSlideTests.swift)
+      addPageSlideTests(s)
       // MARK: A click on the split divider keeps the chosen width (UISplitDividerTests.swift)
       addSplitDividerTests(s)
       // MARK: A mouse's Back and Forward side buttons act on the page under the pointer (UIMouseSideButtonTests.swift)

@@ -23,8 +23,8 @@ extension BrowserActions {
     return single && !hasOwnSide && !page.liveState.pendingDeletion && !main.liveState.pendingDeletion
   }
 
-  /// Attaches `page` to main page `main` (a drop on the middle of its row, "Split with" in a row's menu): a main page goes
-  /// to Side first. Another page attached to `main` lets go of it (a loose side page again). With `main` shown, or `page`
+  /// Attaches `page` to main page `main` ("Attach pages", the button between the two pages or in a row's menu): a main page
+  /// goes to Side first. Another page attached to `main` lets go of it (a loose side page again). With `main` shown, or `page`
   /// the page shown (it goes beside `main`, which comes forward), the pair shows at once; anywhere else, `page` leaves the
   /// split screen it showed in. One Undo.
   @discardableResult
@@ -35,7 +35,7 @@ extension BrowserActions {
     let wasShown = workspace.primaryTab === page
     // The loose side page to go back to: not `page`, which Side shows on its way there (`setSecondary`).
     let looseBefore = workspace.liveState.lastLooseSide.flatMap { $0 === page ? nil : $0 }
-    undoablePairing(in: workspace, title: "Paired") {
+    undoablePairing(in: workspace, title: Self.pagesAttachedTitle) {
       suppressingSidePageMemorySync {
         // Its main page first, so the page going to Side isn't the page shown (`mainLetsGo` would pick another).
         if wasShown { setPrimary(main, in: workspace, followsPair: false) }
@@ -71,28 +71,18 @@ extension BrowserActions {
     return true
   }
 
-  /// `side` is no longer attached to a main page (⋯ → Separate): a main page of its own, right under the page it was
-  /// paired with. Shown beside it, the split screen closes, as leaving a pair does.
-  /// One Undo.
+  /// `side` is no longer attached to its main page ("Detach pages"): a loose side page again, in the Side section. Shown beside
+  /// it, both pages stay on screen as they are, and the split screen is the workspace's own. One Undo.
   @discardableResult
   public func detach(_ side: BrowserTab) -> Bool {
     guard let workspace = side.workspace, side.attachedToID != nil else { return false }
-    let main = workspace.attachedMain(of: side)
-    let wasShown = workspace.secondaryTab === side
-    let current = workspace === library.currentWorkspace
-    undoablePairing(in: workspace, title: "Separated") {
+    undoablePairing(in: workspace, title: Self.pagesDetachedTitle) {
       side.attachedToID = nil
-      guard let main else { return }
-      // As a drop right under it: in its folder (or none) and on its side of the hairline, as `dropPages` places one.
-      let slot = DropSlot(tab: main, above: false)
-      TabDropResolver.drop(side, slot: slot, sub: false, actions: self)
-      if side.parent == nil { side.setMembership(slot.membership) }
-      TabDropResolver.settlePin(of: side, at: slot, actions: self)
-      FolderLayout.normalize(workspace)
-      guard wasShown else { return }
+      guard workspace.secondaryTab === side else { return }
+      workspace.liveState.lastLooseSide = side
       workspace.liveState.beforePair = nil
-      if workspace.liveState.focusedOn == .secondary { workspace.liveState.focusedOn = .primary }
-      if current, fx.isSplitScreenOpen { fx.restoreRightPanel(RightPanelShown(showing: false, view: .sideWebView)) }
+      // The split screen on screen is the workspace's own now, so the workspace comes back with it open.
+      if workspace === library.currentWorkspace, isSplitScreenShowingSidePage { sidePageMemory.setOpen(true, for: workspace) }
     }
     return true
   }

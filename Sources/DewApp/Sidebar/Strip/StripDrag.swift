@@ -537,15 +537,12 @@ final class StripDrag {
   /// entering one hands off a strip page drag immediately even inside the near-strip band (2026-12-06).
   static func hitsExternalPageTarget(_ page: BrowserTab, atWindowTopLeft point: CGPoint, app: AppState) -> Bool {
     let frames = app.sidebar.dropFrames
-    if let f = frames.splitScreen, f.contains(point), page.workspace === app.currentWorkspace { return true }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point), page.workspace?.isAgents != true { return true }
     if let f = frames.favorites, f.contains(point), let ws = app.currentWorkspace,
        canDropFavorite(page, in: ws, emptySet: app.library.favorites(for: ws).isEmpty, app: app) { return true }
-    if DragController.otherPaneTakes(page, app: app) {
-      if page.displayInSideView, let f = frames.mainCard, f.contains(point) { return true }
-      if !page.displayInSideView || page.attachedToID != nil, let f = frames.sideCard, f.contains(point) { return true }
-    }
-    if let f = frames.pairCard, f.contains(point), DragController.pairTakes(page, app: app) { return true }
+    if DragController.opensBeside(page, at: point, app: app) { return true }
+    let rootsCount = DragController.activePageDrag(app: app).flatMap { $0.tab === page ? $0.rootsCount : nil } ?? 1
+    if DragController.paneTaking(page, rootsCount: rootsCount, at: point, app: app) != nil { return true }
     return false
   }
 
@@ -1490,12 +1487,12 @@ final class StripDrag {
     armDropCells()
   }
 
-  /// Hover mode's drop area over the page for a page lifted here (a main page, or a side page picked out of its pair), as
-  /// the column's page drag opens it: the split screen's place shows where a drop opens it.
+  /// Hover mode's drop area over the page for a page lifted here, as the column's page drag opens it: the split screen's
+  /// place shows where a drop opens it.
   func openHoverSplit(_ app: AppState) {
     guard !openedHover, let lifted, case .page(let page) = lifted.dragged, !app.rightPanel.showing,
-          page.workspace === app.currentWorkspace, page.workspace?.isAgents != true, !page.pointsAtAgents,
-          !page.displayInSideView || page.attachedToID != nil || lifted.sideHalf else { return }
+          page.workspace === app.currentWorkspace, page.workspace?.isAgents != true, !page.pointsAtAgents
+    else { return }
     openedHover = true
     // Outside an animated transaction, as the page drag writes it (the root's width animation moves it).
     app.rightPanel.showHover = true
@@ -1503,7 +1500,7 @@ final class StripDrag {
   }
 
   /// Applies the column's right-panel finish rule (`DragController.finish`) once on local completion: closes a
-  /// drag-opened hover split, or selects `.sideWebView` when the finished page is in Side (2026-12-07).
+  /// drag-opened hover split, and selects `.sideWebView` when the finished page is in Side (2026-12-07).
   func finishRightPanel(_ app: AppState?, page: BrowserTab?, closingHoverOnly: Bool = false) {
     let hadHover = openedHover
     openedHover = false
@@ -1511,7 +1508,8 @@ final class StripDrag {
     if hadHover, app.rightPanel.showHover {
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
-    } else if !closingHoverOnly, page?.displayInSideView == true {
+    }
+    if !closingHoverOnly, page?.displayInSideView == true {
       if app.rightPanel.sideViewType != .sideWebView { app.rightPanel.sideViewType = .sideWebView }
     }
   }

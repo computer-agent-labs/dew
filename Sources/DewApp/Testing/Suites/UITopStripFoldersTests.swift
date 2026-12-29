@@ -6,7 +6,7 @@ import DewCore
 
 /// The strip at the top's folders and drag (docs/sidebar-placement.md): a dragged pill shows the sidebar's dashed slot
 /// where it lands and lands there; over a folder's middle it goes in, held there the folder's drawer opens; held over a
-/// page's middle the two make a folder (main's rule since 1 Dec: pairing is the page's "Attach to"). The drawer stays open
+/// page's middle the two make a folder. The drawer stays open
 /// as pages are picked in it; a click outside it closes it. Its menus are the sidebar's own, and revealed
 /// from the top edge it looks as it does docked.
 extension UISuites {

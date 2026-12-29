@@ -2132,6 +2132,64 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(effects.splitScreenOpen, true, "b still in Side: open")
   }
 
+  /// With two pages open, one of them let go on the other's card: they swap, in one Undo. A pair stays one, turned round.
+  func testAPageDroppedOnTheOtherPagesCardSwapsTheTwo() {
+    let a = tab("a"); let b = tab("b"); tab("c")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.goToTab(a)
+    actions.toggleTabInSideView(b)
+    let steps = effects.undoStack.count
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: a), actions: actions, toSide: true)
+    XCTAssertTrue(ws.primaryTab === b && ws.secondaryTab === a, "the main page on the side card")
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    XCTAssertEqual(effects.undoStack.count, steps + 1, "one Undo")
+    effects.performUndo()
+    XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === b)
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: b), actions: actions, toSide: false)
+    XCTAssertTrue(ws.primaryTab === b && ws.secondaryTab === a, "the side page on the main card")
+
+    XCTAssertTrue(actions.attach(a, to: b))
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: b), actions: actions, toSide: true)
+    XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === b && ws.attachedSide(of: a) === b, "still kept together")
+  }
+
+  /// A third page let go on a card shows there, whichever section it's in, and the other card keeps its page.
+  func testAThirdPageDroppedOnACardTakesThatCardAlone() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d"); let e = tab("e")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    // Closing the side page as another page is picked isn't this: the page was put there by hand.
+    for closes in [false, true] {
+      actions.preferences.closeSidePageOnNavigation = closes
+      for (page, toSide) in [(c, true), (d, false), (e, true)] {
+        for side in [b, e] where !side.displayInSideView { actions.toggleTabInSideView(side) }
+        if d.displayInSideView { actions.toggleTabInSideView(d) }
+        if c.displayInSideView { actions.toggleTabInSideView(c) }
+        actions.goToTab(a)
+        actions.goToTab(b)
+        XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === b)
+        TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: page), actions: actions, toSide: toSide)
+        XCTAssertTrue(ws.primaryTab === (toSide ? a : page), "\(page.title ?? "") to \(toSide ? "Side" : "Main"): Main")
+        XCTAssertTrue(ws.secondaryTab === (toSide ? page : b), "\(page.title ?? "") to \(toSide ? "Side" : "Main"): Side")
+        XCTAssertEqual(effects.splitScreenOpen, true)
+      }
+    }
+  }
+
+  /// A third page let go beside a page kept with another: it shows there, and the two are still kept together. Undo brings
+  /// the other back.
+  func testAPageDroppedBesideAKeptPairLeavesThePairKept() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.attach(b, to: a)
+    actions.goToTab(a)
+    XCTAssertTrue(ws.secondaryTab === b)
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: c), actions: actions, toSide: true)
+    XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === c)
+    XCTAssertTrue(ws.attachedSide(of: a) === b)
+    effects.performUndo()
+    XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === b)
+  }
+
   /// Several pages dropped on Side Page in one go: every one
   /// goes, in one Undo.
   func testSeveralPagesDroppedOnSidePageAllGoThere() {
@@ -2501,6 +2559,34 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertFalse(b.displayInSideView)
     XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView),
                    "Side delivery from hover preview records closed panel for Undo")
+  }
+
+  /// The only side page dragged to Main while the split screen is up only for the drag (closed before it): Undo puts
+  /// the page back in Side and leaves the split screen closed, dropped between rows or on a page's row.
+  func testUndoOfSidePageDroppedInMainFromHoverPreviewLeavesTheSplitScreenClosed() {
+    let a = tab("a"); let b = tab("b")
+    let s = tab("s"); s.displayInSideView = true
+    actions.setPrimary(a, in: ws)
+    actions.setSecondary(s, in: ws)
+    for onPage in [false, true] {
+      effects.setSplitScreen(open: true)
+      effects.isRightPanelHoverPreview = true
+      let drag = TabDragSession(draggingTab: s)
+      if onPage {
+        _ = TabDropResolver.dropOnPage(b, session: drag, actions: actions)
+      } else {
+        drag.updateVertical(over: b, fractionY: 0.8)
+        drag.updateHorizontal(fractionX: 0.1)
+        TabDropResolver.dropOnList(drag, actions: actions)
+      }
+      XCTAssertFalse(s.displayInSideView, "on a page: \(onPage)")
+      // The drag ends: its split screen goes.
+      effects.isRightPanelHoverPreview = false
+      effects.setSplitScreen(open: false)
+      effects.performUndo()
+      XCTAssertTrue(s.displayInSideView && ws.secondaryTab === s, "on a page: \(onPage)")
+      XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView), "on a page: \(onPage)")
+    }
   }
 
   /// Lifting paired Side half P while fresh active New Page N is selected ([P, N]) and dropping level

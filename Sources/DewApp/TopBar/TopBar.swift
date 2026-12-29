@@ -848,6 +848,59 @@ final class TopBar: NSView, WindowMoveHolding {
     CGRect(x: x, y: -40, width: max(0, view.bounds.width + 40 - x), height: view.bounds.height + 80)
   }
 
+  // MARK: The rows of two pages traded by hand (`PageSlide`)
+
+  /// A page's row and its cut at its card's edges (the row's own coordinates).
+  private struct Row { var frame = CGRect.zero, clip = CGRect.null }
+  /// Each pane's row where the bar's geometry has it.
+  private var restingRows: [PageSlide.Place: Row] = [:]
+  /// The size each page's row has while its card is slid: its own pane's, or the other's.
+  private var slideSizes: [PageSlide.Place: PageSlide.Place] = [:]
+
+  /// The row of the page at `place`: with its card slid to the other pane's place, that pane's row's size and cut.
+  private func slidRow(_ place: PageSlide.Place) -> Row {
+    let own = restingRows[place] ?? Row()
+    guard let size = slideSizes[place], size != place, let there = restingRows[size] else { return own }
+    return Row(frame: CGRect(origin: own.frame.origin, size: there.frame.size), clip: there.clip)
+  }
+
+  /// The two pages' rows as the bar shows them over their cards, and their places in `view`. Nil when one has none there
+  /// (the address in the sidebar, the bar hidden).
+  func slideRows(in view: NSView) -> (main: (view: NSView, rect: CGRect), side: (view: NSView, rect: CGRect))? {
+    guard let sidePill, !mainPill.inSidebar, mainPill.tab != nil, sidePill.tab != nil, !mainPill.isHidden, !sidePill.isHidden,
+          geometry?.showsTopBarMainSegment == true, !needsLayout else { return nil }
+    return ((mainPill, view.convert(mainPill.bounds, from: mainPill)), (sidePill, view.convert(sidePill.bounds, from: sidePill)))
+  }
+
+  /// The row the bar shows over the card at `place`, if it has one there: its title, and an agent's page's two buttons.
+  func paneRow(_ place: PageSlide.Place) -> [NSView] {
+    let pill = place == .main ? (mainPill.inSidebar || geometry?.showsTopBarMainSegment != true ? nil : mainPill) : sidePill
+    guard let pill, pill.tab != nil else { return [] }
+    let row: [NSView?] = place == .main ? [pill] : [pill, chatPages, chatPageInMain]
+    return row.compactMap { $0 }.filter { !$0.isHiddenOrHasHiddenAncestor }
+  }
+
+  /// What of the bar stays put while its pages' rows slide: the buttons at its end, and with no sidebar docked beside the
+  /// cards, the left segment's, on the main card's band.
+  var slideStays: [NSView] {
+    ([rightCluster] + (geometry?.input.sidebarVisible == false ? [leftSegment] : [])).filter { !$0.isHiddenOrHasHiddenAncestor }
+  }
+
+  /// The row of the page at `place` takes the size of the row at `size` as its card slides there.
+  func slideRow(_ place: PageSlide.Place, to size: PageSlide.Place, motion: Animation?) {
+    slideSizes[place] = size
+    layoutMotion = motion
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = nil
+  }
+
+  /// The slide is over: the rows are their panes' again, in the next layout.
+  func endSlide() {
+    slideSizes = [:]
+    needsLayout = true
+  }
+
   private func put(_ view: NSView, _ frame: CGRect) {
     let moves = view.frame != frame
     LayerMotion.set(view, frame: frame, animation: layoutMotion)
@@ -2127,7 +2180,9 @@ final class TopBar: NSView, WindowMoveHolding {
         // From its card's left edge (the side card's, past the handle) to its end.
         let cardEdge = sideMinX - pillFrame.minX
         let clip = CGRect(x: cardEdge, y: -clipVertical, width: max(0, pillFrame.width - cardEdge), height: rowHeight + 2 * clipVertical)
-        if !(sideArriving && wipes) { sidePill.rowClip = clip }
+        restingRows[.side] = Row(frame: pillFrame, clip: clip)
+        let row = slidRow(.side)
+        if !(sideArriving && wipes) { sidePill.rowClip = row.clip }
         sidePill.ink = sideInk
         Self.look(sidePill, sideLook)
         if sideArriving {
@@ -2142,7 +2197,7 @@ final class TopBar: NSView, WindowMoveHolding {
             sidePill.layoutSubtreeIfNeeded()
           }
         } else {
-          put(sidePill, pillFrame)
+          put(sidePill, row.frame)
         }
       }
     } else {
@@ -2167,9 +2222,12 @@ final class TopBar: NSView, WindowMoveHolding {
       let rowEnd = split ? mainMaxX
         : (lightsOnly && stripHoldsButtons ? mainMaxX : max(right, mainMaxX))
       let vertical = clipVertical
-      mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
       // Clamp mainPill width to available clipped band room so the trailing puzzle is never right-clipped via rowClip.
-      put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
+      restingRows[.main] = Row(frame: CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight),
+                               clip: CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical))
+      let row = slidRow(.main)
+      mainPill.rowClip = row.clip
+      put(mainPill, row.frame)
     }
   }
 }

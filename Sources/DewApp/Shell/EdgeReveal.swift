@@ -532,7 +532,7 @@ extension AppState {
   /// hover events, nor a page under its own card (`PageCards`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
-      || pointerOnHintCard || pointerOnStripDrawer || edgeReveal?.stoplightIsland?.isOpen == true
+      || pointerOnHintCard || pointerOnStripDrawer || pointerOnPairButton || edgeReveal?.stoplightIsland?.isOpen == true
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
       // "Send to Agent" picking: Dew's overlay takes the pointer, and the page mustn't hover under it (`ShellExtras.isPicking`).
       runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id) || AppExtras.shell?.isPicking(tab.id, app: self) == true)

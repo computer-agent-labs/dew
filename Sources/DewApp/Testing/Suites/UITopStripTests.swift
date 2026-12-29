@@ -1330,20 +1330,19 @@ extension UISuites {
       let height = content.bounds.height
       let width = content.bounds.width
 
-      // 1. D71 + D69 + T2: lifting b locally on top strip IMMEDIATELY shows Attach-to (pairCard) + Side Page (splitScreen);
-      // dragging only 18 pt below strip (< 40 pt intoPageDistance) hands off immediately, and dragging back onto strip
-      // reclaims cleanly without duplicate commit.
+      // 1. D69 + T2: lifting b locally on the top strip has the page area take it at once (splitScreen); dragged 36 pt
+      // below the strip (< 40 pt intoPageDistance, past the area's 24 pt edge) it's handed off at once, and dragged back
+      // onto the strip it's the strip's again, without a duplicate commit.
       let bPill0 = try ctx.unwrap(pill(b.id), "b pill")
       let sTop = try ctx.unwrap(stripFrame(), "top strip")
-      let nearY = sTop.minY - 18  // 18 pt below top strip: inside 8..40 pt near-strip band!
+      let nearY = sTop.minY - 36
       let attachDrag = await E2EDragGesture.begin(at: NSPoint(x: bPill0.minX + 16, y: bPill0.midY), in: w)
       await attachDrag.move(to: NSPoint(x: bPill0.minX + 28, y: bPill0.midY), duration: 0.1)
-      try await ctx.waitUntil("D71: pairCard and splitScreen appear immediately before handoff", timeout: 3) {
-        app.sidebar.dropFrames.pairCard != nil && app.sidebar.dropFrames.splitScreen != nil && !app.sidebar.isDragging
+      try await ctx.waitUntil("splitScreen appears immediately before handoff", timeout: 3) {
+        app.sidebar.dropFrames.splitScreen != nil && !app.sidebar.isDragging
       }
-      let pairRect = try ctx.unwrap(app.sidebar.dropFrames.pairCard, "pairCard")
       let sideRect = try ctx.unwrap(app.sidebar.dropFrames.splitScreen, "splitScreen")
-      // First touch hover Side card in near-strip band, then return to strip (T2 reclaim), then move to Attach-to.
+      // First touch hover Side card in near-strip band, then return to strip (T2 reclaim), then drop beside a.
       await attachDrag.move(to: NSPoint(x: sideRect.midX, y: nearY), duration: 0.25)
       try await ctx.waitUntil("D69: near-strip Side card hands off and lights", timeout: 3) {
         app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
@@ -1352,41 +1351,37 @@ extension UISuites {
       try await ctx.waitUntil("T2: returning to strip reclaims ownership cleanly", timeout: 3) {
         !app.sidebar.isDragging && app.dragController.strip?.row.drag.isDragging == true
       }
-      // Now drop onto Attach-to in the near-strip band (left of Side card).
-      let pairX = (pairRect.minX + sideRect.minX) / 2
-      await attachDrag.move(to: NSPoint(x: pairX, y: nearY), duration: 0.25)
-      try await ctx.waitUntil("D71: Attach-to hands off in near-strip band and lights", timeout: 3) {
-        app.sidebar.tabDrag?.hoveredTarget == .pairWithMain
+      await attachDrag.move(to: NSPoint(x: sideRect.midX, y: nearY), duration: 0.25)
+      try await ctx.waitUntil("handed off again in the near-strip band", timeout: 3) {
+        app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
       }
       await attachDrag.release()
-      try await ctx.waitUntil("D71: b attached to a", timeout: 3) { ws.attachedSide(of: a) === b }
+      try await ctx.waitUntil("b beside a, on its own", timeout: 3) { ws.secondaryTab === b && b.attachedToID == nil }
+      ctx.expect(app.actions.attach(b, to: a), "b kept together with a")
       try await self.sidebarAtRest(ctx, in: w)
       try await ctx.waitUntilSteady("c pill", timeout: 3) { pill(c.id) }
 
-      // Replace b with c on Attach-to, then Undo restores b (D71).
-      let cPill = try ctx.unwrap(pill(c.id), "c pill for pair replacement")
+      // c let go on the side page's card shows there, then Undo brings b back.
+      let cPill = try ctx.unwrap(pill(c.id), "c pill for the side card")
       let replaceDrag = await E2EDragGesture.begin(at: NSPoint(x: cPill.minX + 16, y: cPill.midY), in: w)
       await replaceDrag.move(to: NSPoint(x: cPill.minX + 28, y: cPill.midY), duration: 0.1)
-      try await ctx.waitUntil("D71: pairCard appears with split open", timeout: 3) { app.sidebar.dropFrames.pairCard != nil }
-      let openPair = try ctx.unwrap(app.sidebar.dropFrames.pairCard, "open pairCard")
-      await replaceDrag.move(to: NSPoint(x: openPair.midX, y: nearY), duration: 0.25)
-      try await ctx.waitUntil("D71: pairCard lights for replacement", timeout: 3) { app.sidebar.tabDrag?.hoveredTarget == .pairWithMain }
+      try await ctx.waitUntil("sideCard appears with split open", timeout: 3) { app.sidebar.dropFrames.sideCard != nil }
+      let openSide = try ctx.unwrap(app.sidebar.dropFrames.sideCard, "open sideCard")
+      await replaceDrag.move(to: NSPoint(x: openSide.midX, y: nearY), duration: 0.25)
+      try await ctx.waitUntil("sideCard lights for c", timeout: 3) { app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true) }
       await replaceDrag.release()
-      try await ctx.waitUntil("D71: c replaced b as a's partner, b became loose", timeout: 3) {
-        ws.attachedSide(of: a) === c && b.attachedToID == nil
-      }
+      try await ctx.waitUntil("c beside a, b still kept with it", timeout: 3) { ws.secondaryTab === c && ws.attachedSide(of: a) === b }
       app.undo()
-      try await ctx.waitUntil("D71: undo restored b attached to a", timeout: 3) { ws.attachedSide(of: a) === b && c.attachedToID == nil }
-      // Move b from paired to loose Side so we can test D70 (Side -> Main card in near-strip band closes last-Side split).
+      try await ctx.waitUntil("undo: b beside a again", timeout: 3) { ws.secondaryTab === b && ws.attachedSide(of: a) === b && !c.displayInSideView }
+      // Move b from paired to loose Side so we can test D70 (the side page let go on the main card trades places with it).
       app.actions.detach(b)
-      app.actions.toggleTabInSideView(b)
       try await ctx.waitUntil("b is loose Side page", timeout: 3) {
         b.displayInSideView && b.attachedToID == nil && app.rightPanel.showing && pill(b.id) != nil
       }
       try await self.sidebarAtRest(ctx, in: w)
       try await ctx.waitUntilSteady("b Side pill", timeout: 3) { pill(b.id) }
 
-      // 2. D70: loose Side page dragged 18 pt below strip onto Main card moves to Main and closes split.
+      // 2. D70: loose Side page dragged 36 pt below strip onto Main card trades places with the page there; one Undo.
       let bSidePill = try ctx.unwrap(pill(b.id), "b Side pill")
       let toMainDrag = await E2EDragGesture.begin(at: NSPoint(x: bSidePill.minX + 16, y: bSidePill.midY), in: w)
       await toMainDrag.move(to: NSPoint(x: bSidePill.minX + 28, y: bSidePill.midY), duration: 0.1)
@@ -1397,9 +1392,15 @@ extension UISuites {
         app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: false)
       }
       await toMainDrag.release()
-      try await ctx.waitUntil("D70: b returned to Main and last-Side split closed", timeout: 3) {
-        !b.displayInSideView && !app.rightPanel.showing
+      try await ctx.waitUntil("D70: a and b traded places, the split still open", timeout: 3) {
+        ws.primaryTab === b && !b.displayInSideView && ws.secondaryTab === a && a.displayInSideView && app.rightPanel.showing
       }
+      app.undo()
+      try await ctx.waitUntil("D70: undo: b beside a again", timeout: 3) {
+        ws.primaryTab === a && !a.displayInSideView && ws.secondaryTab === b && b.displayInSideView
+      }
+      app.actions.toggleTabInSideView(b)
+      app.rightPanel.showing = false
       app.actions.goToTab(a)
       try await self.sidebarAtRest(ctx, in: w)
       try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
@@ -2006,7 +2007,7 @@ extension UISuites {
       try await self.sidebarAtRest(ctx, in: w)
 
       // 8. M7 + D69/D71: with a folder drawer open, moving into the 40 pt margin immediately beside the drawer
-      // over the visible pairCard hands off immediately and attaches.
+      // over the page area hands off immediately, and the page opens beside.
       app.actions.goToTab(a)
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
@@ -2015,41 +2016,34 @@ extension UISuites {
       let fPillOpen = try ctx.unwrap(pill(folder.id), "folder pill to open drawer")
       await E2EInput.click(at: NSPoint(x: fPillOpen.midX, y: fPillOpen.midY), in: w)
       try await ctx.waitUntil("M7: folder drawer opened", timeout: 3) { frame("strip.drawer") != nil }
-      let dPillM7 = try ctx.unwrap(pill(d.id), "d pill for drawer-margin pairCard")
+      let dPillM7 = try ctx.unwrap(pill(d.id), "d pill for the drawer margin")
       let marginDrag = await E2EDragGesture.begin(at: NSPoint(x: dPillM7.midX, y: dPillM7.midY), in: w)
       await marginDrag.move(to: NSPoint(x: dPillM7.midX + 14, y: dPillM7.midY), duration: 0.1)
-      try await ctx.waitUntil("M7: pairCard visible while drawer open", timeout: 3) {
-        app.sidebar.dropFrames.pairCard != nil
+      try await ctx.waitUntil("M7: the page area takes pages while the drawer is open", timeout: 3) {
+        app.sidebar.dropFrames.splitScreen != nil
       }
       // Wait for strip drop cells (favorites/pin) to finish shifting the folder pill and drawer before reading live drawerWin.
       try await self.sidebarAtRest(ctx, in: w)
       try await ctx.waitUntilSteady("strip.drawer", timeout: 3) { frame("strip.drawer") }
       let drawerWin = try ctx.unwrap(frame("strip.drawer"), "live open drawer frame after lift")
-      let pairRectM7 = try ctx.unwrap(app.sidebar.dropFrames.pairCard, "pairCard M7")
-      let sideRectM7 = app.sidebar.dropFrames.splitScreen
-      // Pick a point inside the old 40 pt besideDrawer band (18 pt past drawer's live edge, level with drawer) inside pairCard.
+      // The area, in from its edges by the 24 pt a page passes over first.
+      let areaM7 = try ctx.unwrap(app.sidebar.dropFrames.splitScreen, "page area M7").insetBy(dx: 28, dy: 28)
+      // Pick a point inside the old 40 pt besideDrawer band (18 pt past drawer's live edge, level with drawer).
       let rightCandidate = drawerWin.maxX + 18
-      let leftCandidate = drawerWin.minX - 18
-      let rightFits = rightCandidate >= pairRectM7.minX + 4 && rightCandidate <= (sideRectM7?.minX ?? pairRectM7.maxX) - 4
-      let marginX = rightFits ? rightCandidate : max(pairRectM7.minX + 8, leftCandidate)
-      let pairTopAppKit = height - pairRectM7.minY
-      let pairBottomAppKit = height - pairRectM7.maxY
-      let marginY = min(min(drawerWin.maxY - 6, pairTopAppKit - 8), max(drawerWin.minY + 6, pairBottomAppKit + 8))
+      let marginX = rightCandidate <= areaM7.maxX ? max(rightCandidate, areaM7.minX) : max(areaM7.minX, drawerWin.minX - 18)
+      let marginY = min(min(drawerWin.maxY - 6, height - areaM7.minY), max(drawerWin.minY + 6, height - areaM7.maxY))
       await marginDrag.move(to: NSPoint(x: marginX, y: marginY), duration: 0.25)
-      let litPair: Bool
       do {
-        try await ctx.waitUntil("M7: uncovered pairCard inside drawer 40 pt margin hands off and lights", timeout: 3) {
-          app.sidebar.tabDrag?.hoveredTarget == .pairWithMain
+        try await ctx.waitUntil("M7: the uncovered page area inside the drawer's 40 pt margin hands off", timeout: 3) {
+          app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
         }
-        litPair = true
       } catch {
         await marginDrag.release()
         throw error
       }
-      ctx.expect(litPair, "M7: pairCard lit inside drawer margin")
       await marginDrag.release()
-      try await ctx.waitUntil("M7: d attached to a from drawer margin", timeout: 3) { ws.attachedSide(of: a) === d }
-      app.actions.detach(d)
+      try await ctx.waitUntil("M7: d beside a from the drawer margin", timeout: 3) { ws.secondaryTab === d && d.displayInSideView }
+      app.actions.toggleTabInSideView(d)
       app.rightPanel.showing = false
       app.sidebar.stripDropDown = nil
       try await ctx.waitUntil("M7: drawer closed", timeout: 3) { frame("strip.drawer") == nil }
@@ -2112,8 +2106,8 @@ extension UISuites {
       app.sidebar.stripDropDown = nil
     }
 
-    // Frozen multi-root selection keeps Attach to and empty Favorites
-    // rejected after live selection shrinks; uncovered card 6 pt above a docked bottom strip wins over the 8 pt strip
+    // Frozen multi-root selection keeps empty Favorites
+    // rejected after live selection shrinks; the uncovered card just above a docked bottom strip wins over the 8 pt strip
     // return slop; workspace switch and layout switch mid-handoff finish both controllers with no mini-window tear-out.
     s.test("sidebar at the top and bottom: Round 3 — frozen selection eligibility, bottom 6 pt card edge, and mid-handoff workspace/layout cancel",
            timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
@@ -2159,7 +2153,7 @@ extension UISuites {
       try await ctx.waitUntilSteady("b pill", timeout: 3) { pill(b.id) }
 
       // 1. Bug 5 + M5 + D55 + D71: lift 2-root selection [b, c], then shrink live selection to [b] while strip owns
-      // the drag. Neither Attach to nor the empty Favorites well may appear or accept b.
+      // the drag. The empty Favorites well may neither appear nor accept b.
       let stripDrag = try ctx.unwrap(app.dragController.strip?.row.drag, "strip drag")
       ws.liveState.selection = [b, c]
       let bPill = try ctx.unwrap(pill(b.id), "b pill for frozen multi-root")
@@ -2173,8 +2167,6 @@ extension UISuites {
       // Shrink live selection after pickup.
       ws.liveState.selection = [b]
       try await self.sidebarAtRest(ctx, in: w)
-      ctx.expect(!DragController.pairTakes(b, app: app), "Bug 5/D71: Attach to stays ineligible for 2-root pickup after selection shrinks")
-      ctx.expect(app.sidebar.dropFrames.pairCard == nil, "Bug 5/D71: pairCard stays hidden for 2-root pickup")
       ctx.expect(!StripDrag.canDropFavorite(b, in: ws, emptySet: true, app: app),
                  "Bug 5/D55: empty Favorites well stays ineligible for 2-root pickup")
       ctx.expect(frame("strip.favorites.cell") == nil, "Bug 5/D55: empty Favorites drop cell stays hidden")
@@ -2187,8 +2179,8 @@ extension UISuites {
       ws.liveState.selection = []
       try await self.sidebarAtRest(ctx, in: w)
 
-      // 2. M7 + D69 + D70 + T2: on docked bottom strip (4 pt card gap), an eligible open Side card at 2 pt inside its
-      // bottom edge (6 pt above the strip, inside the old 8 pt slop band) must hand off and commit.
+      // 2. M7 + D69 + D70 + T2: on docked bottom strip (4 pt card gap), an eligible open Side card takes the page a
+      // little in from its bottom edge (28 pt: a pass along the strip lights nothing), hands off and commits.
       app.sidebarPlacement = .bottom
       app.actions.sendPagesAcross([e], toSide: true)
       app.actions.goToTab(a)
@@ -2210,14 +2202,14 @@ extension UISuites {
       }
       let sideCard = try ctx.unwrap(app.sidebar.dropFrames.sideCard, "sideCard frame")
       let stripTopLeftMinY = height - bottomStripFrame.maxY
-      let cardEdgeTopLeftY = sideCard.maxY - 2
+      let cardEdgeTopLeftY = sideCard.maxY - 28
       let distanceFromStrip = stripTopLeftMinY - cardEdgeTopLeftY
-      try ctx.require(distanceFromStrip > 0 && distanceFromStrip <= max(StripDrag.backOnStripSlop, ShellGeometry.stripCardGap + 2.5),
-                      "M7: card edge point is \(distanceFromStrip) pt above bottom strip (gap \(ShellGeometry.stripCardGap) pt + 2 pt inside card)")
+      try ctx.require(distanceFromStrip > StripDrag.backOnStripSlop && distanceFromStrip <= ShellGeometry.stripCardGap + 28.5,
+                      "M7: the point is \(distanceFromStrip) pt above bottom strip (gap \(ShellGeometry.stripCardGap) pt + 28 pt inside card)")
       let cardEdgeWin = NSPoint(x: sideCard.midX, y: height - cardEdgeTopLeftY)
       await botDrag.move(to: cardEdgeWin, duration: 0.25)
       do {
-        try await ctx.waitUntil("M7/D69: uncovered sideCard 6 pt above bottom strip hands off and lights", timeout: 3) {
+        try await ctx.waitUntil("M7/D69: uncovered sideCard just above bottom strip hands off and lights", timeout: 3) {
           bottomStripDrag.handedOff && app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
         }
       } catch {
@@ -2225,7 +2217,7 @@ extension UISuites {
         throw error
       }
       await botDrag.release()
-      try await ctx.waitUntil("M7/D69: b moved to Side from 6 pt bottom card edge", timeout: 3) {
+      try await ctx.waitUntil("M7/D69: b moved to Side from the card's bottom", timeout: 3) {
         b.displayInSideView && !app.sidebar.isDragging && !bottomStripDrag.showsDropAreas
       }
       app.actions.sendPagesAcross([b, e], toSide: false)
@@ -2477,12 +2469,12 @@ extension UISuites {
     }
 
     // 1) R5: fresh window created in left layout then switched to bottom strip, and fresh window born directly in
-    //    bottom strip — the VERY FIRST drag (before any shared drag) registers Side/Main/Attach cards immediately and
-    //    commits at 6 pt above the strip.
+    //    bottom strip — the VERY FIRST drag (before any shared drag) registers the Side and Main cards immediately and
+    //    commits just above the strip.
     // 2) M5 controlled clock: driving the real title->empty-Side tracking decision with a controlled monotonic clock at
     //    249 ms (stays unarmed, release keeps Main) vs 250 ms (arms immediately on first entry, release moves to Side
     //    and closes hover, Undo returns to Main with panel closed).
-    s.test("sidebar at the top and bottom: Round 6 — fresh-window first strip drag hits pane/Attach cards (R5) and controlled-clock M5 at 249/250 ms",
+    s.test("sidebar at the top and bottom: Round 6 — fresh-window first strip drag hits the pane cards (R5) and controlled-clock M5 at 249/250 ms",
            timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", [])], folder: [])
       let (app, w, ws) = (t.app, t.w, t.workspace)
@@ -2507,7 +2499,7 @@ extension UISuites {
       }
 
       // 1a. R5: fresh window created in `.left`, switched to `.bottom` with Side open — FIRST EVER drag hits sideCard
-      // at 6 pt above the strip (no prior shared drag).
+      // just above the strip (no prior shared drag).
       let m1 = try ctx.unwrap(app.actions.createTab(in: r5WS1, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "r5WS1 m1")
       let m2 = try ctx.unwrap(app.actions.createTab(in: r5WS1, url: try ctx.fixture("/nav/b.html"), switchToTab: false), "r5WS1 m2")
       let s1 = try ctx.unwrap(app.actions.createTab(in: r5WS1, url: try ctx.fixture("/nav/c.html"), switchToTab: false), "r5WS1 s1")
@@ -2542,8 +2534,8 @@ extension UISuites {
         win1.sidebar.dropFrames.sideCard != nil && !win1.sidebar.isDragging
       }
       let sideCard1 = try ctx.unwrap(win1.sidebar.dropFrames.sideCard, "win1 sideCard")
-      await g1.move(to: NSPoint(x: sideCard1.midX, y: h1 - (sideCard1.maxY - 2)), duration: 0.2)
-      try await ctx.waitUntil("R5 win1: 6 pt above bottom strip hands off to sideCard", timeout: 3) {
+      await g1.move(to: NSPoint(x: sideCard1.midX, y: h1 - (sideCard1.maxY - 28)), duration: 0.2)
+      try await ctx.waitUntil("R5 win1: just above bottom strip hands off to sideCard", timeout: 3) {
         win1.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
       }
       await g1.release()
@@ -2554,7 +2546,7 @@ extension UISuites {
       freshWin1 = nil
       try await ctx.waitUntil("R5 win1 closed", timeout: 3) { !w1.isVisible }
 
-      // 1b. R5: fresh window born DIRECTLY in `.bottom` — FIRST EVER drag registers Attach (`pairCard`) immediately
+      // 1b. R5: fresh window born DIRECTLY in `.bottom` — FIRST EVER drag has the page area take it (`splitScreen`) immediately
       // with Side closed, and then registers `mainCard` immediately with Side open.
       let n1 = try ctx.unwrap(app.actions.createTab(in: r5WS2, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "r5WS2 n1")
       let n2 = try ctx.unwrap(app.actions.createTab(in: r5WS2, url: try ctx.fixture("/nav/b.html"), switchToTab: false), "r5WS2 n2")
@@ -2579,22 +2571,20 @@ extension UISuites {
       let n2Pill = try ctx.unwrap(E2EViewFrames.frame("strip.pill.\(n2.id.uuidString)", in: w2), "n2 pill in fresh win2")
       let g2 = await E2EDragGesture.begin(at: NSPoint(x: n2Pill.midX, y: n2Pill.midY), in: w2)
       await g2.move(to: NSPoint(x: n2Pill.midX + 14, y: n2Pill.midY), duration: 0.1)
-      try await ctx.waitUntil("R5 win2: FIRST strip lift in fresh bottom window immediately registers pairCard", timeout: 3) {
-        win2.sidebar.dropFrames.pairCard != nil && !win2.sidebar.isDragging
+      try await ctx.waitUntil("R5 win2: FIRST strip lift in fresh bottom window immediately registers the page area", timeout: 3) {
+        win2.sidebar.dropFrames.splitScreen != nil && !win2.sidebar.isDragging
       }
-      let pairCard2 = try ctx.unwrap(win2.sidebar.dropFrames.pairCard, "win2 pairCard")
-      let sideHover2 = try ctx.unwrap(win2.sidebar.dropFrames.splitScreen, "win2 hover splitScreen")
-      let pairX2 = (pairCard2.minX + sideHover2.minX) / 2
-      await g2.move(to: NSPoint(x: pairX2, y: h2 - (pairCard2.maxY - 2)), duration: 0.2)
-      try await ctx.waitUntil("R5 win2: 6 pt above bottom strip hands off to pairCard", timeout: 3) {
-        win2.sidebar.tabDrag?.hoveredTarget == .pairWithMain
+      let area2 = try ctx.unwrap(win2.sidebar.dropFrames.splitScreen, "win2 page area")
+      await g2.move(to: NSPoint(x: area2.midX, y: h2 - (area2.maxY - 28)), duration: 0.2)
+      try await ctx.waitUntil("R5 win2: just above the bottom strip hands off to the page area", timeout: 3) {
+        win2.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
       }
       await g2.release()
-      try await ctx.waitUntil("R5 win2: first drag attached n2 to n1", timeout: 3) {
-        r5WS2.attachedSide(of: n1) === n2 && !win2.sidebar.isDragging
+      try await ctx.waitUntil("R5 win2: first drag opened n2 beside n1", timeout: 3) {
+        r5WS2.secondaryTab === n2 && !win2.sidebar.isDragging
       }
       // Also check open Main card (`mainCard`) for a loose Side pill on win2.
-      win2.actions.detach(n2)
+      win2.actions.toggleTabInSideView(n2)
       win2.actions.goToTab(ns1)
       win2.rightPanel.sideViewType = .sideWebView
       win2.rightPanel.showing = true
@@ -2612,8 +2602,8 @@ extension UISuites {
         win2.sidebar.dropFrames.mainCard != nil && !win2.sidebar.isDragging
       }
       let mainCard2 = try ctx.unwrap(win2.sidebar.dropFrames.mainCard, "win2 mainCard")
-      await g3.move(to: NSPoint(x: mainCard2.midX, y: h2 - (mainCard2.maxY - 2)), duration: 0.2)
-      try await ctx.waitUntil("R5 win2: 6 pt above bottom strip hands off to mainCard", timeout: 3) {
+      await g3.move(to: NSPoint(x: mainCard2.midX, y: h2 - (mainCard2.maxY - 28)), duration: 0.2)
+      try await ctx.waitUntil("R5 win2: just above bottom strip hands off to mainCard", timeout: 3) {
         win2.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: false)
       }
       await g3.release()

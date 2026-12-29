@@ -4,9 +4,8 @@
 import AppKit
 import DewCore
 
-/// Pages paired with main pages (`BrowserActions.attach`): a page held on the middle of a main
-/// page's row, from Main too, joins it as its side page; then it shows beside that page only, and Side is empty for a
-/// page without one.
+/// Pages kept together (`BrowserActions.attach`): a page beside another joins it with the button between them; then it
+/// shows beside that page only, and Side is empty for a page without one.
 extension UISuites {
   func addAttachSideTests(_ s: E2ESuite) {
     // A reported run: a side page opened on M1 and its split screen closed; a pair opens it; M2, without one,
@@ -61,7 +60,7 @@ extension UISuites {
       try await ctx.waitUntil("opened by hand: X", timeout: 3) { app.effects.isSplitScreenOpen && ws.secondaryTab === x }
     }
 
-    s.test("drag: a page dropped on Attach to over the main page pairs with it and shows only beside it",
+    s.test("drag: a page opened beside another and kept with it shows only beside it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -75,23 +74,24 @@ extension UISuites {
       try await ctx.waitUntil("A loaded", timeout: 10) { a.liveState.displayedLoadProgress >= 1 }
       await ctx.sleep(0.3)
 
-      // S, a main page, picked up with A shown: "Attach to A" over the main card (a page held on a row makes a
-      // folder), no trip to Side first.
+      // S, a main page, let go beside A, then kept with it by the button under the handle between the two.
       let src = try ctx.unwrap(await ctx.rowFrame(d, t["S"]), "row S")
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-      try await ctx.waitUntil("Attach to and Side Page shown", timeout: 3) {
-        app.sidebar.dropFrames.pairCard != nil && app.sidebar.dropFrames.splitScreen != nil
-      }
-      // The part of the main card left of the side drop area (top-left window coordinates in the frames).
-      let pair = try ctx.unwrap(app.sidebar.dropFrames.pairCard, "Attach to")
-      let sideArea = try ctx.unwrap(app.sidebar.dropFrames.splitScreen, "Side Page")
+      try await ctx.waitUntil("the page area takes it", timeout: 3) { app.sidebar.dropFrames.splitScreen != nil }
+      let area = try ctx.unwrap(app.sidebar.dropFrames.splitScreen, "the page area")
       let height = try ctx.unwrap(w.contentView, "content").bounds.height
-      await g.move(to: NSPoint(x: (pair.minX + sideArea.minX) / 2, y: height - pair.midY), duration: 0.4)
-      try await ctx.waitUntil("Attach to lit", timeout: 3) { app.sidebar.tabDrag?.hoveredTarget == .pairWithMain }
-      ctx.capture(w, "attach-hover")
+      await g.move(to: NSPoint(x: area.midX, y: height - area.midY), duration: 0.4)
+      try await ctx.waitUntil("room for S beside A", timeout: 3) { app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true) }
+      ctx.capture(w, "beside-hover")
       await g.release()
+      try await ctx.waitUntil("S beside A, on its own", timeout: 3) { a.workspace?.secondaryTab === side && side.attachedToID == nil }
+      let split = try ctx.unwrap(w.contentView.flatMap { Self.find(SplitHandle.self, in: $0) }, "the handle")
+      await ctx.sleep(0.5)
+      await E2EInput.hover(to: split.convert(NSPoint(x: split.bounds.midX, y: split.bounds.midY), to: nil), in: w)
+      let keep = try await ctx.waitUntilSteady("Attach pages, under the handle", timeout: 3) { UIAnchors.frame("split.attachPages", in: w) }
+      await E2EInput.click(at: NSPoint(x: keep.midX, y: keep.midY), in: w)
       try await ctx.waitUntil("S attached to A", timeout: 3) { a.workspace?.attachedSide(of: a) === side }
       ctx.expect(side.displayInSideView, "S is A's side page")
       try await ctx.waitUntil("S drawn in A's row, in neither list", timeout: 3) { d.e2eSidebarRowFrame(tabID: t["S"]) == nil }

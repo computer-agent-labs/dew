@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>Harbor at night</title><meta name="theme-color" content="#fdf1ef">
+<style>body{margin:0;font:16px/1.6 -apple-system,sans-serif;color:#2b1d1a;background:#fffaf8}canvas{display:block;width:100%;aspect-ratio:16/9;background:#10131f}
+main{padding:20px 26px 900px}h1{font-size:28px;margin:0 0 4px}p{margin:0 0 14px;color:#6b524c}.r{display:flex;gap:12px;margin:14px 0}.r i{flex:0 0 118px;height:68px;border-radius:10px}
+.r b{display:block}header{display:flex;gap:18px;padding:12px 26px;font-weight:600;background:#fdf1ef;color:#8a4a3c}</style>
+<header><span>Harbor</span><span>Films</span><span>Saved</span></header>
+<canvas id="c" width="1280" height="720"></canvas><main><h1>Harbor at night</h1><p>One hour of boats coming home.</p>
+<div class="r"><i style="background:#f4b8a8"></i><div><b>Morning market</b>12 minutes</div></div>
+<div class="r"><i style="background:#a8d5f4"></i><div><b>The lighthouse keeper</b>24 minutes</div></div>
+<div class="r"><i style="background:#c9b8f4"></i><div><b>Slow train</b>41 minutes</div></div>
+<div class="r"><i style="background:#b5e0b0"></i><div><b>Bikes by the coast</b>9 minutes</div></div></main>
+<script>
+// Drawn every frame, as a playing video is: a film shows whether it goes on through a move.
+window.loadedAt = performance.timeOrigin; window.frames_ = 0;
+const c = document.getElementById('c'), x = c.getContext('2d');
+(function f(t) {
+  window.frames_++;
+  const g = x.createLinearGradient(0, 0, 0, 720); g.addColorStop(0, '#131a3a'); g.addColorStop(.6, '#4a3f7a'); g.addColorStop(1, '#0c1024');
+  x.fillStyle = g; x.fillRect(0, 0, 1280, 720);
+  x.fillStyle = '#ffe9b0'; x.beginPath(); x.arc(980, 150, 54, 0, 7); x.fill();
+  for (let i = 0; i < 9; i++) { const p = ((t || 0) / (26 + i * 5) + i * 210) % 1480 - 100, y = 450 + i * 26 + Math.sin((t || 0) / 500 + i) * 7;
+    x.fillStyle = ['#f28b6c', '#f6c667', '#8ad1c2'][i % 3]; x.fillRect(p, y, 92, 16); x.beginPath(); x.moveTo(p + 44, y - 58); x.lineTo(p + 84, y); x.lineTo(p + 44, y); x.fill(); }
+  requestAnimationFrame(f);
+})(0);
+  // `?heavy`: a page as heavy to lay out as a big feed or a long document.
+  if (location.search === '?heavy') {
+    const box = document.createElement('section'), words = 'coast harbor train lighthouse market museum window garden slowly morning'.split(' ')
+    for (let i = 0; i < 3000; i++) {
+      const row = document.createElement('div'), say = n => Array.from({ length: n }, (_, k) => words[(i * 7 + k * 3) % words.length]).join(' ')
+      row.style.cssText = 'display:grid;grid-template-columns:auto 1fr auto;gap:10px;padding:8px;margin:8px 0;border-radius:10px;box-shadow:0 1px 4px #0002'
+      row.innerHTML = `<b>${i}</b><div style="display:flex;flex-wrap:wrap;gap:6px"><span>${say(9)}</span><i>${say(4)}</i><span>${say(14)}</span></div><span>${say(1)}</span>`
+      box.append(row)
+    }
+    document.querySelector('main').append(box)
+  }
+addEventListener("load", () => { window.__ready = true })
+</script>

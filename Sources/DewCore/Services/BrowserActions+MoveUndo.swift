@@ -17,6 +17,9 @@ import Foundation
 /// join each other, and a drop never joins or takes off a keyboard move's step, nor the other way round.
 extension BrowserActions {
   public static let pageMovedTitle = "Page moved"
+  public static let pagesSwappedTitle = "Pages swapped"
+  public static let pagesAttachedTitle = "Pages attached"
+  public static let pagesDetachedTitle = "Pages detached"
   /// How long after a keyboard move the next one on the same pages still joins its step (counted from the last press),
   /// and after a drop the drop that reverses it still takes its step off.
   public static let moveMergeWindow: TimeInterval = 5
@@ -52,7 +55,8 @@ extension BrowserActions {
   /// A page drop in the sidebar: one step as `undoableMove`, or none when it puts everything back as it was before the
   /// drop step just before it (see above).
   @discardableResult
-  public func undoableDrop<T>(in workspace: Workspace, reordering folder: PageFolder? = nil, _ drop: () -> T) -> T {
+  public func undoableDrop<T>(in workspace: Workspace, reordering folder: PageFolder? = nil, title: String = BrowserActions.pageMovedTitle,
+                              _ drop: () -> T) -> T {
     guard undoMuted == 0 else { return drop() }
     let now = clock()
     let countBefore = fx.undoChangeCount
@@ -60,16 +64,16 @@ extension BrowserActions {
     let snapshot = PageMoveSnapshot(workspace, actions: self, reordering: folder)
     let result = mutingUndo(drop)
     guard snapshot.changed else { return result }
-    // Scope the provisional hover-preview panel adjustment to an actual delivery into Side so Main-only drops keep
+    // Scope the provisional hover-preview panel adjustment to a drop into or out of Side so Main-only drops keep
     // e2bfe39bf's exact panel snapshot and inverse-reorder coalescing (2026-12-07).
-    if hoverPreviewBefore, snapshot.deliveredToSide { snapshot.markPanelClosedBeforeDrop() }
+    if hoverPreviewBefore, snapshot.crossedSide { snapshot.markPanelClosedBeforeDrop() }
     if let last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind == .drop,
        last.snapshot.isAsBefore(using: self) {
       fx.removeLastUndo()
       moveStep = nil
       return result
     }
-    registerMoveUndo(snapshot, title: Self.pageMovedTitle)
+    registerMoveUndo(snapshot, title: title)
     moveStep = fx.undoChangeCount.map { MoveStep(kind: .drop, pages: [], changeCount: $0, time: now, snapshot: snapshot) }
     return result
   }
@@ -163,8 +167,8 @@ extension BrowserActions {
   }
 
   /// `body` with every undo it registers dropped: its caller's one step covers it.
-  /// Attaching or separating a pair (`attach`, `detach`): one step titled `title`, with the move to Side and the panes it
-  /// changed.
+  /// Keeping two pages together or letting go (`attach`, `detach`): one step titled `title`, with the move to Side and
+  /// the panes it changed.
   @discardableResult
   func undoablePairing<T>(in workspace: Workspace, title: String, _ body: () -> T) -> T {
     guard undoMuted == 0 else { return body() }
@@ -185,8 +189,9 @@ extension BrowserActions {
     let menuName = switch title {
     case "Made subpage": "Make Subpage"
     case "Removed subpage": "Remove Subpage"
-    case "Paired": "Pair Pages"
-    case "Separated": "Separate Pages"
+    case Self.pagesAttachedTitle: "Attach Pages"
+    case Self.pagesDetachedTitle: "Detach Pages"
+    case Self.pagesSwappedTitle: "Swap Pages"
     default: "Move Page"
     }
     // The workspace's whole page list (order, sections, parents, folders, panes) as it was.
@@ -254,16 +259,16 @@ final class PageMoveSnapshot {
       || folders.dividerAnchors.contains { $0.divider.anchor != $0.anchor }
   }
 
-  /// True when this drop actually delivered a page into Side (a Main page moved to Side, or a paired Side page detached
-  /// onto Side).
-  var deliveredToSide: Bool {
+  /// True when this drop took a page into Side or out of it (a page moved between Main and Side, or a paired Side page
+  /// detached onto Side).
+  var crossedSide: Bool {
     guard let workspace else { return false }
-    return pages.pages.contains { $0.tab.workspace === workspace && !$0.side && $0.tab.displayInSideView }
+    return pages.pages.contains { $0.tab.workspace === workspace && $0.side != $0.tab.displayInSideView }
       || attached.contains { $0.tab.workspace === workspace && $0.to != nil && $0.tab.attachedToID == nil && $0.tab.displayInSideView }
   }
 
   /// Records that the right panel was closed before a drag that had only opened a provisional hover preview (`showHover`),
-  /// so Undo of an actual Side delivery closes the split screen (2026-12-07).
+  /// so Undo of a drop into or out of Side leaves the split screen closed (2026-12-07).
   func markPanelClosedBeforeDrop() {
     if let panel = before.panel, panel.showing {
       before.panel = RightPanelShown(showing: false, view: panel.view)

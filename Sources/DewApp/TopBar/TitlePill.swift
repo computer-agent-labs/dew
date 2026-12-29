@@ -3241,6 +3241,9 @@ final class TitlePill: NSView {
   private var pressDown: NSEvent?
   /// The press carried the page off (`DragController.beginAddressDrag`): the drag is the drag controller's now.
   private var carryingPage = false
+  /// The press slides the page's card to trade places with the other pane's (`PageSlide`).
+  private var slidingPage = false
+  private var root: RootView? { sequence(first: self as NSView, next: \.superview).lazy.compactMap { $0 as? RootView }.first }
 
   /// A mini-window's title takes the first click, so a link's mini-window opened behind drags by its title at once; the
   /// main window's pill doesn't.
@@ -3260,11 +3263,22 @@ final class TitlePill: NSView {
     titleDown = pressBegan && miniWindow ? event : nil
     pressDown = pressBegan && showsAddressHandle ? event : nil
     carryingPage = false
+    slidingPage = false
   }
 
   // Pointer action: top-bar-drag
   override func mouseDragged(with event: NSEvent) {
     guard pressBegan, !carryingPage else { return }
+    if slidingPage {
+      guard let root, let tab else { return }
+      // Over the sidebar the page is the sidebar's to drag: its row comes off the pointer there.
+      if !root.movePageSlide(to: event.locationInWindow) {
+        slidingPage = false
+        carryingPage = app.dragController.beginAddressDrag(tab)
+        if !carryingPage { pressBegan = false }
+      }
+      return
+    }
     // A mini-window's title, moved past a click's wobble: the window server drags the window from that mouse-down (as
     // the header's empty strip, `TopBarChromeNSView`), and the let-go edits nothing (as `PageAddressHandleNSView`).
     if let down = titleDown, let window {
@@ -3287,6 +3301,11 @@ final class TitlePill: NSView {
         return
       }
       pressingTitle = false
+      // Two pages open: anywhere on the address takes the page, its card with it, to trade places with the other one.
+      if let tab, let root, root.beginPageSlide(tab, press: down.locationInWindow, pointer: event.locationInWindow) {
+        slidingPage = true
+        return
+      }
       // The favicon and the words, not the workspace crumb before them.
       let start = titleGroup.frame.minX + favicon.frame.minX, end = titleGroup.frame.maxX
       let span = (start - 6)...max(start - 6, end + 6)
@@ -3306,7 +3325,9 @@ final class TitlePill: NSView {
 
   // Pointer action: top-bar-drag
   override func mouseUp(with event: NSEvent) {
-    let began = pressBegan, carried = carryingPage
+    let began = pressBegan, carried = carryingPage || slidingPage
+    if slidingPage { root?.dropPageSlide(at: event.locationInWindow) }
+    slidingPage = false
     pressBegan = false
     titleDown = nil
     pressDown = nil
@@ -3332,6 +3353,7 @@ final class TitlePill: NSView {
       titleDown = nil
       pressDown = nil
       carryingPage = false
+      slidingPage = false
       pressingTitle = false
       pillHoverIntent.reset()
       hoveringPill = false

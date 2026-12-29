@@ -57,6 +57,7 @@ final class ChatRowsTests: XCTestCase {
     actions.openChatInMain(id)
     XCTAssertTrue(actions.openAgentPageBeside(first))
     XCTAssertTrue(home.secondaryTab.map(library.shownPage) === first && first.workspace?.isAgents == true, "beside it, still its chat's")
+    XCTAssertFalse(actions.canSwapPanes(in: home), "a chat and its page keep their panes")
     actions.removeTab(try XCTUnwrap(home.chatRow(of: id)))
     XCTAssertNil(home.chatRow(of: id))
     XCTAssertFalse(home.tabs.contains { DewPage.agentPageID($0.url) != nil }, "no side page left on its own")

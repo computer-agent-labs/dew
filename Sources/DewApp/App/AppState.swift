@@ -203,6 +203,8 @@ final class AppState {
   @ObservationIgnored var pointerOnHintCard = false
   /// The pointer is on the strip's open drawer: it covers the page under it, which gets no moves meanwhile.
   @ObservationIgnored var pointerOnStripDrawer = false
+  /// The pointer is on the attach button between the two pages (`PairButton`), which lies over their edges.
+  @ObservationIgnored var pointerOnPairButton = false
   /// This window's layer for Catch the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
   @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
   /// Catch the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
@@ -1836,10 +1838,7 @@ struct SidebarDropFrames {
   /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
   var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?
-  /// Hover mode's drop area over the main page, beside `splitScreen`: a release there pairs the page with it.
-  var pairCard: CGRect?
-  /// The main card while a side page is dragged, and the side card while a main page is, with the split screen open
-  /// (`PaneDropTarget`): a release there sends the page across.
+  /// The two cards while a page is dragged, with the split screen open: a release on one shows the page there.
   var mainCard: CGRect?
   var sideCard: CGRect?
   /// The favorites section (current workspace's column).

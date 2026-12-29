@@ -4,14 +4,14 @@
 import AppKit
 import DewCore
 
-/// Captures of a page dragged out of the sidebar (pair vs side page, a folder from a page dropped on
-/// another, the carried row shrunk): one real drag held at each target, light and dark, the window with the drag's
+/// Captures of a page dragged out of the sidebar (beside the page shown, a folder from a page dropped
+/// on another, the carried row shrunk): one real drag held at each target, light and dark, the window with the drag's
 /// floating row drawn in (`<state>/<look>-composed`). It checks nothing about the looks.
 final class PixelDragTargetsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-drag-targets", explicitOnly: true) { s in
-      s.summary = "Drag targets: pair with the main page, Side Page, a folder on another page (captures)"
-      s.test("drag: pair, side page and folder targets", timeout: 300,
+      s.summary = "Drag targets: beside the page shown, a folder on another page (captures)"
+      s.test("drag: side page and folder targets", timeout: 300,
              requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in
         try await PixelDragTargets.run(ctx)
       }
@@ -42,7 +42,7 @@ enum PixelDragTargets {
       await ctx.sleep(0.25)
       try await drag(r, tabs, look: look)
     }
-    // Two pages selected: the stack shrinks, Side Page takes them, no Attach to, a folder on a row.
+    // Two pages selected: the stack shrinks, the place beside the page takes them, a folder on a row.
     let pages = try [tabs[1], tabs[4]].map { try PixelShell.tab(r, $0) }
     for look in [PixelShell.Look.light, .dark] {
       r.app.colorScheme = look == .light ? .light : .dark
@@ -69,7 +69,7 @@ enum PixelDragTargets {
     try await ctx.waitUntil("drag started", timeout: 3) { r.d.e2eDragProjection() != nil }
     try await ctx.waitUntil("Side Page shown", timeout: 3) { r.app.sidebar.dropFrames.splitScreen != nil }
     let carried = r.app.sidebar.tabDrag?.selectedTabs.count ?? 0
-    ctx.log("several: \(carried) pages carried; Attach to \(r.app.sidebar.dropFrames.pairCard == nil ? "not shown" : "SHOWN")")
+    ctx.log("several: \(carried) pages carried")
     await g.hover(0.25)
     await shot(r, g, "several-picked-up", look)
     let sideFrame = try ctx.unwrap(r.app.sidebar.dropFrames.splitScreen, "side frame")
@@ -96,29 +96,19 @@ enum PixelDragTargets {
     let content = try ctx.unwrap(r.w.contentView, "content view")
     let src = try ctx.unwrap(r.d.e2eSidebarRowFrame(tabID: tabs[1]), "dragged row")
 
-    // Picked up: the row lifts, both targets come in over the page.
+    // Picked up: the row lifts.
     let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: r.w)
     ctx.onCleanup { await g.release() }
     await g.move(to: NSPoint(x: g.position.x + 14, y: g.position.y - 10), duration: 0.08)
     try await ctx.waitUntil("drag started", timeout: 3) { r.d.e2eDragProjection() != nil }
-    try await ctx.waitUntil("both targets shown", timeout: 3) {
-      r.app.sidebar.dropFrames.pairCard != nil && r.app.sidebar.dropFrames.splitScreen != nil
-    }
+    try await ctx.waitUntil("the page area takes it", timeout: 3) { r.app.sidebar.dropFrames.splitScreen != nil }
     await g.hover(0.25)
     await shot(r, g, "picked-up", look)
 
     /// A registered drop frame's middle (top-left window coordinates) as a window point.
     func middle(_ f: CGRect) -> NSPoint { NSPoint(x: f.midX, y: content.bounds.height - f.midY) }
 
-    // The pair's area runs on under the side one: its middle is the part left of it.
-    let pairFrame = try ctx.unwrap(r.app.sidebar.dropFrames.pairCard, "pair frame")
     let sideFrame = try ctx.unwrap(r.app.sidebar.dropFrames.splitScreen, "side frame")
-    var pair = pairFrame
-    pair.size.width = max(1, sideFrame.minX - pairFrame.minX)
-    await g.move(to: middle(pair), duration: 0.25)
-    try await ctx.waitUntil("over the pair target", timeout: 3) { r.app.sidebar.tabDrag?.hoveredTarget == .pairWithMain }
-    await shot(r, g, "over-pair", look)
-
     await g.move(to: middle(sideFrame), duration: 0.25)
     try await ctx.waitUntil("over the side target", timeout: 3) { r.app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true) }
     await shot(r, g, "over-side", look)

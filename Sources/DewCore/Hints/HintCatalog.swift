@@ -394,8 +394,8 @@ public enum HintCatalog {
       id: .pairPages, priority: 4, style: .card, anchor: .activePageRow, on: [.sideOpened],
       trigger: .all([.count(.sideOpened, atLeast: 2, within: .session), .flag(.regularWorkspace), .flag(.attachedPagesEnabled)]),
       mastery: [.pagesPaired],
-      copy: HintCopy(icon: "rectangle.split.2x1", title: "Pair two pages together",
-                     body: "**Drop** any page onto another row to pair them. They share one row and always open side by side.")),
+      copy: HintCopy(icon: "rectangle.split.2x1", title: "Attach two pages",
+                     body: "Point at the line between them and **click** Attach pages. They share one row and always open side by side.")),
     // Confused? Ask Dew (triggered on `.lookedLost` and 15-minute net; title/body/keys chosen by AskDewAvailability).
     HintDefinition(
       id: .askDew, priority: 7, style: .compact, on: [.lookedLost],

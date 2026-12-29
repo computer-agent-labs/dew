@@ -682,6 +682,28 @@ final class PageCard: NSView {
     }
   }
 
+  /// While its card is slid to the other pane's place (`PageSlide`), the page keeps the size it has, whatever size the card
+  /// takes: a page laid out again holds the window's frames until it has drawn.
+  var holdsPage = false {
+    didSet {
+      guard holdsPage != oldValue else { return }
+      container.holdsPage = holdsPage
+      shrinkHoldGeneration &+= 1
+      shrinkHold = holdsPage ? (lastShownFrame, container.frame.size, shrinkHoldGeneration) : nil
+    }
+  }
+
+  /// The held page takes the size its card has now, once, and is held at that.
+  func fitHeldPage() {
+    guard holdsPage else { return }
+    container.holdsPage = false
+    shrinkHoldGeneration &+= 1
+    shrinkHold = nil
+    applyPage(animated: false)
+    container.holdsPage = true
+    shrinkHold = (lastShownFrame, container.frame.size, shrinkHoldGeneration)
+  }
+
   /// Lays the card out (PaneCard's frame maths): `card` and `content` in the root's coordinates; `peek`, a Peek is open.
   /// Called in the root's layout pass: reads only what the card stored.
   /// `neighbor`: the other card in the root's coordinates while the two sit side by side (the halo is cut out over it).
@@ -705,7 +727,9 @@ final class PageCard: NSView {
     // Its insides move with it, on the same curve, every frame inside the card together.
     let inside = CGRect(origin: .zero, size: CGSize(width: max(0, clip.width), height: max(0, clip.height)))
     let before = (frame: shrinkHold?.frame ?? lastShownFrame, size: shrinkHold?.size ?? container.frame.size)
-    if let motion = AnimationPolicy.app(motion), before.size.width > 0, before.size.height > 0,
+    if holdsPage {
+      // Held for a slide, not for a motion of the shell's: until the slide lets go.
+    } else if let motion = AnimationPolicy.app(motion), before.size.width > 0, before.size.height > 0,
        inside.width < before.size.width - 0.5 || inside.height < before.size.height - 0.5 {
       shrinkHoldGeneration &+= 1
       let generation = shrinkHoldGeneration

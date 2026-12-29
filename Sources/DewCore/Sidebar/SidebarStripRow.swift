@@ -106,7 +106,7 @@ public enum StripTarget: Equatable {
   /// Into a folder (its pill).
   case folder(PageFolder)
   /// Held over a Main page's middle: a folder of the two where that page is, or into that page's folder, as the column's
-  /// held row makes (`TabDropResolver.dropOnPage`). Pairing is the page's "Attach to" drop area's.
+  /// held row makes (`TabDropResolver.dropOnPage`).
   case folderWith(BrowserTab)
   /// The explicit Subpage target on a held pill.
   case subpageOf(BrowserTab)

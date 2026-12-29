@@ -12,7 +12,8 @@ private enum Aim { case mainCard, sideCard, closedSplit }
 
 /// A page's address in the top bar is its handle, the part you grab to drag:
 /// pulled by its title, the side page goes to Main and the main page to the split screen, in any direction the pointer
-/// sets off; pulled anywhere else on the bar, the window moves; clicked, the link opens to edit. Driven by real mouse
+/// sets off (with both shown they trade places, `PageSlide`, and all of the address is the handle); pulled anywhere else
+/// on the bar, the window moves; clicked, the link opens to edit. Driven by real mouse
 /// events (HID-level CGEvents, through the window server, as a person's): a posted NSEvent never meets the window
 /// server's title-bar drag, which is what moved the window when tried by hand while the posted-event test passed.
 extension UISuites {
@@ -35,6 +36,7 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, mainPage.id.uuidString)
       let sidePage = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
                                                           displayInSideView: true), "side page")
+      let root = try ctx.unwrap(w.contentView.flatMap { Self.rootView(in: $0) }, "the root view")
       let home = w.frame
       let open = app.openCommandBar
       var asked: [UUID] = []
@@ -130,17 +132,18 @@ extension UISuites {
           // The drop area shows as the drag starts: aim at it, as a person does.
           await ctx.sleep(0.3)
           let point = aimPoint(aim)
-          if point == nil { ctx.log("no \(aim) drop area showed; to the path's end") }
+          if point == nil, !root.pageSlide.active { ctx.log("no \(aim) drop area showed; to the path's end") }
           if let end = point ?? path.last { await walk(to: screen(end)) }
         }
         RealMouse.post(.leftMouseDragged, last)
         await ctx.sleep(0.25)
         note()
-        let carried = page.map { app.sidebar.tabDrag?.draggingTab === $0 } ?? false
-        let target = app.sidebar.tabDrag?.hoveredTarget.map { "\($0)" } ?? "none"
+        let slid = !root.pageSlide.active ? nil : root.pageSlide.from == .main ? workspace.primaryTab : workspace.secondaryTab
+        let carried = page.map { app.sidebar.tabDrag?.draggingTab === $0 || slid === $0 } ?? false
+        let target = slid != nil ? "slid over \(root.pageSlide.over)" : app.sidebar.tabDrag?.hoveredTarget.map { "\($0)" } ?? "none"
         RealMouse.post(.leftMouseUp, last)
-        // The drop runs on the mouse-up's turn; the panes settle after.
-        _ = await ctx.poll(timeout: 3) { app.sidebar.tabDrag == nil }
+        // The drop runs on the mouse-up's turn; the panes settle after, and pages that slid trade places once at rest.
+        _ = await ctx.poll(timeout: 3) { app.sidebar.tabDrag == nil && !root.pageSlide.active }
         await ctx.sleep(0.4)
         note()
         return (moved, carried, target)
@@ -167,9 +170,9 @@ extension UISuites {
       if downs == 0 { try ctx.envBlocked("no real mouse event reached the app (no permission to post events here)") }
       await ctx.sleep(0.6)
       let row = try frame("topbar.side.titleArea")
-      let root = try ctx.unwrap(w.contentView?.superview, "frame view")
+      let frameView = try ctx.unwrap(w.contentView?.superview, "frame view")
       let strip = stride(from: w.frame.width - 20, to: row.minX, by: -3).map { NSPoint(x: $0, y: row.midY) }
-        .first { root.hitTest(root.convert($0, from: nil)) is TopBarChromeNSView }
+        .first { frameView.hitTest(frameView.convert($0, from: nil)) is TopBarChromeNSView }
       let stripPoint = try ctx.unwrap(strip, "an empty spot on the side bar")
       since()
       let control = await drag(stripPoint, [NSPoint(x: stripPoint.x - 10, y: row.midY - 60)], carrying: nil)
@@ -249,6 +252,21 @@ extension UISuites {
         ctx.expect(!mainPage.displayInSideView && workspace.primaryTab === mainPage, "and the page stays the main page")
       }
 
+      // 3b2. With the sidebar hidden, carried to the edge it comes in from: from there the page is the sidebar's to drag.
+      try await reset(split: true)
+      do {
+        let (docked, floats) = (app.layout.showLeftPanel, app.layout.leftPanelFloatingEnabled)
+        app.setLeftPanel(showing: false, floating: true)
+        await ctx.sleep(0.8)
+        let title = try frame("topbar.title.\(sidePage.id.uuidString)"), own = middle(try card(of: sidePage))
+        let r = await drag(middle(title), [NSPoint(x: 200, y: own.y), NSPoint(x: 10, y: own.y), own], carrying: sidePage)
+        app.setLeftPanel(showing: docked, floating: floats)
+        await ctx.sleep(0.8)
+        ctx.log("side title to a hidden sidebar's edge and back: carried \(r.carried), target \(r.target)")
+        ctx.expect(r.carried && !r.target.hasPrefix("slid"), "at a hidden sidebar's edge the page is the sidebar's to drag", r.target)
+        ctx.expect(sidePage.displayInSideView && workspace.secondaryTab === sidePage, "and let go over its own card it stays there")
+      }
+
       // 3c. A right-click on the title still opens its menu (Copy link, Edit link…), through the handle over it.
       try await reset(split: true)
       do {
@@ -292,10 +310,11 @@ extension UISuites {
         // Apart in time, so the window server doesn't count two title-bar clicks as its double-click (which zooms).
         await ctx.sleep(0.9)
       }
-      // Pressed on the address beside the title (in its click area, past the title's ends): a drag moves the window, the
-      // page stays.
-      for (page, areaID) in [(sidePage, "topbar.side.titleArea"), (mainPage, "topbar.titleArea")] {
-        try await reset(split: true)
+      // Pressed on the address beside the title (in its click area, past the title's ends). With two pages shown a drag
+      // takes the page, let go on its own card here; with one it moves the window. The page stays either way.
+      for (page, areaID, split) in [(sidePage, "topbar.side.titleArea", true), (mainPage, "topbar.titleArea", true),
+                                    (mainPage, "topbar.titleArea", false)] {
+        try await reset(split: split)
         let area = try frame(areaID), title = try frame("topbar.title.\(page.id.uuidString)")
         // On whichever end has more room: a narrow side card's title area has more before the title than after it.
         let after = area.maxX - title.maxX, before = title.minX - area.minX
@@ -304,9 +323,10 @@ extension UISuites {
         let beside = NSPoint(x: after >= before ? title.maxX + room / 2 : title.minX - room / 2, y: area.midY)
         since()
         let r = await drag(beside, [NSPoint(x: beside.x, y: beside.y - 60)], carrying: page)
-        let which = page === sidePage ? "side" : "main"
+        let which = split ? page === sidePage ? "side" : "main" : "only"
         ctx.log("the \(which) address beside its title, dragged 60 pt down: window moved \(Int(r.moved)) pt, carried \(r.carried); \(seen())")
-        ctx.expect(r.moved > 40 && !r.carried, "\(which) address beside the title: the window moves", "moved \(r.moved), carried \(r.carried)")
+        ctx.expect(split ? r.moved < 1 && r.carried : r.moved > 40 && !r.carried,
+                   "\(which) address beside the title: \(split ? "the page is carried" : "the window moves")", "moved \(r.moved), carried \(r.carried)")
         ctx.expect(page.displayInSideView == (page === sidePage), "\(which) page stays where it was")
       }
       ctx.checkTree(d, "after the address drags")

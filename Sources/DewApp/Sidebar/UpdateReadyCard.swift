@@ -24,6 +24,8 @@ final class EmbossedCard: NSView {
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = StillShapeLayer()
   var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
+  /// How the wash goes from one color to the next (the attach button between two pages lights up). Nil: at once.
+  var washMotion: Animation?
   /// A true circle (`EmbossedGlassCircle`'s `Circle()` fills), not the continuous corner: that one caps a 24 pt shape's
   /// corners at 7.9 pt, a rounded square (measured 20 Nov: the restart button).
   var isCircle = false { didSet { if isCircle != oldValue { needsLayout = true } } }
@@ -382,7 +384,11 @@ final class EmbossedCard: NSView {
     wash.isHidden = washColor == nil
     wash.frame = bounds
     wash.path = path
-    wash.fillColor = washColor?.cgColor(in: appearance)
+    if let washMotion, let washColor {
+      LayerMotion.replace(wash, "fillColor", to: washColor.cgColor(in: appearance), animation: AnimationPolicy.app(washMotion))
+    } else {
+      wash.fillColor = washColor?.cgColor(in: appearance)
+    }
     let radius = min(cornerRadius, bounds.height / 2)
     // Design exception G2, G14: Ask Dew's key is frosted glass at rest, as the favorites: a faint light along its top and
     // a hairline round it, no shadow and no key under it (design rule X13).
