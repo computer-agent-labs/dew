@@ -98,8 +98,9 @@ extension UISuites {
 
       /// Captures a single swipe (or quick chain) at 120 Hz via ScreenCaptureKit, measuring page arrival, max frame gap
       /// around landing, dark/blank page frames, chrome sync, and SwitchCost.
+      /// `hiddenFor`: seconds on `startWS` before the swipe, the destination hidden all the while.
       @MainActor func filmCase(_ name: String, from startWS: Workspace, to targetWS: Workspace, steps: Int,
-                               direction: CGFloat = -1) async throws -> [String: Any] {
+                               direction: CGFloat = -1, hiddenFor: TimeInterval = 0) async throws -> [String: Any] {
         app.actions.goToWorkspace(startWS)
         try await ctx.waitUntil("\(name): settled on \(startWS.displayTitle)", timeout: 5) {
           app.currentWorkspace === startWS && app.displayedPrimaryTab === startWS.primaryTab
@@ -107,7 +108,7 @@ extension UISuites {
             && row.swipe.view?.previewsSettledForTesting == true
         }
         await hoverOffSidebar()
-        await ctx.sleep(0.45)
+        await ctx.sleep(0.45 + hiddenFor)
 
         let stream = try await E2EWindowStream.start(w, maxFrames: 360)
         ctx.onCleanup { _ = await stream.stop() }
@@ -156,7 +157,8 @@ extension UISuites {
                 let sb = E2EScreenSampler.mean(of: f.image, part: sidebarBottomRect, of: shotRect, at: f.time) else { return nil }
           let titleCrop = E2EScreenSampler.crop(f.image, part: titleSampleRect, of: shotRect)
           let tt = titleCrop.flatMap { E2EScreenSampler.thumbnail(of: $0) }
-          return SwipeRegionSample(time: f.time, pageTop: pt, pageMid: pm, band: bd, titleThumb: tt, sidebarTop: st, sidebarBottom: sb)
+          return SwipeRegionSample(time: f.time, image: f.image, pageTop: pt, pageMid: pm, band: bd, titleThumb: tt,
+                                   sidebarTop: st, sidebarBottom: sb)
         }
         guard let beforeS = samples.last(where: { $0.time < tRef - 0.02 }) ?? samples.first,
               let afterS = samples.last else {
@@ -230,6 +232,15 @@ extension UISuites {
           }
         }
 
+        // The longest gap between frames over the spring's first 200 ms after the fingers lift, where a swipe's work at
+        // the lift lands (logged, not checked).
+        var liftGapMs: Double = 0
+        if let lifted = marks.liftedAt {
+          for i in samples.indices.dropFirst() where samples[i].time > lifted && samples[i - 1].time < lifted + 0.2 {
+            liftGapMs = max(liftGapMs, (samples[i].time - samples[i - 1].time) * 1000)
+          }
+        }
+
         let pageFirstMs = pageIdx.map { (samples[$0].time - tRef) * 1000 } ?? -1
         let pageStartMs = pageStartIdx.map { (samples[$0].time - tRef) * 1000 } ?? -1
         let bandFirstMs = bandIdx.map { (samples[$0].time - tRef) * 1000 }
@@ -251,8 +262,13 @@ extension UISuites {
             desyncs.append("\(label): \(idx - pIdx)f (\(String(format: "%+.0f", dMs)) ms)")
           }
         }
-        if steps == 1, let pIdx = pageIdx, let sIdx = pageStartIdx, pIdx - sIdx > 1 {
+        // A single swipe's page area goes from the leaving page to the arriving one in one frame: a frame in between
+        // (blank, as a page that hasn't drawn since it was shown) is attached.
+        if steps == 1, let pIdx = pageIdx, let sIdx = pageStartIdx, pIdx - sIdx > 0 {
           desyncs.append("pageSettle: +\(pIdx - sIdx)f")
+          if let png = E2ECapture.pngData(samples[sIdx].image) {
+            ctx.attach(png, name: "\(name)-between.png", allowedWhenPrivate: true)
+          }
         }
 
         // Top SwitchCost breakdown + lastTurnLine.
@@ -266,6 +282,7 @@ extension UISuites {
                 "pageStart=\(String(format: "%.1f", pageStartMs))ms commit=\(String(format: "%.1f", commitMs))ms " +
                 "maxGap=\(String(format: "%.1f", maxGapMs))ms(@\(String(format: "%+.0f", maxGapAtMs))ms) " +
                 "activeGap=\(String(format: "%.1f", activeGapMs))ms " +
+                "liftGap=\(String(format: "%.1f", liftGapMs))ms " +
                 "darkBefore=\(darkBeforePage) " +
                 "band=\(bandFirstMs.map { String(format: "%.1f", $0) } ?? "-")ms " +
                 "title=\(titleFirstMs.map { String(format: "%.1f", $0) } ?? "-")ms " +
@@ -292,6 +309,7 @@ extension UISuites {
         ctx.metric("swipefilm.\(name).commit_ms", commitMs)
         ctx.metric("swipefilm.\(name).max_gap_ms", maxGapMs)
         ctx.metric("swipefilm.\(name).active_gap_ms", activeGapMs)
+        ctx.metric("swipefilm.\(name).lift_gap_ms", liftGapMs)
         ctx.metric("swipefilm.\(name).dark_before_page", Double(darkBeforePage), unit: "count")
         ctx.metric("swipefilm.\(name).desync_count", Double(desyncs.count), unit: "count")
 
@@ -322,6 +340,7 @@ extension UISuites {
           "commit_ms": commitMs,
           "max_gap_ms": maxGapMs,
           "active_gap_ms": activeGapMs,
+          "lift_gap_ms": liftGapMs,
           "max_gap_at_ms": maxGapAtMs,
           "dark_before_page": darkBeforePage,
           "desync": desyncs,
@@ -340,6 +359,10 @@ extension UISuites {
         report.append(try await filmCase("\(schemeName)_green_to_blue", from: green, to: blue, steps: 1))
         report.append(try await filmCase("\(schemeName)_chain3_cream_to_blue", from: cream, to: blue, steps: 3))
       }
+      // Back to a page hidden long enough that the engine has dropped its picture: hidden pages' pictures are dropped
+      // on a 10 s timer once hidden more than 10 s, so only past 20 s is that sure.
+      report.append(try await filmCase("dark_blue_back_to_green_hidden21s", from: blue, to: green, steps: 1, direction: 1,
+                                       hiddenFor: 21))
       ctx.attachJSON(report, name: "swipe-landing-film.json", allowedWhenPrivate: true)
     }
   }
@@ -408,6 +431,7 @@ private final class SwipeFilmMarks {
 
 private struct SwipeRegionSample {
   let time: TimeInterval
+  let image: CGImage
   let pageTop: E2EScreenSampler.Sample
   let pageMid: E2EScreenSampler.Sample
   let band: E2EScreenSampler.Sample
