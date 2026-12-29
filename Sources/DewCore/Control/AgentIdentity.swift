@@ -732,6 +732,10 @@ extension AgentIdentity {
   /// where the person types too, so the two can't be told apart), nor an app or a program.
   public var isAgentsOwnProcess: Bool { kind == .agent && (sessionKind == .own || runsInAgentProgram) }
 
+  /// Held to what's the person's (`DewCommands.fromAgent`): an agent's own process. A caller with nothing lasting above it
+  /// (`SessionKind.none`) is held as an agent.
+  public var isHeldAsAgent: Bool { isAgentsOwnProcess || sessionKind == .none }
+
   /// Where an app known by its place is (an unsigned or updated one: `appKey`), as the person reads it.
   public var place: String? {
     guard kind == .app, key.hasPrefix("app:/") else { return nil }

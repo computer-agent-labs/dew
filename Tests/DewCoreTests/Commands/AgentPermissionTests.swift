@@ -541,6 +541,21 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: cursor).sessionKind, .started, "what Cursor started, not Cursor")
   }
 
+  /// Whose `dew` waits for Full access (`isHeldAsAgent`): an agent's. A caller with nothing lasting above it is held as an
+  /// agent; the person's own terminal isn't.
+  func testACallerWithNothingLastingAboveItIsHeldAsAnAgent() {
+    let claude = p(500, 400, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"])
+    let rows: [(String, [ProcessRecord], held: Bool)] = [
+      ("an agent's shell", terminalChain(agent: claude), true),
+      ("nothing above it", [p(900, 1, "/usr/local/bin/dew")], true),
+      ("already gone", [], true),
+      ("the person's terminal", terminalChain(agent: p(500, 400, "/bin/zsh", ["-zsh"])), false),
+    ]
+    for (name, chain, held) in rows {
+      XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(chain)).isHeldAsAgent, held, name)
+    }
+  }
+
   func testADewWhoseShellIsGoneHasNoSession() {
     // Reparented to launchd: only the tool itself is left.
     let identity = AgentIdentity.resolve(peer: 900, in: FakeTable([p(900, 1, "/Applications/Dew.app/Contents/Helpers/dew", ["dew", "js", "1"])]))

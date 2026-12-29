@@ -98,10 +98,10 @@ final class DewCommands {
   /// in-process.
   @TaskLocal static var caller: AgentIdentity?
   /// An agent's request, held to what's the person's (`refuseForAgent`, the readouts that leave the person's out): one
-  /// through `dew mcp` (`forAgentTool`), or a shell's `dew` under a known agent's own process
-  /// (`AgentIdentity.isAgentsOwnProcess`). What only `dew mcp` changes (its sessions, files and `-o`) stays on
+  /// through `dew mcp` (`forAgentTool`), or a shell's `dew` under a known agent's own process or with nothing lasting
+  /// above it (`AgentIdentity.isHeldAsAgent`). What only `dew mcp` changes (its sessions, files and `-o`) stays on
   /// `forAgentTool`. The person's own terminal, or an editor's terminal they type in, isn't one.
-  static var fromAgent: Bool { forAgentTool || caller?.isAgentsOwnProcess == true }
+  static var fromAgent: Bool { forAgentTool || caller?.isHeldAsAgent == true }
   /// Dew Agent's own step, which keeps its own rules (`DewAgentPolicy`) and its files answer.
   static var isDewAgentCall: Bool { caller.map(AgentPermissions.isDewAgent) ?? false }
   /// An outside agent's call through `dew mcp`: what only `dew mcp` refuses, such as other apps' links (`OtherAppLinks`).

@@ -22,11 +22,11 @@ extension DewCommands {
   }
 
   /// What an agent may not do (`fromAgent`): through `dew mcp` (`DewRequest.agentToolClient`), and in a shell under a
-  /// known agent's own process (Claude Code's, say: `AgentIdentity.isAgentsOwnProcess`). What an agent could do anyway by
-  /// going around Dew is open to it; only `OutsideAgentAccess.Held` waits for Full access. Held here, in the app, and not
-  /// only by the tool: the tool's own check sees the first word, and a `run`, a `press` or a batch's step would get past
-  /// it. A shell an app started (the person's terminal, an editor's) isn't held to it: there a person and an agent look
-  /// the same.
+  /// known agent's own process (Claude Code's, say). A caller with nothing lasting above it is held as an agent
+  /// (`AgentIdentity.isHeldAsAgent`). What an agent could do anyway by going around Dew is open to it; only
+  /// `OutsideAgentAccess.Held` waits for Full access. Held here, in the app, and not only by the tool: the tool's own
+  /// check sees the first word, and a `run`, a `press` or a batch's step would get past it. A shell an app started (the
+  /// person's terminal, an editor's) isn't held to it: there a person and an agent look the same.
   func refuseForAgent(_ name: String, _ args: DewArguments) throws {
     if Self.forAgentTool, Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
     if name == "settings", let verb = args.positionals.first?.lowercased(), ["set", "remove"].contains(verb) { try refuseHeld(.settings) }
