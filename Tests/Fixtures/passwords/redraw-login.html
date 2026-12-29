@@ -16,7 +16,9 @@
 <h1>Sign in</h1>
 <p>A sign-in form drawn from its own state, as a framework's controlled fields are: each input event updates the state
 and the form is drawn again at once. <code>?mode=enable</code>: the password box takes typing only once the email has
-text. <code>?mode=redraw</code>: the password box is a new element each time the email changes.</p>
+text. <code>?mode=redraw</code>: the password box is a new element each time the email changes.
+<code>?mode=enable-late</code>: as enable, a moment after the email. <code>?mode=readonly</code>: the password box is
+read-only until it has focus.</p>
 <form id="login" action="javascript:void(0)"></form>
 <script>
 (function () {
@@ -39,7 +41,8 @@ text. <code>?mode=redraw</code>: the password box is a new element each time the
     // Controlled fields: the boxes show the state, whatever was written into them.
     if (email.value !== state.email) email.value = state.email;
     if (password.value !== state.password) password.value = state.password;
-    password.disabled = mode === 'enable' && !state.email;
+    if (mode === 'enable') password.disabled = !state.email;
+    if (mode === 'enable-late') setTimeout(function () { password.disabled = !state.email; }, state.email ? 100 : 0);
   }
   // One listener for the form, as a framework's root listener.
   form.addEventListener('input', function (e) {
@@ -49,6 +52,11 @@ text. <code>?mode=redraw</code>: the password box is a new element each time the
     F.report('state', { email: state.email, password: state.password.length });
   });
   draw();
+  if (mode === 'enable-late') password.disabled = true;
+  if (mode === 'readonly') {
+    password.readOnly = true;
+    password.addEventListener('focus', function () { password.readOnly = false; });
+  }
   F.ready();
 })();
 </script>

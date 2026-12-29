@@ -282,8 +282,8 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
 
   /// A pick on the username of a form that redraws itself as the username changes (a framework's controlled fields,
   /// which answer the input event at once): the page enables the password box it showed disabled, or puts a new box in
-  /// the paired one's place. The password still goes in, and the page's own state has both values. A username-only
-  /// step whose page adds a password box only once the username is in still gets no password.
+  /// the paired one's place. The password still goes in, and the page's own state has both values. So does a
+  /// username-only form whose page adds a password box once the username is in, with nobody pressing Next.
   func testAFormThatRedrawsItsPasswordBoxAsTheUsernameChangesGetsThePassword() async throws {
     let redraw = [
       ("enabled once the username has text", "document.getElementById('p').disabled = !window.__state.u;", "disabled"),
@@ -338,9 +338,9 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
                                                                       token: token, username: "octo@example.com", password: "hunter2",
                                                                       expectedFieldId: fieldId, fromFocus: true))) as? [String: Any]
     XCTAssertEqual(reply?["user"] as? Bool, true)
-    XCTAssertEqual(reply?["pass"] as? Bool, false, "a password box added after the pick gets nothing")
+    XCTAssertEqual(reply?["pass"] as? Bool, true, "a password box the page adds as the username goes in gets the password")
     let added = try await js("document.getElementById('p').value") as? String
-    XCTAssertEqual(added, "")
+    XCTAssertEqual(added, "hunter2")
 
     // A not-yet-usable box the page adds while the list shows, with the field moved so its place is posted again: the
     // pick made on what the list showed doesn't fill it, even when writing the username turns it on.
@@ -371,6 +371,89 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertNotEqual(stale?["pass"] as? Bool, true, "a box added after the list showed gets nothing")
     let late = try await js("document.getElementById('p').value") as? String
     XCTAssertEqual(late, "")
+  }
+
+  /// A pick on the username of a form with no usable password box yet, whose page makes one usable a moment after the
+  /// username is in: the password goes in once. It stops waiting when the time is up or the sign-in moves on (sent,
+  /// the password step focused or shown without the username), so a two-step sign-in asks for its own pick there.
+  func testAPasswordBoxUsableJustAfterAUsernamePickGetsThePasswordUnlessTheSignInMovedOn() async throws {
+    let box = "<input id='p' type='password' name='password' style='width:200px;height:20px'"
+    let add = "var b = document.createElement('input'); b.id = 'p'; b.type = 'password'; b.style.cssText = 'width:200px;height:20px'; f.appendChild(b);"
+    // The box gets `focusin` alone the first time Dew focuses it, as on an unfocused page, and `focus`, which unlocks it,
+    // the second time.
+    let focusLate = """
+      window.__unlock = 'focus'; var tries = 0;
+      window.addEventListener('focus', function (e) { if (e.target === p() && tries < 1) e.stopImmediatePropagation(); }, true);
+      p().addEventListener('focus', function () { p().readOnly = false; });
+      f.addEventListener('focusin', function (e) { if (e.target === p() && ++tries === 2) p().dispatchEvent(new FocusEvent('focus')); });
+      """
+    // What the page has beside the email, what it does as the email changes, and the password box's value after a pick.
+    // `beforePick` runs while the list is open. A read-only box unlocks on `focusin`: this view's page isn't always
+    // focused, and WebKit then sends that event without `focus`.
+    let pages: [(name: String, box: String, onInput: String, filled: String, beforePick: String)] = [
+      ("enabled a moment later", "\(box) disabled>", "setTimeout(function () { p().disabled = false; }, 100);", "hunter2", ""),
+      ("a usable box in a disabled one's place", "\(box) disabled>", "p().remove(); \(add)", "hunter2", ""),
+      ("added a moment later", "", "setTimeout(function () { \(add) }, 100);", "hunter2", ""),
+      ("read-only until focused", "\(box) readonly>", "", "hunter2", ""),
+      ("read-only until a focus event that comes late", "\(box) readonly>", "", "hunter2", focusLate),
+      ("enabled after the wait", "\(box) disabled>", "setTimeout(function () { p().disabled = false; }, 800);", "", ""),
+      ("added once Next is pressed", "", "setTimeout(function () { next.click(); }, 20);", "", ""),
+      ("added once sent", "", "setTimeout(function () { f.requestSubmit(); \(add) }, 20);", "", ""),
+      ("added and focused by the page", "", "setTimeout(function () { \(add) b.focus(); }, 20);", "", ""),
+      ("added as the email is hidden", "", "setTimeout(function () { u.style.display = 'none'; \(add) }, 20);", "", ""),
+      ("two boxes added", "", "setTimeout(function () { \(add) f.appendChild(b.cloneNode()); }, 20);", "", ""),
+      ("added while the list was open", "", "", "", add),
+    ]
+    for page in pages {
+      try await load("""
+        <form id="f" action="javascript:void(0)">
+          <input id="u" type="email" name="email" placeholder="Email" style="width:200px;height:20px">
+          \(page.box)<button id="next" type="button">Next</button>
+        </form>
+        <script>
+          var f = document.getElementById('f'), u = document.getElementById('u'), next = document.getElementById('next');
+          function p() { return document.getElementById('p'); }
+          window.__writes = 0;
+          f.addEventListener('focusin', function (e) { if (e.target === p() && !window.__unlock) p().readOnly = false; });
+          f.addEventListener('input', function (e) { if (e.target === p()) window.__writes++; });
+          u.addEventListener('input', function () { \(page.onInput) }, { once: true });
+          next.addEventListener('click', function () { setTimeout(function () { if (!p()) { \(add) } }, 20); });
+        </script>
+        """)
+      let (token, fieldId) = try await focusUsername()
+      if !page.beforePick.isEmpty { try await js("\(page.beforePick) 0") }
+      let reply = try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                                        token: token, username: "octo@example.com", password: "hunter2",
+                                                                        expectedFieldId: fieldId, fromFocus: true))) as? [String: Any]
+      XCTAssertEqual(reply?["user"] as? Bool, true, page.name)
+      XCTAssertNil(reply?["incomplete"], page.name)
+      try await PageScriptInjection.drainPage(webView, ms: page.name == "enabled after the wait" ? 950 : 250)
+      let after = try await js("JSON.stringify([u.value, p().value, p().disabled || p().readOnly, window.__writes])") as? String
+      XCTAssertEqual(after, #"["octo@example.com","\#(page.filled)",false,\#(page.filled.isEmpty ? 0 : 1)]"#, page.name)
+    }
+
+    // Another login picked before the box is usable: only that one's password goes in. Both picks and the page's change
+    // are one script, so the half second doesn't run between calls from here.
+    try await load("""
+      <form id="f" action="javascript:void(0)">
+        <input id="u" type="email" name="email" style="width:200px;height:20px">\(box) disabled><button type="submit">Log in</button>
+      </form>
+      """)
+    let (token, fieldId) = try await focusUsername()
+    let picks = [("octo@example.com", "hunter2"), ("cat@example.com", "hunter3")].map { username, password in
+      PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com", token: token,
+                                               username: username, password: password, expectedFieldId: fieldId, fromFocus: true))
+    }
+    try await js(picks.joined(separator: " ") + " setTimeout(function () { document.getElementById('p').disabled = false; }, 0); 0")
+    try await PageScriptInjection.drainPage(webView, ms: 250)
+    let last = try await js("document.getElementById('u').value + ' ' + document.getElementById('p').value") as? String
+    XCTAssertEqual(last, "cat@example.com hunter3")
+  }
+
+  private func focusUsername() async throws -> (token: String, fieldId: Int) {
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "username" }
+    return (try XCTUnwrap(recorder.last("focus")?["token"] as? String), try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int))
   }
 
   /// Dew Agent's sign-in (`agentFill`, the top frame's own form): only a form that does nothing but sign in is filled, and

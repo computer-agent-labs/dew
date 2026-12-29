@@ -1504,7 +1504,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       // A form drawn from its own state (a framework's controlled fields) answers the email at once: it enables the
       // password box only then, or draws a new one. A pick on the email after the ask fills both, and the page's state
-      // has both. Background: the field is focused by script and the row chosen through the controller.
+      // has both. So does a form that enables the box a moment later, or whose box is read-only until it has focus.
+      // Background: the field is focused by script and the row chosen through the controller.
       s.test("passwords: a pick on the email of a form that redraws its password box as the email changes fills both", timeout: 90,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
@@ -1530,7 +1531,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
         let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
-        for mode in ["enable", "redraw"] {
+        for mode in ["enable", "redraw", "enable-late", "readonly"] {
           try await ctx.step("?mode=\(mode)") {
             if mode != "enable" {
               let next = try ctx.fixture("/passwords/redraw-login.html?mode=\(mode)").absoluteString
@@ -1538,6 +1539,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
               try await ctx.waitForJS(browser, "location.search.indexOf('mode=\(mode)') >= 0", timeout: 10)
             }
             try await ctx.waitForJS(browser, "window.__ready === true && !!window.__dewFields && !!document.getElementById('p')", timeout: 15)
+            // Dew unlocks a read-only box by focusing it: a Chromium page in the background gets focus events only with
+            // focus emulation.
+            if mode == "readonly", browser.pageEngine == .chromium {
+              _ = try await browser.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": true])
+            }
             _ = try await ctx.js(browser, "(function(){ var e = document.getElementById('u'); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
             if !(await ctx.poll(timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }) {
               let page = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus()})").brief()) ?? "?"

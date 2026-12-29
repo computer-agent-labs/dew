@@ -1058,10 +1058,8 @@ public enum PasswordsPageScript {
     }
     return boxes.length === 1 ? boxes[0] : null;
   }
-  // The form's one password box when the page shows it but won't take typing yet (disabled or read-only until the
-  // username has text, as some sign-in forms do): a fill picked on the username fills it if writing the username makes
-  // it usable (`fill`). Never a box the page adds after the list showed: it is part of the field's id (`fieldIdFor`).
-  function laterPasswordFor(userEl, form) {
+  // The one password box the username's form shows, usable or not; null with none or more than one.
+  function onlyPasswordFor(userEl, form) {
     if (!userEl) return null;
     var rawBoxes = form ? allFormControls(form) : ((userEl.getRootNode ? userEl.getRootNode() : document).querySelectorAll('input[type=password]'));
     var boxes = [];
@@ -1071,7 +1069,15 @@ public enum PasswordsPageScript {
         boxes[boxes.length] = b;
       }
     }
-    return boxes.length === 1 && (isDisabled(boxes[0]) || boxes[0].readOnly) ? boxes[0] : null;
+    return boxes.length === 1 ? boxes[0] : null;
+  }
+  // The form's one password box when the page shows it but won't take typing yet (disabled or read-only until the
+  // username has text, as some sign-in forms do): a fill picked on the username fills it if writing the username makes
+  // it usable (`fill`), or if the page does so a moment later (`startLateFill`). It is part of the field's id
+  // (`fieldIdFor`).
+  function laterPasswordFor(userEl, form) {
+    var box = onlyPasswordFor(userEl, form);
+    return box && (isDisabled(box) || box.readOnly) ? box : null;
   }
   function publishFields(force) {
     if (!token) return;
@@ -1431,8 +1437,8 @@ public enum PasswordsPageScript {
           }
           pass = meta.pairedPass;
         } else {
-          // Genuine username-only step at selection time: do not fill a password field injected during Touch ID (a box
-          // shown but not usable yet at selection, `meta.laterPass`, is looked at again once the username is in).
+          // No usable password box at selection time: only the username is written now. A box shown but not usable yet
+          // (`meta.laterPass`) is looked at again once the username is in, and `startLateFill` watches the form a moment.
           pass = null;
         }
       } else {
@@ -1472,7 +1478,96 @@ public enum PasswordsPageScript {
     }
     return { user: user, pass: pass, meta: matchedMeta, incomplete: false };
   }
+  // A pick on a username whose form had no usable password box: the page may enable the box, add it or draw a new one a
+  // moment after the username is in, or unlock a read-only one when it gets focus. The form is looked at for up to
+  // LATE_FILL_MS, and its one password box takes the password once. The password waits only in `lateFill`, dropped when
+  // it's written, when the time is up, when the page goes away, and as soon as the person or the page moves on: a key, a
+  // click, typing, a submit, focus anywhere else, another pick. So a two-step sign-in's password step, reached with
+  // Next or Enter or focused by the page, still asks for its own pick.
+  var LATE_FILL_MS = 500, LATE_FILL_STEP_MS = 50, lateFill = null;
+  var clockNow = window.Date && window.Date.now;
+  function dropLateFill() {
+    var late = lateFill;
+    if (!late) return;
+    lateFill = null;
+    late.password = null;
+    if (late.timer !== null) { clearTimer(window, late.timer); late.timer = null; }
+    removeEvent(window, 'keydown', onLatePersonEvent, true);
+    removeEvent(window, 'input', onLatePersonEvent, true);
+    removeEvent(window, 'pointerdown', onLatePersonEvent, true);
+  }
+  function onLatePersonEvent(e) { if (e.isTrusted) dropLateFill(); }
+  function startLateFill(user, form, password, notExpired) {
+    dropLateFill();
+    lateFill = { __proto__: null, user: user, form: form, username: user.value, password: password, gen: streamGen,
+                 top: topOrigin(), until: clockNow() + LATE_FILL_MS, notExpired: notExpired, focusTried: false, timer: null };
+    addEvent(window, 'keydown', onLatePersonEvent, true);
+    addEvent(window, 'input', onLatePersonEvent, true);
+    addEvent(window, 'pointerdown', onLatePersonEvent, true);
+    return stepLateFill();
+  }
+  // The page and the username are as the fill left them: same form, still shown, same text, and still the field in use (or `box`, while
+  // Dew has it focused).
+  function lateFillHolds(late, box) {
+    var user = late.user;
+    return lateFill === late && late.gen === streamGen && late.top === topOrigin() && clockNow() <= late.until &&
+      (typeof late.notExpired !== 'function' || !!late.notExpired()) &&
+      isValidLoginUser(user) && typeOf(user) === 'username' && visible(user) && formOf(user) === late.form &&
+      user.value === late.username &&
+      ((box && deepActiveElement() === box) ||
+        matchesLiveFocus(user, focusedMeta && focusedMeta.el === user ? focusedMeta : null, false)) &&
+      canaryIntact();
+  }
+  // Focus moved by Dew itself: no list opens for it, and it isn't the person choosing another field. True when the
+  // page got the `focus` event (an unfocused page may get only `focusin`, or neither).
+  function focusQuietly(el) {
+    var prevManual = activeManualFill, prevInternal = internalFocusEl, reached = false;
+    var onFocus = function () { reached = true; };
+    activeManualFill = true;
+    internalFocusEl = el;
+    addEvent(el, 'focus', onFocus, true);
+    try { el.focus(); } catch (e) {} finally {
+      removeEvent(el, 'focus', onFocus, true);
+      internalFocusEl = prevInternal;
+      activeManualFill = prevManual;
+    }
+    return reached;
+  }
+  // One look at the form; true when the password went in.
+  function stepLateFill() {
+    var late = lateFill;
+    if (!late) return false;
+    late.timer = null;
+    if (!lateFillHolds(late, null)) { dropLateFill(); return false; }
+    var box = onlyPasswordFor(late.user, late.form), tried = null;
+    if (box && box.value !== '') { dropLateFill(); return false; }
+    // Read-only until it has focus: tried until one focus event reaches the page (one behind another window or Touch ID's
+    // sheet may get none).
+    if (box && box.readOnly && !isDisabled(box) && !late.focusTried) {
+      var type = typeOf(box);
+      if (type !== 'new-password' && type !== 'confirm-password') {
+        tried = box;
+        late.focusTried = focusQuietly(box);
+        box = lateFill === late ? onlyPasswordFor(late.user, late.form) : null;
+      }
+    }
+    if (box && box.value === '' && isValidLoginPass(box) && lateFillHolds(late, tried)) {
+      var password = late.password;
+      dropLateFill();
+      if (!setValue(box, password)) return false;
+      if (box.isConnected && isValidLoginPass(box)) {
+        try { internalFocusEl = box; box.focus(); } catch (e) {} finally { internalFocusEl = null; }
+        if (deepActiveElement() === box && (!focusedMeta || focusedMeta.el !== box)) postFocus(box);
+      }
+      return true;
+    }
+    if (tried && deepActiveElement() === tried && late.user.isConnected) focusQuietly(late.user);
+    if (!lateFillHolds(late, null)) { dropLateFill(); return false; }
+    late.timer = setTimer(window, stepLateFill, LATE_FILL_STEP_MS);
+    return false;
+  }
   function fill(username, password, agent, code, expectedFieldId, notExpired, onSubmitDone, fromFocus) {
+    dropLateFill();
     drainMutations();
     var startGen = streamGen;
     var startSelGen = selectionGen;
@@ -1595,6 +1690,10 @@ public enum PasswordsPageScript {
       if (fillFocusRoot) addEvent(fillFocusRoot, 'focusout', onFillFocusOut, true);
     }
     var passBeforeWrite = pass && pass.isConnected ? pass : null;
+    // The late fill is for what the page does once the username is in: a form whose password box already isn't the one
+    // the list showed for (added or swapped while it was open) gets only the username.
+    var lateFillFits = !!(!agent && meta && meta.role === 'username' && !meta.pairedPass &&
+      onlyPasswordFor(user, meta.form) === (meta.laterPass || null));
     try {
       if (canFillUser) {
         filledUser = setValue(user, username);
@@ -1708,6 +1807,10 @@ public enum PasswordsPageScript {
     if (agent && codeRes.wroteAny && !filledCode) incomplete = true;
     if (agent && !!form && (filledUser || filledPass) && !agentDestIntact()) incomplete = true;
     listShowing = false; highlighted = false; unfollow();
+    if (lateFillFits && filledUser && !wantPass && !incomplete && typeof password === 'string' && password !== '' &&
+        selectionGen === startSelGen && user.isConnected && alive()) {
+      filledPass = startLateFill(user, meta.form, password, notExpired);
+    }
     var sendTarget = filledPass ? pass : user;
     var sent = agent && !incomplete && (filledUser || filledPass) && (!codeEl || filledCode) && alive()
       ? send(sendTarget, {
@@ -2243,6 +2346,7 @@ public enum PasswordsPageScript {
     focusSeq++;
     drainMutations();
     var t = eventTarget(e);
+    if (lateFill && t !== lateFill.user && t !== internalFocusEl) dropLateFill();
     if (t && t.ownerDocument && t.ownerDocument !== document) return;
     watchShadowRoot(t, false);
     if (activeManualFill) {
@@ -2312,8 +2416,9 @@ public enum PasswordsPageScript {
       }
     }, 0);
   }
-  function onDocSubmit(e) { capture(e.target); }
+  function onDocSubmit(e) { dropLateFill(); capture(e.target); }
   function onDocClick(e) {
+    dropLateFill();
     var t = eventTarget(e);
     var b = t && t.closest ? t.closest('button,input[type=submit],input[type=image],[role=button]') : null;
     if (!b) return;
@@ -2336,6 +2441,7 @@ public enum PasswordsPageScript {
     }
   }
   function onWinPageHide() {
+    dropLateFill();
     capture();
     streamGen++;
     focusSeq++;
@@ -2368,6 +2474,7 @@ public enum PasswordsPageScript {
   }
   function onWinPageShow(e) {
     if (!e || !e.persisted) return;
+    dropLateFill();
     streamGen++;
     focusSeq++;
     listSeq++;
@@ -2632,6 +2739,7 @@ public enum PasswordsPageScript {
     }, 100);
   }
   function rebind() {
+    dropLateFill();
     streamGen++;
     focusSeq++;
     listSeq++;
