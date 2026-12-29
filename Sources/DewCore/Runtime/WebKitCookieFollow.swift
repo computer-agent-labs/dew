@@ -541,6 +541,15 @@ public final class WebKitCookieFollow {
     return cookie.isExpired(at: Date()) ? stored == nil : stored?.value == cookie.value
   }
 
+  /// Whether a store holds any of a copy's writes. A copy that sets cookies is judged by those: a store that lost the
+  /// writes reads back without them, and maybe empty, which a delete alone can't tell from a delete that landed. A copy
+  /// that only deletes (a sign-out) is judged by its deletes: kept at the old mark, the site's next check would take that
+  /// copy for WebKit's own change and copy WebKit's signed-out set back over a sign-in Chromium had meanwhile.
+  static func holdsAny(of writes: [CookieRecord], in store: [CookieRecord], now: Date = Date()) -> Bool {
+    let sets = writes.filter { !$0.isExpired(at: now) }
+    return (sets.isEmpty ? writes : sets).contains { has($0, in: store) }
+  }
+
   /// Whether a WebKit page of `site` is open, a page whose load still waits for the site's cookies included, and the page
   /// an engine switch or Back is leaving: no longer the tab's, still live under the switch's cover until the new page
   /// draws (`TabRuntime.leavingBrowsers`).
@@ -852,10 +861,9 @@ public final class WebKitCookieFollow {
                     webKit: [CookieRecord], lead: PageEngine, loaded: PageEngine?)] = []
       for site in marked {
         guard let key = WebKitPlaybackFailures.key(site: site, profile: profile) else { continue }
-        // A store that lost the writes has none of them (one not ready for cookies yet): the site takes no mark, and its
+        // A store that lost the writes holds none of them (one not ready for cookies yet): the site takes no mark, and its
         // next WebKit load copies again.
-        if let writes = webKitWrites[site],
-           !writes.contains(where: { cookie in (webKitNow[site] ?? []).contains { $0.key == cookie.key && $0.value == cookie.value } }) {
+        if let writes = webKitWrites[site], !Self.holdsAny(of: writes, in: webKitNow[site] ?? []) {
           toppedUp.remove(key)
           log?("webkit cookies: WebKit's store has none of the \(writes.count) written: tried again at the next load")
           continue
