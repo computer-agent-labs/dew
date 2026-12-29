@@ -2565,6 +2565,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
       }
     }
+    // With Dew hidden none of its browser windows is on screen, so AppKit takes the last window that is (a floating
+    // video's) for the last one of all. A browser window that's open still counts.
+    if sender.isHidden, services?.windows.hasOpenWindow == true { return false }
     return !isSwitchingAccountData
   }
 

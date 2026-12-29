@@ -879,6 +879,43 @@ extension UISuites {
       ctx.expectEqual(await p.result("floating"), .string("a"), "the page's own, though paused")
     }
 
+    s.test("auto picture in picture: with Dew hidden, the floating video closed by its close button or by its page leaves Dew running",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      ctx.onCleanup { if NSApp.isHidden { NSApp.unhide(nil) } }
+      for way in ["its close button", "its page"] {
+        try await p.play()
+        try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+        let other = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 200, height: 150))
+        NSApp.hide(nil)
+        try await ctx.waitUntil("\(way): the video floats while Dew is hidden", timeout: 8) {
+          NSApp.isHidden && p.tab.liveState.isInPictureInPicture && !pips.onScreen().isEmpty
+        }
+        let float = try ctx.unwrap(pips.windows().first, "the floating window")
+        try await self.windowAtRest(ctx, "\(way): the float settled", in: float)
+        if way == "its close button" {
+          // At its top right (Chromium 158); the float's controls come up under the pointer.
+          let close = NSPoint(x: float.frame.maxX - 17, y: float.frame.maxY - 17)
+          await FloatMouse.move(to: close)
+          await ctx.sleep(0.6)
+          await FloatMouse.click(at: close)
+        } else {
+          _ = try await ctx.js(p.browser, "document.exitPictureInPicture().then(() => 1)")
+        }
+        try await ctx.waitUntil("\(way) closes it", timeout: 5) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
+        // It was the last window on screen: AppKit asks right after whether Dew should quit, and a quit ends the run here.
+        await ctx.sleep(1.5)
+        ctx.expect(NSApp.isHidden && !p.app.isClosed, "\(way): Dew runs on, hidden, its browser window open")
+        other.close()
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        p.w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("\(way): Dew back with its window", timeout: 5) { NSApp.isActive && p.w.isVisible && p.w.isKeyWindow }
+      }
+    }
+
     s.test("auto picture in picture: going to another workspace, minimizing the window or the page's mini-window, or hiding Dew floats it on screen, and quit takes it away with Dew; the page closed floats nothing",
            timeout: 120, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])

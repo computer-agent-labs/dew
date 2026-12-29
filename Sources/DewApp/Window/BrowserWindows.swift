@@ -80,6 +80,9 @@ final class BrowserWindows {
     entries.first { $0.app.currentWorkspace === workspace }?.app
   }
 
+  /// A browser window is open, on screen or not (minimized, or hidden with Dew).
+  var hasOpenWindow: Bool { entries.contains { !$0.app.isClosed && $0.controller?.window != nil } }
+
   func controller(of app: AppState) -> MainWindowController? {
     entries.first { $0.app === app }?.controller
   }
