@@ -353,9 +353,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   private var unflattenedTitle: String? {
     if isNewPage { return "New Page" }
     // An agent thread's tab is named after its thread (`AgentThread.title`), given as the tab's title.
+    if dewPage == .agentPage, let page = workspace?.library?.agentPage(pointedBy: self) { return page.unflattenedTitle }
     if dewPage == .agentThread {
       if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
       if let title, !title.isEmpty { return title }
+      // A row pointing at the chat (`BrowserActions+ChatRows`) has no title of its own: the chat's name.
+      if let chat = workspace?.library?.chat(shownBy: self) { return chat.kind == .dewAgent ? chat.title ?? "New chat" : chat.displayTitle }
     }
     if let dewPage { return NativePages.title(url) ?? dewPage.title }
     if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }

@@ -1221,27 +1221,21 @@ final class WorkspaceColumnPreview: NSView {
       showsFavorites = app.actions.showsFavorites(in: ws) && !favorites.isEmpty
       editsFavorites = app.actions.editsFavorites(in: ws)
       // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
-      // The Agents hub's list always has the list's own line, never the fixed one.
-      pinnedSection = app.preferences.pinnedSectionEnabled || ws.isAgents
+      pinnedSection = app.preferences.pinnedSectionEnabled
       if pinnedSection { titleToList = Sidebar.titleToList(of: ws) }
       look = PreviewLook(app, ws)
     }
   }
 
-  /// What a preview row takes when it's built beyond its identity: a page's depth (a subpage's indent), a card's ends,
-  /// a hub section's count. The row drew them as they were then (`content(for:)`), so they're compared too.
+  /// What a preview row takes when it's built beyond its identity: a page's depth (a subpage's indent), a card's ends.
+  /// The row drew them as they were then (`content(for:)`), so they're compared too.
   struct RowLook: Equatable {
     var subTab = false
     var card: SidebarRow.CardEdges?
-    var count: Int?
 
     @MainActor init(_ row: SidebarRow) {
       card = row.card
-      switch row.kind {
-      case .tab(let tab, _): subTab = AgentHub.drawsAsSubTab(tab, card: row.card)
-      case .hubHeader(_, let n): count = n
-      default: break
-      }
+      if case .tab(let tab, _) = row.kind { subTab = tab.isSubTab }
     }
   }
 
@@ -1367,7 +1361,7 @@ final class WorkspaceColumnPreview: NSView {
       // not the palette and the preferences on each row: a palette write (Magic's New Page, ⌘T) woke every row of
       // the five previews, each tracking them itself. The same values from the same sources; a preview row reads none of
       // its pane parts (`isPreview`). Nil with `DEW_ROW_INPUTS_EACH=1`: it reads the window's, as before.
-      var content = RowContent(app: app, kind: .page(tab, section, isSubTab: AgentHub.drawsAsSubTab(tab, card: row.card), card: row.card))
+      var content = RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
       content.inputs = RowInputs.of(app)
       // Draw-only: no pointer, tooltips, hover areas, or observations while off screen. `DEW_PREVIEW_ROWS_FULL=1`:
       // full rows, as before.
@@ -1385,9 +1379,6 @@ final class WorkspaceColumnPreview: NSView {
       var content = RowContent(app: app, kind: .divider(divider, folder, card: row.card))
       content.drawOnly = true
       return content
-    case .newChat: return RowContent(app: app, kind: .newChat)
-    case .liveWall: return RowContent(app: app, kind: .liveWall)
-    case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))
     }
   }
 
@@ -1403,8 +1394,6 @@ final class WorkspaceColumnPreview: NSView {
     case .createPage, .emptyDropArea: return RowSize.pitch
     case .folderDropArea: return RowSize.pitch + card
     case .divider: return FolderMetrics.dividerRowHeight + card
-    case .newChat, .liveWall: return RowSize.pitch
-    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     }
   }
 

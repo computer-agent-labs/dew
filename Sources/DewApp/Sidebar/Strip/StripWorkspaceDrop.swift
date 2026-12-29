@@ -205,7 +205,7 @@ final class StripWorkspaceDrop: NSObject {
   }
 }
 
-/// The sidebar picker's last lines (Agent hub, Show gallery view), then its All Workspaces and Create buttons, outside the
+/// The sidebar picker's last line (Show gallery view), then its All Workspaces and Create buttons, outside the
 /// tile viewport.
 @MainActor
 private final class StripWorkspaceRowFooter: NSView {

@@ -274,7 +274,7 @@ public struct SidebarStripSelection: Equatable {
     var sideLit = false
     if splitShowsSide, focusedOnSecondary, let secondary = secondaryTab,
        case .item(let item) = entry.kind, let page = item.rootPage, !page.displayInSideView,
-       let side = page.workspace?.attachedSide(of: page), side === secondary {
+       let side = page.workspace?.drawnSide(of: page), side === secondary {
       sideLit = true
     }
     return (shownPage, sideLit)

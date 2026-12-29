@@ -24,7 +24,7 @@ enum StripPickup {
     case .item(.page(let tab, _)), .item(.pinned(let tab, _)): main = tab
     default: main = nil
     }
-    guard let main, main.workspace?.attachedSide(of: main) != nil else { return false }
+    guard let main, main.workspace?.drawnSide(of: main) != nil else { return false }
     return frame.width >= StripPill.iconPairWidth - 1 && start.x > frame.midX
   }
 
@@ -90,7 +90,7 @@ enum StripListCarry {
   static func releasesAtPlace(_ drag: StripDrag, app: AppState) -> Bool { holder?.releaseAtPlace(drag) == true }
 
   /// A row held at its own place in ☰'s list takes a depth there and may leave its folder by the gutter, as over the
-  /// column's own row. Not in Agents: a page there stays in its thread, flat (`AgentHub.accepts`).
+  /// column's own row. Not in Agents: a page there stays in its thread, flat.
   static func placeTakesDepth(_ page: BrowserTab) -> Bool { page.workspace?.isAgents != true }
 
   /// `session`'s place for `page` held where it is, as the workspace is now and for the pages the drag has carried since

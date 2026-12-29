@@ -361,7 +361,7 @@ final class StripDrag {
   static let carriedWidth: CGFloat = 36
 
   static func carriedWidth(_ dragged: StripDragged, sideHalf: Bool) -> CGFloat {
-    if !sideHalf, case .page(let page) = dragged, !page.displayInSideView, page.workspace?.attachedSide(of: page) != nil {
+    if !sideHalf, case .page(let page) = dragged, !page.displayInSideView, page.workspace?.drawnSide(of: page) != nil {
       return StripPill.iconPairWidth
     }
     return carriedWidth
@@ -388,7 +388,7 @@ final class StripDrag {
         default: return nil
         }
       }()
-      if let main = pairMain, let side = main.workspace?.attachedSide(of: main), frame.width >= StripPill.iconPairWidth - 1,
+      if let main = pairMain, let side = main.workspace?.drawnSide(of: main), frame.width >= StripPill.iconPairWidth - 1,
          start.x > frame.midX {
         what = .page(side)
         sideHalf = true
@@ -1494,7 +1494,7 @@ final class StripDrag {
   /// the column's page drag opens it: the split screen's place shows where a drop opens it.
   func openHoverSplit(_ app: AppState) {
     guard !openedHover, let lifted, case .page(let page) = lifted.dragged, !app.rightPanel.showing,
-          page.workspace === app.currentWorkspace, page.workspace?.isAgents != true,
+          page.workspace === app.currentWorkspace, page.workspace?.isAgents != true, !page.pointsAtAgents,
           !page.displayInSideView || page.attachedToID != nil || lifted.sideHalf else { return }
     openedHover = true
     // Outside an animated transaction, as the page drag writes it (the root's width animation moves it).

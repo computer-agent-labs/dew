@@ -677,8 +677,7 @@ final class StripPagesList: NSView {
     // All Pages shows the folder and divider's members regardless of the column's saved collapse (2026-12-07).
     let folder = FolderLayout.folder(of: gesture.page)
     let divider = FolderLayout.divider(of: gesture.page)
-    // Agents: a page stays among its own thread's pages, flat under its chat (`AgentHub.accepts`, the strip's own rule
-    // there): its place takes no depth and has no way out by the gutter (let go in the gutter, the page left
+    // Agents: a page stays among its own thread's pages, flat under its chat: its place takes no depth and has no way out by the gutter (let go in the gutter, the page left
     // its thread, and the thread's profile with it).
     if StripListCarry.placeTakesDepth(gesture.page) {
       let indent = folder == nil ? 0 : FolderMetrics.indent
@@ -915,7 +914,7 @@ final class StripPagesList: NSView {
     }
     func recordPage(_ tab: BrowserTab, at planIdx: Int) {
       newPageIndex[tab.id] = planIdx
-      if !tab.displayInSideView, let side = tab.workspace?.attachedSide(of: tab) {
+      if !tab.displayInSideView, let side = tab.workspace?.drawnSide(of: tab) {
         newPageIndex[side.id] = planIdx
       }
     }
@@ -1141,7 +1140,7 @@ final class StripPagesList: NSView {
               if case .page(let tab, _) = child.kind {
                 let matchesMain = pinnedPages.contains(tab.id)
                 let matchesSide = !matchesMain && !tab.displayInSideView
-                  && (tab.workspace?.attachedSide(of: tab).map { pinnedPages.contains($0.id) } ?? false)
+                  && (tab.workspace?.drawnSide(of: tab).map { pinnedPages.contains($0.id) } ?? false)
                 if matchesMain || matchesSide { set.insert(ci) }
               }
             }
@@ -1590,7 +1589,7 @@ final class StripPagesList: NSView {
         _ = self.tab.workspace?.primaryTab?.id
         _ = self.tab.workspace?.secondaryTab?.id
         _ = self.app.palette.accent
-        _ = self.tab.workspace.flatMap { ws in self.tab.displayInSideView ? nil : ws.attachedSide(of: self.tab) }?.titleForTabRow
+        _ = self.tab.workspace.flatMap { ws in self.tab.displayInSideView ? nil : ws.drawnSide(of: self.tab) }?.titleForTabRow
         _ = self.tab.workspace?.liveState.focusedOn
         _ = self.app.splitScreenShowsSideTab
         _ = self.app.activeFavorite?.id
@@ -1669,7 +1668,7 @@ final class StripPagesList: NSView {
 
     private func sync() {
       let ws = tab.workspace
-      side = tab.displayInSideView ? nil : ws?.attachedSide(of: tab)
+      side = tab.displayInSideView ? nil : ws?.drawnSide(of: tab)
       isThread = tab.dewPage == .agentThread
       isShown = ws?.primaryTab === tab || ws?.secondaryTab === tab || (side.map { ws?.secondaryTab === $0 } ?? false)
       pane = isShown ? StripColors.pane(of: tab, app) : StripColors.Pane()

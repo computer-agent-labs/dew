@@ -18,8 +18,6 @@ protocol TopBarExtras: AnyObject {
   func translate(_ tab: BrowserTab, app: AppState)
   /// Translate's popover, hung from its button while it shows.
   func translatorPopover(app: AppState) -> (any TranslatorPopoverHost)?
-  /// Whether an outside agent's thread has a run going (its title is drawn in the thread's header then).
-  func threadHasRun(_ thread: UUID) -> Bool
   /// Whether the page has an agent's mark or Dew Agent's notice placed by its title: the pill publishes its title's gap
   /// then (`PageMarkerSpace`), as it does for an extension's marker.
   func agentLabelShows(on tabID: UUID) -> Bool

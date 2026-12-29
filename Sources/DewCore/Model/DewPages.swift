@@ -13,6 +13,9 @@ public enum DewPage: String, CaseIterable, Sendable {
   /// the pane where a page would be. The id in its path is the thread's (`AgentThread`): how the tab finds its chat again
   /// after a relaunch.
   case agentThread = "agent-thread"
+  /// A row for an agent's page in a workspace of the person's (`dew://agent-page/<id>`, `BrowserActions+ChatRows`): its pane
+  /// shows the page itself, which stays its chat's (`BrowserLibrary.shownPage`). The id in its path is the page's.
+  case agentPage = "agent-page"
   /// Catch the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
   /// Its address from before the game's rename, `dew://find-the-raccoon`, still opens it (`page(_:)`), so saved and
   /// restored pages keep working.
@@ -33,6 +36,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     case .acknowledgements: return "Acknowledgements"
     case .agents: return "Agent threads"
     case .agentThread: return "Dew Agent"
+    case .agentPage: return "Page"
     case .catchTheRaccoon: return "Catch the Raccoon"
     case .recoveryCode: return "Recovery code"
     }
@@ -46,6 +50,17 @@ public enum DewPage: String, CaseIterable, Sendable {
   /// The thread a tab's address names, nil for any other address (or one with no readable id).
   public static func agentThreadID(_ url: URL?) -> UUID? {
     guard page(url) == .agentThread, let url else { return nil }
+    return UUID(uuidString: url.lastPathComponent)
+  }
+
+  /// The address of a row pointing at an agent's page (`dew://agent-page/<id>`).
+  public static func agentPageURL(_ id: UUID) -> URL {
+    URL(string: "\(BrowserTab.internalScheme)://\(DewPage.agentPage.rawValue)/\(id.uuidString)")!
+  }
+
+  /// The agent's page a row's address names, nil for any other address.
+  public static func agentPageID(_ url: URL?) -> UUID? {
+    guard page(url) == .agentPage, let url else { return nil }
     return UUID(uuidString: url.lastPathComponent)
   }
 
@@ -63,5 +78,5 @@ public enum DewPage: String, CaseIterable, Sendable {
   /// / `dew run`'s pop-out leave it where it is. Only the way out is shut: should one be in a mini-window anyway, ⌥O
   /// still brings it back (`TabSummary.canToggleMiniWindow`, a defensive check; `miniWindowID` isn't saved, so none
   /// comes back from before).
-  public static func canPopOut(_ url: URL?) -> Bool { page(url) != .agentThread }
+  public static func canPopOut(_ url: URL?) -> Bool { page(url) != .agentThread && page(url) != .agentPage }
 }

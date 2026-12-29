@@ -407,7 +407,7 @@ final class PageHoverCardController {
   /// The side page a main page's row shows beside it (`Workspace.attachedSide`): its card shows both.
   static func pairedSide(of tab: BrowserTab) -> BrowserTab? {
     guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
-    return workspace.attachedSide(of: tab)
+    return workspace.drawnSide(of: tab)
   }
 
   /// Starts decoding the picture just before the card shows, so it's there with the card (a pair's two).

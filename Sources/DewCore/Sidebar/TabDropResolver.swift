@@ -39,13 +39,8 @@ public enum TabDropResolver {
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.workspace {
       return .cancelled
     }
-    // Agents: only a thread's own pages, among its pages, checked for the whole selection at the drop as at the hover
-    // (`AgentHub.accepts`).
-    if session.workspace?.isAgents == true {
-      guard let slot = session.draggedPosition, AgentHub.accepts(session, over: slot.tab, above: slot.above, library: actions.library) else {
-        return .cancelled
-      }
-    }
+    // Agents' chats and pages are in no list to be dragged from: their folders stay as their chats made them.
+    if session.workspace?.isAgents == true { return .cancelled }
     if let folder = session.draggedFolder { return dropFolder(folder, session: session, actions: actions) }
     if let divider = session.draggedDivider { return dropDivider(divider, session: session, actions: actions) }
     return undoableDrop(session, actions) { dropPages(session, actions: actions) }
@@ -124,8 +119,10 @@ public enum TabDropResolver {
   /// The roots at `slot` (the drag's slot by default), as subpages or not (`sub`: the drag's indent by default).
   private static func dropPages(_ session: TabDragSession, actions: BrowserActions, at first: DropSlot? = nil,
                                 sub forced: Bool? = nil) -> Outcome {
-    let roots = session.roots
     let start = first ?? session.draggedPosition
+    // An agent's chat or page has no place in the Side section: it stays, and the pages dragged with it go.
+    let roots = session.roots.filter { start?.tab.displayInSideView != true || !$0.pointsAtAgents }
+    guard !roots.isEmpty else { return .cancelled }
     var slot = start
     for (i, tab) in roots.enumerated() {
       let sub = forced ?? session.draggedIsSubTab ?? tab.isSubTab
@@ -255,6 +252,10 @@ public enum TabDropResolver {
       if !sub && tab.isSubTab { actions.removeSubtab(tab, canUndo: false) }
       return
     }
+    // An agent's chat or page has no place in the Side section.
+    if overTab.displayInSideView, tab.pointsAtAgents { return }
+    // Nor is it a subpage: it would go to Side with its parent.
+    let sub = sub && !tab.pointsAtAgents
     let list = ws.tabList(for: overTab)
     guard let overIndex = list.firstIndex(of: overTab) else { return }
 
@@ -287,6 +288,7 @@ public enum TabDropResolver {
       guard overTab !== tab else { return }
       let realParent = overTab.parent ?? overTab
       guard realParent !== tab else { return }
+      if realParent.pointsAtAgents { return drop(tab, slot: slot, sub: false, actions: actions, excluded: excluded) }
       leaveFamily(tab, toSectionOf: overTab, actions: actions)
       moveForDrop(tab, relativeTo: overTab, isAbove: false)
       tab.parent = realParent

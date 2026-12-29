@@ -77,7 +77,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       let ruleList = context.linkRules
       empty.isHidden = !ruleList.isEmpty
       for rule in ruleList {
-        let row = RuleRow(app: app, rule: rule, choices: WorkspaceSummary.linkRuleChoices(context.workspaces, keeping: rule.workspaceID), pausedIn: archived[rule.workspaceID], context: context)
+        let row = RuleRow(app: app, rule: rule, choices: WorkspaceSummary.linkRuleChoices(context.workspaces), pausedIn: archived[rule.workspaceID], context: context)
         rules.append(row)
         addSubview(row)
       }

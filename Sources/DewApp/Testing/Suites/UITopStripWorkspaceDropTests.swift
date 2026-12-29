@@ -131,24 +131,17 @@ extension UISuites {
           mouse(.mouseMoved, at: CGPoint(x: rect().maxX + 30, y: rect().midY))
           ctx.capture(window, "workspace-drop-\(label)")
 
-          // The sidebar picker's last lines, under the workspaces and over the corner buttons.
-          let hubLine = "workspaceRow.pinned.\(Workspace.agentsWorkspaceId.uuidString)", galleryLine = "workspaceRow.gallery"
-          let hubRect = try ctx.unwrap(E2EViewFrames.frame(hubLine, in: window), "\(label): Agent hub's line")
+          // The sidebar picker's last line, under the workspaces and over the corner buttons.
+          let galleryLine = "workspaceRow.gallery"
           let galleryRect = try ctx.unwrap(E2EViewFrames.frame(galleryLine, in: window), "\(label): Show gallery view")
           let allRect = try ctx.unwrap(descendants(AllWorkspacesButton.self, in: view).first.map { $0.convert($0.bounds, to: nil) }, "the box")
           let tilesRect = try ctx.unwrap(descendants(WorkspaceRowScrollView.self, in: view).first.map { $0.convert($0.bounds, to: nil) }, "the tiles")
-          ctx.expect(tilesRect.minY >= hubRect.maxY - 0.5 && hubRect.minY >= galleryRect.maxY - 0.5 && galleryRect.minY >= allRect.maxY - 0.5,
-                     "\(label): the workspaces, Agent hub, Show gallery view, then the buttons",
-                     "\(tilesRect) \(hubRect) \(galleryRect) \(allRect)")
-          ctx.expect(rect().contains(hubRect) && rect().contains(galleryRect), "\(label): both lines are inside the list")
+          ctx.expect(tilesRect.minY >= galleryRect.maxY - 0.5 && galleryRect.minY >= allRect.maxY - 0.5,
+                     "\(label): the workspaces, Show gallery view, then the buttons",
+                     "\(tilesRect) \(galleryRect) \(allRect)")
+          ctx.expect(rect().contains(galleryRect), "\(label): its line is inside the list")
           if !floating {
-            await click(center(hubRect))
-            try await ctx.waitUntil("\(label): Agent hub's line goes there and the list closes", timeout: 4) {
-              app.currentWorkspace?.isAgents == true && !row.isVisible
-            }
-            app.actions.goToWorkspace(first)
-            try await openChip()
-            await click(center(try ctx.unwrap(E2EViewFrames.frame(galleryLine, in: window), "Show gallery view again")))
+            await click(center(galleryRect))
             try await ctx.waitUntil("\(label): Show gallery view opens the Workspaces sheet and the list closes", timeout: 4) {
               app.commandSystem?.env.modals.modal == .workspaceOverview && !row.isVisible
             }

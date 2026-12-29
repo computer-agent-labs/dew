@@ -65,5 +65,5 @@ Codex, Cursor and others) to use it. All of it sits behind one switch, "Let agen
 per-site cards. It's in Settings › Advanced, under Outside agents, where its Manage opens Connected agents: the dew
 command's Install, a switch per agent's skill folder, one for Claude Desktop's MCP entry, and "MCP server for all
 agents". What shows an agent at work is the app's own too: the marker on the pages it acts on and its glow at the
-card's edge, Stop, the menu bar's Agents panel, the agent's pointer, the person taking a page over, and questions to
+card's edge, Stop, the menu bar's agents panel, the agent's pointer, the person taking a page over, and questions to
 the person (`dew ask-human`'s banner and needs-you card, `dew dialog ask`), with `dew point`.

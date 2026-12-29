@@ -15,6 +15,8 @@ extension DewCommands {
   /// What stands for a private page's title, and a private workspace's name, where they're counted.
   static let privatePageName = "private page"
   static let privateWorkspaceName = "private workspace"
+  /// What stands for another agent's page's title.
+  static let anotherPageName = "another agent's page"
 
   /// A command from outside the app: a socket's caller, or an agent's tool.
   static var holdsPrivatePages: Bool { caller != nil || forAgentTool }
@@ -23,6 +25,21 @@ extension DewCommands {
   /// (`TabRuntime.dewAgentIsOff`).
   static func isPrivatePage(_ summary: TabSummary, app: AppState) -> Bool {
     summary.isPrivate || (app.findTab(summary.id).map { app.runtime.dewAgentIsOff(on: $0) } ?? false)
+  }
+
+  /// Whether page `id` is another agent's to this caller (a session's, a Dew Agent chat's), so it reads neither its title,
+  /// its address nor its id, open in Main or not.
+  func isAnotherAgentsPage(_ id: UUID, app: AppState) -> Bool {
+    guard let tab = app.findTab(id), tab.workspace?.isAgents == true else { return false }
+    if (try? refuseOtherThreadsPage(id)) == nil { return true }
+    // Dew Agent (which `refuseOtherThreadsPage` leaves to its own checks): only its chat's thread's.
+    return Self.isDewAgentCall && Self.threadPages?.chatThread.map({ app.library.agentThread(owning: tab)?.id == $0 }) != true
+  }
+
+  /// What stands for the title of a page this caller may only count, nil for one it may read.
+  func hiddenPageName(_ summary: TabSummary, app: AppState) -> String? {
+    if Self.holdsPrivatePages, Self.isPrivatePage(summary, app: app) { return Self.privatePageName }
+    return isAnotherAgentsPage(summary.id, app: app) ? Self.anotherPageName : nil
   }
 
   /// Refuses a private page to a command from outside the app.
@@ -40,11 +57,12 @@ extension DewCommands {
     if showsPrivate { throw Failure(Self.privatePageRefusal, code: 3) }
   }
 
-  /// A private page's `dew tabs` row: its number alone, counted, never its title, address or id.
-  static func privateTabRow(number: Int?) -> (row: [String], data: [String: Any]) {
-    var data: [String: Any] = ["private": true]
+  /// A private page's `dew tabs` row, or that of another agent's page open in a workspace: its number alone, counted,
+  /// never its title, address or id.
+  static func privateTabRow(number: Int?, anotherAgents: Bool = false) -> (row: [String], data: [String: Any]) {
+    var data: [String: Any] = [anotherAgents ? "anotherAgent" : "private": true]
     if let number { data["number"] = number }
-    return ([number.map(String.init) ?? "", "", privatePageName, "", ""], data)
+    return ([number.map(String.init) ?? "", "", anotherAgents ? anotherPageName : privatePageName, "", ""], data)
   }
 
   /// A workspace's name as a command from outside the app may read it: a private one's is left out.

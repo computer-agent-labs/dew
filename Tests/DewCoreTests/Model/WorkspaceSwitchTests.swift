@@ -335,10 +335,10 @@ final class WorkspaceSwitchTests: XCTestCase {
     actions.goToWorkspace(empty)
     XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeSame)
 
-    // Agents hub never opens a browser New Page.
+    // Agents' chats are no place to go: the window stays, with no New Page made among them.
     let beforeAgents = effects.newPageCommandBarRequests.count
     actions.goToWorkspace(agents)
-    XCTAssertTrue(library.currentWorkspace === agents)
+    XCTAssertTrue(library.currentWorkspace === empty)
     XCTAssertFalse(agents.tabs.contains(where: \.isFreshNewPage))
     XCTAssertEqual(effects.newPageCommandBarRequests.count, beforeAgents)
 

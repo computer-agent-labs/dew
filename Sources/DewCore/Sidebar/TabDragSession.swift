@@ -407,16 +407,17 @@ public final class TabDragSession {
   private func canIndent(at position: DropSlot?, openFolderID: UUID?, openDividerID: UUID? = nil) -> Bool {
     // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show), nor a
     // side page pulled out of its pair: picked up on its row's right half, it would land as a subpage at once.
-    guard !movesGroup, !inClosedSection(at: position, openFolderID: openFolderID, openDividerID: openDividerID), !leavesPair,
+    guard !movesGroup, draggingTab?.pointsAtAgents != true, !inClosedSection(at: position, openFolderID: openFolderID, openDividerID: openDividerID), !leavesPair,
           position.map({ !isSelected($0.tab) }) ?? true else { return false }
     if let pos = position, let list = pos.tab.workspace?.tabList(for: pos.tab) {
       if FolderLayout.isMain(pos.tab) {
         // Under the page above, in the slot's section and on its side of the hairline (a section's end below a page of
         // the one before, or the first place under the hairline below the last pinned page: not its subpage).
-        return pos.above
+        let above = pos.above
           ? FolderLayout.pageAbove(pos.tab, above: true, membership: pos.membership, pinned: pos.pinned,
-                                   excluding: { self.isSelected($0) }) != nil
-          : FolderLayout.membership(of: pos.tab) == pos.membership && PinnedSection.contains(pos.tab) == pos.pinned
+                                   excluding: { self.isSelected($0) })
+          : FolderLayout.membership(of: pos.tab) == pos.membership && PinnedSection.contains(pos.tab) == pos.pinned ? pos.tab : nil
+        return above.map { !($0.parent ?? $0).pointsAtAgents } ?? false
       } else if pos.above {
         return list.first(where: { !isSelected($0) }) !== pos.tab
       }

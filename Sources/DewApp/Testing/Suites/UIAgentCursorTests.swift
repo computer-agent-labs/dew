@@ -513,7 +513,7 @@ extension UISuites {
       guard let app = (window.windowController as? MainWindowController)?.app,
             !app.isClosed, !app.deferMainPaneUntilExternalLink, app.presentationHold == nil else { return true }
       return app.displayedPrimaryTab === app.mainPaneTab
-        && (!app.splitScreenShowsSideTab || app.displayedSecondaryTab === app.currentWorkspace?.secondaryTab)
+        && (!app.splitScreenShowsSideTab || app.displayedSecondaryTab === app.sidePaneTab)
     }
     var last = try await waitForFrame(ctx, description, id, in: window)
     var lastView = E2EViewFrames.tagged(id, in: window).map { ObjectIdentifier($0.view) }

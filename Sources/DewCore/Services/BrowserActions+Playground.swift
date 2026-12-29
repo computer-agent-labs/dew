@@ -187,7 +187,7 @@ extension BrowserActions {
       library.removeFromWorkspaces(playground)
       sidePageMemory.forget(playground.id)
       if library.currentWorkspace === playground {
-        library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
+        library.currentWorkspace = library.visibleWorkspacesInThisWindow.first ?? library.visibleWorkspaces.first
       }
       unloadUnshownFavorites()
       return true

@@ -9,12 +9,14 @@ import Foundation
 extension BrowserActions {
   /// Whether `page` can be attached to main page `main`: two pages of one workspace, outside Agents, `main` in Main;
   /// `page` from either section (no need to move it to Side first), one page alone
-  /// (no subpages, not a subpage) and not a main page with a side page of its own.
+  /// (no subpages, not a subpage) and not a main page with a side page of its own. Never an agent's chat or page: what
+  /// shows beside a chat is its own page, which goes when the chat's row does (`openAgentPageBeside`).
   public func canAttach(_ page: BrowserTab, to main: BrowserTab) -> Bool {
     // (Not an unused New Page: the page it joins taking its pane would prune it on the way, and one with a pair would go
     // with the next page shown.)
     guard let workspace = page.workspace, main.workspace === workspace, !workspace.isAgents, page !== main,
-          !page.isFavorite, !main.isFavorite, !main.displayInSideView, !page.isFreshNewPage, !main.isFreshNewPage
+          !page.isFavorite, !main.isFavorite, !main.displayInSideView, !page.isFreshNewPage, !main.isFreshNewPage,
+          !page.pointsAtAgents, !main.pointsAtAgents
     else { return false }
     let single = page.parent == nil && !page.childTabs.contains { !$0.liveState.pendingDeletion }
     let hasOwnSide = !page.displayInSideView && workspace.attachedSide(of: page) != nil

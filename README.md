@@ -29,7 +29,7 @@
   Dew through the `dew` command. They work in your real pages, tabs and sign-ins: open and read pages, click, type, run
   JavaScript, check the console and network, and take screenshots.
 - **You stay in control:** Dew asks you once for each site before an agent acts on it. A marker and the agent's pointer
-  show where it's working, and Stop in the menu bar's Agents panel halts it. When you start using a page, the agent
+  show where it's working, and Stop in the menu bar's agents panel halts it. When you start using a page, the agent
   waits until you hand it back, and it can stop to ask you a question.
 
 For everyday browsing:

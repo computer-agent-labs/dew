@@ -2,9 +2,8 @@ import Foundation
 
 /// Agents' threads in the Agents workspace.
 extension BrowserActions {
-  /// Keeps a new thread and gives it its tab in the hub (`dew://agent-thread/<id>`), first under the hairline. Its
-  /// row's place in the hub's sidebar is its thread's (`SidebarRowsBuilder.hubRows`: Chats, Working, Archived, newest
-  /// first), not its tab's. Both are written in the same batch. A thread kept already keeps its tab; nil when it has
+  /// Keeps a new thread and gives it its tab in the hub (`dew://agent-thread/<id>`). Both are written in the
+  /// same batch. A thread kept already keeps its tab; nil when it has
   /// none.
   @discardableResult
   public func openAgentThread(_ thread: AgentThread) -> BrowserTab? {
@@ -80,11 +79,8 @@ extension BrowserActions {
 
   // MARK: Opening
 
-  /// A hub row's click, and its keys' (the keys follow the same rule as a click: the thread's chat in front, its page
-  /// beside it): a thread's chat opens in the main pane, a page of its folder beside its chat; any other page shows as
-  /// it does anywhere. False outside the hub. `click`: the person clicked the row, so an archived thread's chat comes
-  /// back to Chats (as its row menu's Unarchive does); ↑ / ↓ only look at it, and one of its pages clicked is only shown
-  /// beside it.
+  /// A tab of Dew's store of chats asked for (a notice, a command, an earlier build's link): a chat in Main of the window's
+  /// workspace, an agent's page beside its chat. False for a tab from anywhere else.
   @discardableResult
   public func openInHub(_ tab: BrowserTab, click: Bool = false) -> Bool {
     guard tab.workspace?.isAgents == true else { return false }
@@ -92,88 +88,20 @@ extension BrowserActions {
       if click, thread.archivedAt != nil { unarchiveAgentThreads([thread.id]) }
       return openAgentThreadChat(thread.id)
     }
-    if showBesideThread(tab) { return true }
-    goToTab(tab)
-    return true
+    return showBesideThread(tab) || openAgentPageInMain(tab)
   }
 
-  /// A hub chat row's caret: its pages fold or unfold, the folder's fold when
-  /// the thread has one, else the chat's sub-pages'. Folding, a sub-page of the chat shown in the main pane gives way to
-  /// the chat (as a page's caret does); a page beside it stays, peeking out.
-  public func toggleHubChatPages(_ thread: AgentThread) {
-    guard let chat = thread.tabID.flatMap(library.tab(withID:)), let hub = chat.workspace, hub.isAgents else { return }
-    if let folder = thread.folderID.flatMap(hub.folder(withID:)) {
-      toggleCollapse(folder)
-    } else {
-      toggleCollapse(chat)
-    }
-  }
-
-  /// A thread's chat in the hub's main pane, where a page would be. A page of its own beside it
-  /// stays; another thread's goes back to its folder (the right side is this thread's pages).
+  /// A thread's chat asked for by name (a notification, a card, a job's worker): on the side, the page the person is on
+  /// staying; the one Main shows already gets the keyboard there. From a private workspace, where Ask Dew is off, in Main of
+  /// the person's last ordinary one.
   @discardableResult
   public func openAgentThreadChat(_ id: UUID) -> Bool {
-    guard let thread = library.agentThread(id), let chat = thread.tabID.flatMap(library.tab(withID:)),
-          let hub = chat.workspace, hub.isAgents else { return false }
-    // Read before the page leaves: the window turns an emptied split screen to its home at once. (`rightPanelShown`, which
-    // every window's effects answer.)
-    let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
-      && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
-    setBesideInHub(chat, false, in: hub)
-    if let side = hub.secondaryTab, library.agentThread(owning: side)?.id != id { setBesideInHub(side, false, in: hub) }
-    goToTab(chat)
-    // Another thread's page went back to its folder: the split screen closes with it rather than showing its home beside
-    // the chat (else a new chat would open in the middle with "New Side Page" beside it).
-    if splitOpen, hub.secondaryTab == nil { fx.setSplitScreen(open: false) }
-    hub.liveState.focusedOn = .primary
+    guard library.agentThread(id) != nil else { return false }
+    guard let workspace = library.currentWorkspace, !workspace.isPrivate, !workspace.isAgents else { return openChatInMain(id) }
+    if library.chatInMain == id { workspace.liveState.focusedOn = .primary } else { fx.showChat(id) }
     markAgentThreadRead(id)
     noteAgentThreadUse(id)
     return true
-  }
-
-  /// A thread's chat put in the hub's middle without going there (the hub opening on New chat: the switch that follows
-  /// shows it, `goToWorkspace`); as `openAgentThreadChat` places it, another thread's page beside it going back to its
-  /// folder (a window showing the hub closes the split screen it emptied; a switch into it does, `goToWorkspace`). Its use
-  /// is now: a New chat used again isn't due for the automatic sweep while it's shown.
-  public func placeAgentThreadChat(_ id: UUID) {
-    guard let thread = library.agentThread(id), let chat = thread.tabID.flatMap(library.tab(withID:)),
-          let hub = chat.workspace, hub.isAgents else { return }
-    let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
-      && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
-    setBesideInHub(chat, false, in: hub)
-    if let side = hub.secondaryTab, library.agentThread(owning: side)?.id != id { setBesideInHub(side, false, in: hub) }
-    if splitOpen, hub.secondaryTab == nil { fx.setSplitScreen(open: false) }
-    hub.liveState.focusedOn = .primary
-    setPrimary(chat, in: hub)
-    noteAgentThreadUse(id)
-  }
-
-  /// The Agents hub's one live wall page (`dew://agents/live`, "Agents at work") in its
-  /// middle, the hub in front: its sidebar row's click, and where the address goes when it's typed or opened anywhere.
-  /// `stray`, a page with that address that isn't the hub's wall (typed in another workspace, or a second one in the hub),
-  /// closes, with no Undo. A page shown beside goes back to its folder, as for a chat. Its page never syncs: the hub
-  /// doesn't (`LiveSyncRecords.isSynced`).
-  @discardableResult
-  public func openLiveWall(replacing stray: BrowserTab? = nil) -> BrowserTab? {
-    let hub = ensureAgents()
-    let wall: BrowserTab
-    if let kept = AgentHub.liveWall(in: hub, except: stray) {
-      wall = kept
-    } else if let stray, stray.workspace === hub, !stray.displayInSideView {
-      wall = stray
-    } else {
-      guard let made = createTab(in: hub, url: NativePages.liveURL) else { return nil }
-      wall = made
-    }
-    if let stray, stray !== wall { removeTab(stray, userInitiated: false, canUndo: false, freesPinned: false) }
-    let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
-      && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
-    if let side = hub.secondaryTab { setBesideInHub(side, false, in: hub) }
-    if library.currentWorkspace !== hub || library.isShownInOtherWindow(hub) { goToWorkspace(hub, userInitiated: false) }
-    goToTab(wall)
-    if splitOpen, hub.secondaryTab == nil { fx.setSplitScreen(open: false) }
-    hub.liveState.focusedOn = .primary
-    return wall
   }
 
   /// The person used thread `id` (its chat opened in the hub, or used in a panel: opened, focused, typed in, sent from,
@@ -184,52 +112,12 @@ extension BrowserActions {
     library.updateAgentThread(id) { $0.usedAt = now }
   }
 
-  /// A page of a thread's folder in the hub as the side page beside its thread's chat (the chat stays in front, the
-  /// right side shows the pages the agent is looking at): the chat in the main pane,
-  /// the page in the split screen, still in its folder and its place there (`setBesideInHub`). The page shown beside
-  /// before goes back to its folder. False for a page that's no thread's, or the chat itself.
+  /// An agent's page asked for from its chat: beside the chat while that's in Main, else in Main, its chat staying on the
+  /// side it was asked from. False for a page that's no thread's, or the chat itself.
   @discardableResult
   public func showBesideThread(_ page: BrowserTab) -> Bool {
-    guard let hub = page.workspace, hub.isAgents, let thread = library.agentThread(owning: page),
-          let chat = thread.tabID.flatMap(library.tab(withID:)), chat.workspace === hub, page !== chat else { return false }
-    // The hub first (in the window showing it, if another does): the panes are set as it shows them.
-    if library.currentWorkspace !== hub || library.isShownInOtherWindow(hub) { goToWorkspace(hub, userInitiated: false) }
-    for other in hub.secondaryTabs where other !== page { setBesideInHub(other, false, in: hub) }
-    setBesideInHub(chat, false, in: hub)
-    setBesideInHub(page, true, in: hub)
-    setSecondary(page, in: hub)
-    fx.setSplitScreen(open: true)
-    setPrimary(chat, in: hub)
-    hub.liveState.focusedOn = .secondary
-    if hub === library.currentWorkspace { fx.didActivate(page) }
-    hints.signal(.agentThreadSideOpened)
-    return true
-  }
-
-  /// A hub page to the split screen (beside its thread's chat) or back, where it is: its place in `Workspace.tabs`, its
-  /// folder and its page all kept. Intentionally not the ordinary move (`toggleTabInSideView`): it puts a page back at
-  /// its folder's end, so looking at a thread's pages would reorder them and ↓ would go round two of them for good.
-  func setBesideInHub(_ page: BrowserTab, _ beside: Bool, in hub: Workspace) {
-    guard hub.isAgents, page.workspace === hub, page.displayInSideView != beside else { return }
-    if beside, hub.primaryTab === page { hub.primaryTab = nil }
-    page.displayInSideView = beside
-    if !beside, hub.secondaryTab === page { setSecondary(hub.secondaryTabs.first, in: hub) }
-  }
-
-  /// ↑ / ↓ in the hub: the next or previous of its rows' chats and pages as they show (closed
-  /// folders' pages and a folded Archived left out, `AgentHub.navigationItems`), opened as a click opens it. Wraps.
-  func stepThroughHub(_ hub: Workspace, forward: Bool) {
-    let items = AgentHub.navigationItems(in: hub)
-    guard !items.isEmpty else { return }
-    let at = AgentHub.current(in: hub).flatMap { current in items.firstIndex { $0 === current } }
-    let next = at.map { (forward ? $0 + 1 : $0 - 1 + items.count) % items.count } ?? (forward ? 0 : items.count - 1)
-    openInHub(items[next])
-  }
-
-  /// The hub's Archived section's label: opens or folds it.
-  public func toggleArchivedThreads(in hub: Workspace) {
-    guard hub.isAgents else { return }
-    hub.liveState.archivedThreadsOpen.toggle()
+    guard page.dewPage != .agentThread, let thread = library.agentThread(owning: page) else { return false }
+    return library.chatInMain == thread.id ? openAgentPageBeside(page) : openAgentPageInMain(page)
   }
 
   // MARK: Archive and delete
@@ -237,8 +125,9 @@ extension BrowserActions {
   /// Archives threads: by hand (a row's menu in the hub or the panel's list) or by the automatic
   /// sweep (`sweepAgentThreads`). Their pending work stops or is refused first (`onAgentThreadsStopping`: a run stopped, a
   /// card answered as refused), so an archived thread is never working or waiting. Then each goes to Archived with its
-  /// folder: its transcript and pages are kept, its pages unloaded, not closed; the hub's panes move off it
-  /// (`stepHubOff`); every panel showing it goes to its list and no workspace resumes it
+  /// folder: its transcript and pages are kept, its pages unloaded, not closed (but one a row still points at); the hub's
+  /// panes move off it (`stepHubOff`). By hand, its rows in the sidebar close with it, back with Undo; when Dew or an agent
+  /// archives it, a row the person has stays. Every panel showing it goes to its list and no workspace resumes it
   /// (`BrowserLibrary.onAgentThreadsLeft`). `announce`: a toast with Undo, which brings them back to Chats. An empty thread
   /// (`AgentThread.isEmpty`: nothing ever happened in it) is deleted instead, with nothing to undo: Archived is only for
   /// chats with something in them.
@@ -259,6 +148,8 @@ extension BrowserActions {
     let archiving = threads.map(\.id)
     onAgentThreadsStopping?(archiving)
     let now = agentClock()
+    let rows = announce && !automatically ? closeRows(ofChats: archiving) : []
+    let pointedAt = pagesWithRows
     if let hub { stepHubOff(Set(archiving), in: hub) }
     for id in archiving {
       library.updateAgentThread(id) {
@@ -267,13 +158,16 @@ extension BrowserActions {
         $0.runID = nil
         $0.pendingRequest = nil
       }
-      if let hub { for page in agentThreadPages(id, in: hub) { fx.unload(page) } }
+      if let hub { for page in agentThreadPages(id, in: hub) where !pointedAt.contains(page.id) { fx.unload(page) } }
     }
     guard announce else { return }
     let title = threads.count == 1 ? "Chat archived" : "\(threads.count) chats archived"
     let subtitle: String? = automatically ? "Untouched for 24 hours" : threads.count == 1 ? threads[0].displayTitle : nil
     // Unknown: unarchiving threads reaches their pages and folders in Agents.
-    fx.registerUndo(title: title, menuName: threads.count == 1 ? "Archive Chat" : "Archive Chats", stack: false, scope: .unknown, undo: { [weak self] in self?.unarchiveAgentThreads(archiving) }, cleanup: nil)
+    fx.registerUndo(title: title, menuName: threads.count == 1 ? "Archive Chat" : "Archive Chats", stack: false, scope: .unknown, undo: { [weak self] in
+      self?.unarchiveAgentThreads(archiving)
+      self?.reopenRows(rows)
+    }, cleanup: nil)
     fx.present(toast: .init(title: title, subtitle: subtitle, icon: "archivebox.fill", showsUndo: true))
   }
 
@@ -312,11 +206,12 @@ extension BrowserActions {
 
   /// The automatic sweep, on `agentClock`: at launch, when Dew comes to the front, and at the next
   /// deadline (`nextAgentSweep`). Threads whose last use or transcript activity is over 24 hours old archive; working and
-  /// needs-you ones never (`AgentThread.isDueForArchive`). `announce` (Dew in front): its toast with Undo. The ids archived.
+  /// needs-you ones never (`AgentThread.isDueForArchive`), nor one with a row in a sidebar: the person keeps it open. `announce` (Dew in front): its toast with Undo. The ids archived.
   @discardableResult
   public func sweepAgentThreads(announce: Bool) -> [UUID] {
     let now = agentClock()
-    let due = library.agentThreads.filter { $0.isDueForArchive(now: now) }.map(\.id)
+    let kept = chatsWithRows
+    let due = library.agentThreads.filter { $0.isDueForArchive(now: now) && !kept.contains($0.id) }.map(\.id)
     archiveAgentThreads(due, automatically: true, announce: announce)
     return due
   }
@@ -359,6 +254,7 @@ extension BrowserActions {
     let hub = library.workspaces.first(where: \.isAgents)
     if let hub { stepHubOff([id], in: hub) }
     let pages = hub.map { agentThreadPages(id, in: $0) } ?? []
+    dropRows(thread: id)
     library.removeAgentThread(id, retire: retire)
     // The copies of files the person attached in its chat go with it (archived ones stay: they can come back), and so
     // do the copies of what the person sent an outside agent in it.
@@ -381,15 +277,11 @@ extension BrowserActions {
 
   /// At launch: this Mac's hub chats nobody asked anything in go, quietly and for good (older builds' New chat kept
   /// one at once, and it stayed as an empty row). Only a discardable one that is New chat's kind
-  /// (`AgentThread.isUnstartedHubChat`): never a named, worked-in or archived chat, a job's worker, or one with pages. The
-  /// one in the middle of a hub a window shows stays: it's New chat's now, used again next time.
+  /// (`AgentThread.isUnstartedHubChat`): never a named, worked-in or archived chat, a job's worker, or one with pages.
   @discardableResult
   public func removeEmptyHubChats() -> [UUID] {
     let hub = library.workspaces.first(where: \.isAgents)
-    let onScreen = hub.map { library.currentWorkspace === $0 || library.isShownInOtherWindow($0) } ?? false
-    let shown = onScreen ? hub?.primaryTab?.id : nil
-    let empty = library.agentThreads
-      .filter { $0.isUnstartedHubChat && (shown == nil || $0.tabID != shown) && agentThreadIsDiscardable($0) }.map(\.id)
+    let empty = library.agentThreads.filter { $0.isUnstartedHubChat && agentThreadIsDiscardable($0) }.map(\.id)
     guard !empty.isEmpty else { return [] }
     // The hub moves off them all at once, as an archive does (`archiveAgentThreads`).
     if let hub { stepHubOff(Set(empty), in: hub) }
@@ -402,16 +294,13 @@ extension BrowserActions {
     hub.tabs.filter { library.agentThread(owning: $0)?.id == id }
   }
 
-  /// The hub's panes move off threads leaving Chats (archived, deleted): a page of theirs beside a chat goes back to its
-  /// folder, and the main pane shows the next thread's chat in the sidebar's order, or nothing. Not a use of that chat:
-  /// nothing is stamped or marked read.
+  /// The hub shows in no window, but it keeps a main and a side page as every workspace does: threads leaving it
+  /// (archived, deleted) aren't left as those.
   func stepHubOff(_ ids: Set<UUID>, in hub: Workspace) {
     func leaving(_ tab: BrowserTab?) -> Bool { tab.flatMap { library.agentThread(owning: $0) }.map { ids.contains($0.id) } ?? false }
-    for side in hub.secondaryTabs where leaving(side) { setBesideInHub(side, false, in: hub) }
+    if leaving(hub.secondaryTab) { setSecondary(nil, in: hub) }
     if hub.secondaryTab == nil { hub.liveState.focusedOn = .primary }
-    guard leaving(hub.primaryTab) else { return }
-    let next = AgentHub.navigationItems(in: hub).first { $0.dewPage == .agentThread && !leaving($0) }
-    setPrimary(next, in: hub)
+    if leaving(hub.primaryTab) { setPrimary(nil, in: hub) }
   }
 
   // MARK: Names and reads

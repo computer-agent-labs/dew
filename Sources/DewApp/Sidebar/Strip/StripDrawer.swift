@@ -893,7 +893,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     if let held = drag.heldPage, held === tab { l.foldTarget = true }
     l.renaming = app.sidebar.renamingTabID == tab.id
     // Its side page, as the column's paired row has it in the same row.
-    if !tab.displayInSideView, let side = ws?.attachedSide(of: tab) {
+    if !tab.displayInSideView, let side = ws?.drawnSide(of: tab) {
       l.side = side.id
       l.sideTitle = side.titleForTabRow
       l.shown = l.shown || ws?.secondaryTab === side
@@ -919,7 +919,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     guard new != look else { return }
     let renamingChanged = new.renaming != look.renaming
     look = new
-    side = new.side == nil ? nil : tab.flatMap { $0.workspace?.attachedSide(of: $0) }
+    side = new.side == nil ? nil : tab.flatMap { $0.workspace?.drawnSide(of: $0) }
     title.stringValue = new.title
     sideTitle.stringValue = new.sideTitle
     sideFavicon.tab = side

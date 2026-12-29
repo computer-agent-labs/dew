@@ -60,7 +60,7 @@ extension TourStep {
     if HintLook.stepColor == .accent { return palette.accent }
     return switch self {
     case .lazySearch, .workspaceRow, .workspaces, .finale: palette.accent
-    case .done, .askDew, .dewAgentSetup: palette.accentComplement
+    case .done, .askDew, .newPageAsk, .dewAgentSetup: palette.accentComplement
     case .sidebar, .split: palette.accentAlt
     }
   }
@@ -130,8 +130,7 @@ private enum HintPiece: Hashable {
 @MainActor
 private enum HintCardPlanner {
   /// The buttons' row, grown with Text size as the body line does.
-  static var mainHeight: CGFloat { DewType.height(34) }
-  static var wideHeight: CGFloat { DewType.height(40) }
+  static var mainHeight: CGFloat { DewType.height(PromptCard.ActionButton.height) }
 
   static func wordFont(_ size: CGFloat) -> NSFont { DewType.font(size) }
 
@@ -430,9 +429,9 @@ private enum HintCardPlanner {
         y += mainHeight
       } else if model.result == nil, model.step == .finale {
         // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
-        let row = CGRect(x: inset.x, y: y, width: width, height: wideHeight)
+        let row = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         plan.main = (HintCardAction(title: "Start browsing", id: "tour.card.finish", perform: actions.finish), row, true)
-        y += wideHeight
+        y += mainHeight
       } else {
         let row = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         if model.result != nil {
@@ -1530,14 +1529,15 @@ private extension NSColor {
 
 // MARK: - Buttons
 
-/// A card's main action (`HintButtonStyle`, the setup's main action in small): as wide as its words, flat in the
-/// card's color, a touch lighter under the pointer, pressed a touch smaller. Across the card on the last card.
+/// A card's main action: Dew's raised key (`ModalKeyFace`) in the card's color, as wide as its words, a step lighter under
+/// the pointer, flat while pressed. Across the card on the last card.
 @MainActor
 final class HintMainButton: NSView {
   private let action: HintCardAction
   private let wide: Bool
-  private let fill = CAShapeLayer()
+  private let face = ModalKeyFace()
   private let label = Label(labelWithString: "")
+  private var colors: ActionColors.Colors?
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
@@ -1560,7 +1560,7 @@ final class HintMainButton: NSView {
     self.wide = wide
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.addSublayer(fill)
+    addSubview(face)
     label.stringValue = action.title
     DewType.track(label, 13, weight: .semibold)
     label.maximumNumberOfLines = 1
@@ -1579,16 +1579,18 @@ final class HintMainButton: NSView {
   var fittingWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 32 }
 
   func restyle(palette: Palette, color: NSColor) {
-    let appearance = effectiveAppearance
-    fill.fillColor = color.cgColor(in: appearance)
+    colors = ActionColors.colors(for: .mainAction, background: palette.background, accent: color)
+    face.levels = ThemeLevels.of(palette.background)
+    look()
     label.textColor = HintInk.onAccentFill(palette, on: color, increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     needsLayout = true
   }
 
   override func layout() {
     super.layout()
-    fill.frame = bounds
-    fill.path = Shapes.continuousAsSwiftUI(bounds, radius: 12)
+    // Unclipped: the key's shadow and side show under it.
+    layer?.masksToBounds = false
+    face.frame = bounds
     let h = label.intrinsicContentSize.height
     label.frame = CGRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
   }
@@ -1642,15 +1644,10 @@ final class HintMainButton: NSView {
     return true
   }
 
-  /// Lighter under the pointer or pressed, and pressed a touch smaller (0.12 s, easing out).
   private func look() {
-    guard let layer else { return }
-    let curve = Animation.easeOut(duration: Motion.duration(0.12))
-    // motion: the setup's button: lighter and smaller pressed, 0.12 s at the app's length
-    LayerMotion.set(fill, "opacity", to: hovering || pressed ? 0.9 : 1, animation: curve, gated: false)
-    // motion: the same
-    LayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: HintCardView.scale(pressed ? 0.97 : 1, about: CGPoint(x: 0.5, y: 0.5), of: self)),
-                            animation: curve, gated: false)
+    guard let colors else { return }
+    face.fill = pressed ? colors.pressed : hovering ? colors.hovered : colors.fill
+    face.pressed = pressed
   }
 }
 

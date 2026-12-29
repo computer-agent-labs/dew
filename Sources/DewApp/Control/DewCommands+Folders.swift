@@ -156,7 +156,7 @@ extension DewCommands {
   /// Why this caller may not see or change `ws`'s folders: Agents' are its threads'; a private workspace's are the
   /// person's alone.
   private func folderRefusal(in ws: Workspace) -> Failure? {
-    if ws.isAgents { return Failure("Agents' folders are its threads': they come and go with them (dew tabs --workspace <ws> lists another workspace's)") }
+    if ws.isAgents { return Failure("These folders belong to agents' chats: they come and go with them (dew tabs --workspace <ws> lists another workspace's)") }
     if Self.holdsPrivatePages, ws.isPrivate { return Failure(Self.privateWorkspaceRefusal, code: 3) }
     return nil
   }
@@ -177,7 +177,7 @@ extension DewCommands {
       return Failure("\(name) is in \(Self.shownWorkspaceName(there) ?? "another workspace") and the page in "
                      + "\(Self.shownWorkspaceName(ws) ?? "this one"): move the page there first"
                      + (there.map { " (dew tab move \(id) \(Self.shortID($0.id)))" } ?? ""))
-    case .agents: return Failure("Agents' folders are its threads': they come and go with them")
+    case .agents: return Failure("These folders belong to agents' chats: they come and go with them")
     case .favorite: return Failure("that page is a favorite: favorites don't go in folders")
     case .subpage(let parent):
       let parentID = Self.shortID(parent)

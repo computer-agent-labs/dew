@@ -47,13 +47,19 @@ enum Shapes {
     return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
   }
 
+  /// The largest radius up to `radius` whose continuous corners fit `size` (each reaches 1.52866 × radius along its
+  /// edges). A layer's own `.continuous` corner takes a bigger one and draws rounder than `continuous(_:radius:)`, so a
+  /// fill under a light, shadow or outline of that path takes this one, or the page shows between them at the corners.
+  static func continuousRadius(_ radius: CGFloat, fitting size: CGSize) -> CGFloat {
+    max(0, min(radius, min(size.width, size.height) / 2 / 1.52866483))
+  }
+
   /// Apple's continuous corner: each corner reaches 1.52866 × radius along its edges, as three cubics (the constants of
   /// UIKit's continuous rounded rect). A radius too big for the rect is reduced so the corners fit.
   static func continuous(_ rect: CGRect, radius: CGFloat) -> CGPath {
     let path = CGMutablePath()
     guard rect.width > 0, rect.height > 0 else { return path }
-    let limit = min(rect.width, rect.height) / 2 / 1.52866483
-    let r = max(0, min(radius, limit))
+    let r = continuousRadius(radius, fitting: rect.size)
     guard r > 0 else {
       path.addRect(rect)
       return path

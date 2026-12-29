@@ -60,11 +60,12 @@ final class DragController {
     // Open the split-screen drop target in hover mode for main tabs (restored at the end), and for a side page picked out
     // of its pair (dropped on Side it stays a side page, loose). Not for a page of another
     // workspace (dragged out of a hovered one's list): the split screen on screen is the current workspace's.
-    // (Not in Agents: its split screen is the page beside a thread's chat, which a click opens.)
+    // (Not in Agents: its split screen is the page beside a thread's chat, which a click opens. Nor for a chat's or an
+    // agent's page's row, which can't be dropped there.)
     if adoptingHoverSplit {
       session.openedSplitScreenForDrag = true
     } else if (!tab.displayInSideView || tab.attachedToID != nil) && !app.rightPanel.showing && tab.workspace === app.currentWorkspace
-      && tab.workspace?.isAgents != true {
+      && tab.workspace?.isAgents != true && !tab.pointsAtAgents {
       app.rightPanel.showHover = true
       app.rightPanel.showing = true
       session.openedSplitScreenForDrag = true
@@ -357,18 +358,7 @@ final class DragController {
     if session.keptEmpty != keptEmpty { session.keptEmpty = keptEmpty }
     // A folder or divider only moves in Main.
     let groupDrag = session.movesGroup
-    if listTakesIt, app.currentWorkspace?.isAgents == true, let hit = tabListHit(point) {
-      // Agents: a page lands only among its own thread's pages, under its chat; no drop merges
-      // threads, moves a chat, or reorders the sections (`AgentHub.accepts`). Not as a subpage there.
-      if !groupDrag, case .tab(let tab, _) = hit.row.kind,
-         AgentHub.accepts(session, over: tab, above: hit.fractionY < 0.5, library: app.library) {
-        if session.hoveredTarget != nil { session.hoveredTarget = nil }
-        haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
-        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
-      } else {
-        session.leaveTargets()
-      }
-    } else if listTakesIt, session.keptEmpty == .side, let ws = app.currentWorkspace {
+    if listTakesIt, session.keptEmpty == .side, let ws = app.currentWorkspace {
       // On the empty Side section's label (Main's end): place directly at Main's end outside any trailing folder.
       haptic = session.placeAtMainEnd(in: ws)
     } else if listTakesIt, let hit = tabListHit(point) {
@@ -457,7 +447,7 @@ final class DragController {
       case .actions, .pinDropArea:
         let canPinHere = (app.currentWorkspace.map { !$0.isSpecial } ?? false) && PinnedSection.canPin(session)
         if !canPinHere {
-          // Agent hub has no Pinned section, and a New Page can't be pinned: brushing the
+          // A New Page can't be pinned: brushing the
           // hairline keeps the page at Top of Main instead of snapping its placeholder back to its home index.
           if let ws = app.currentWorkspace, session.hoveredTarget != .createPage(.main) {
             session.enterCreatePage(section: .main, in: ws)
@@ -484,9 +474,6 @@ final class DragController {
         haptic = session.enter(.emptyArea(section))
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
-        session.leaveTargets()
-      case .newChat, .liveWall, .hubHeader:
-        // Agents' own rows (handled above): no target.
         session.leaveTargets()
       }
     } else if otherTargets, let target = registryHit(point), acceptsDrop(session, on: target) {
@@ -921,7 +908,7 @@ final class DragController {
   /// home (not Dew Agent, Downloads or an extension's panel, which a drop would replace; not the drop area of a closed one,
   /// `showHover`).
   static func otherPaneTakes(_ tab: BrowserTab, app: AppState) -> Bool {
-    tab.workspace === app.currentWorkspace && tab.workspace?.isAgents != true && app.sidebar.tabDrag?.movesGroup != true
+    tab.workspace === app.currentWorkspace && tab.workspace?.isAgents != true && !tab.pointsAtAgents && app.sidebar.tabDrag?.movesGroup != true
       && app.rightPanel.showing && !app.rightPanel.showHover && [.sideWebView, .home].contains(app.rightPanel.sideViewType)
   }
 

@@ -207,6 +207,9 @@ final class RootView: NSView {
     // A panel docked in place hands its header over to the top bar's left segment as it lands.
     topBar.addressSidebar = sidebar
     sidebar.onDockedInPlace = { [weak topBar] in topBar?.releaseHeldSegment() }
+    // Ask Dew's header is the side card's row, under the bar.
+    topBar.panelControl = { [weak sideViews] point in sideViews?.hasBandControl(at: point) ?? false }
+    topBar.onSideBandEdge = { [weak sideViews] edge in sideViews?.bandButtonsStart = edge }
     shell.addSubview(sidebarDivider)
     shell.addSubview(buttonEditor)
     shell.addSubview(workspaceSwitcher)
@@ -309,7 +312,7 @@ final class RootView: NSView {
     var sideViewType: SideViewType
 
     @MainActor init(_ app: AppState) {
-      sideTab = app.currentWorkspace?.secondaryTab?.id
+      sideTab = app.sidePaneTab?.id
       showing = app.rightPanel.showing
       sideViewType = app.rightPanel.sideViewType
     }
@@ -748,7 +751,8 @@ final class RootView: NSView {
         sidePanel.cornerRadius = geo.cornerRadius
         LayerMotion.set(sidePanel, frame: card, animation: panelComes || bySlide ? nil : motion)
         sideShadow = CardShadow.Card(rect: card, cornerRadius: geo.cornerRadius, coverRadius: geo.cornerRadius)
-        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: panelComes || bySlide ? nil : motion)
+        let rowMiddle = geo.topBar.minY + TopBar.rowTop(geo) + Metrics.topBarRowHeight / 2 - card.minY
+        sideViews.place(card: card, band: geo.toolbarBand, rowMiddle: geo.input.rightPanelOverlay ? nil : rowMiddle, cornerRadius: geo.cornerRadius, motion: panelComes || bySlide ? nil : motion)
         if panelComes {
           Self.fadeIn(sidePanel, motion: bySlide ? nil : motion)
           Self.fadeIn(sideViews, motion: bySlide ? nil : motion)
@@ -1577,7 +1581,7 @@ extension AppState {
   /// j went to stays under the bar until then.
   var freshNewPageBehind: Bool {
     guard !isClosed, presentationHold == nil, nextTurnRefreshPending else { return false }
-    let main = mainPaneTab, side = splitScreenShowsSideTab ? currentWorkspace?.secondaryTab : nil
+    let main = mainPaneTab, side = splitScreenShowsSideTab ? sidePaneTab : nil
     return (displayedPrimaryTab !== main && main?.isFreshNewPage == true)
       || (displayedSecondaryTab !== side && side?.isFreshNewPage == true)
   }

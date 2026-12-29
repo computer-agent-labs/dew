@@ -5,6 +5,9 @@ import AppKit
 /// on that page (`AppState.focusedArea`). Each bar registers its field with its page (`FindBar`). A field can also be
 /// found by a probe view under it with the same frame (`FindFieldProbeView`): the field being edited is a find bar's
 /// when it lies inside one of those probes in its window.
+///
+/// A page Dew draws with a field of its own (`PageWithField`: a chat in Main) is typed in the same way: its field takes the
+/// keyboard as the page shows, so ⌘T, ⌘W and ⌘1… must work from it as from any page's.
 @MainActor
 enum FindFieldRegistry {
   private static let probes = NSHashTable<FindFieldProbeView>.weakObjects()
@@ -23,6 +26,10 @@ enum FindFieldRegistry {
   static func tabID(editingIn responder: NSResponder) -> UUID? { page(editingIn: responder)?.tabID }
 
   private static func page(editingIn responder: NSResponder) -> FindFieldPage? {
+    if let textView = responder as? NSTextView, !textView.isFieldEditor {
+      return sequence(first: textView as NSView, next: \.superview).lazy.compactMap { $0 as? any PageWithField }.first
+        .map { FindFieldPage(tabID: $0.fieldPageID) }
+    }
     guard let textView = responder as? NSTextView, textView.isFieldEditor, let field = textView.delegate as? NSTextField,
           let window = field.window else { return nil }
     if let page = fields.object(forKey: field) { return page }
@@ -31,6 +38,13 @@ enum FindFieldRegistry {
       probe.window === window && !probe.isHiddenOrHasHiddenAncestor && probe.convert(probe.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(frame)
     }.map { FindFieldPage(tabID: $0.tabID) }
   }
+}
+
+/// A page Dew draws whose text views are typed in like a page's fields (`FindFieldRegistry`): a chat in Main.
+@MainActor
+protocol PageWithField: NSView {
+  /// The page it's drawn for.
+  var fieldPageID: UUID? { get }
 }
 
 /// The page a find field is over (`FindFieldRegistry`).

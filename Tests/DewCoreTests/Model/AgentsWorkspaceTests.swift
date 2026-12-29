@@ -38,7 +38,7 @@ final class AgentsWorkspaceTests: XCTestCase {
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
     XCTAssertEqual(library.workspaces.map(\.id), [home.id, work.id, agents.id])
     XCTAssertTrue(agents.isSpecial)
-    XCTAssertTrue(library.visibleWorkspaces.contains(agents), "in the sidebar, empty and in no window")
+    XCTAssertFalse(library.visibleWorkspaces.contains(agents), "in no sidebar and no window")
     XCTAssertFalse(library.regularVisibleWorkspaces.contains(agents))
     XCTAssertFalse(library.profileListedWorkspaces.contains(agents), "on Personal for good")
   }

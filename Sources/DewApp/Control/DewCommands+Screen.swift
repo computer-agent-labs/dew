@@ -677,7 +677,7 @@ extension DewCommands {
     }
     guard let key, Self.controlKeys.contains(key.key),
           isOnDewControls(window.firstResponder, in: window), !HiddenFromAgents.frames(in: window).isEmpty else { return }
-    throw Failure(HiddenFromAgents.refusal("dew ui can't press \(key.dewDescription) now: Dew's own controls have the keyboard, and it could reach the Agents panel"),
+    throw Failure(HiddenFromAgents.refusal("dew ui can't press \(key.dewDescription) now: Dew's own controls have the keyboard, and it could reach the agents panel"),
                   code: HiddenFromAgents.code)
   }
 

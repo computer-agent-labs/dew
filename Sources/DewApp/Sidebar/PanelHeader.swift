@@ -194,7 +194,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
       guard let self else { return }
       let wasFullScreen = self.shown.fullScreen
       let hadStoplights = self.shown.rightSidebarHoldsStoplights
-      let wasDewAgent = (self.shown.dewAgentActive, self.shown.rewording)
+      let wasRewording = self.shown.rewording
       self.shown = self.readShown()
       self.sidebarToggle.symbol = self.shown.toggleSymbol
       self.chrome.offersAlwaysShowTopBar = self.shown.offersAlwaysShowTopBar
@@ -202,7 +202,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
       self.sidebarToggle.chosen = self.shown.toggleIcon
       self.tagDewAgent()
       self.configureOwnActions()
-      if wasDewAgent != (self.shown.dewAgentActive, self.shown.rewording) { self.needsLayout = true }
+      if wasRewording != self.shown.rewording { self.needsLayout = true }
       guard self.shown.fullScreen != wasFullScreen || self.shown.rightSidebarHoldsStoplights != hadStoplights else { return }
       // The buttons glide when the stoplights leave or return.
       self.layoutMotion = AnimationPolicy.app(.fastSnap)
@@ -222,7 +222,6 @@ final class PanelHeader: NSView, WindowMoveHolding {
     var alwaysShowTopBar = true
     var rightSidebarHoldsStoplights = false
     var offersAlwaysShowTopBar = true
-    var dewAgentActive = false
     var rewording = false
     var dewAgentInSidebar = true
     /// The person's icon for the sidebar button (`BarButtons.chosen`).
@@ -244,7 +243,6 @@ final class PanelHeader: NSView, WindowMoveHolding {
   private func readShown() -> Shown {
     var s = Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
                   rightSidebarHoldsStoplights: app.stoplightPlacement == .rightSidebar, offersAlwaysShowTopBar: !app.sidebarAddressSelected,
-                  dewAgentActive: app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant,
                   rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
                   dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar,
                   toggleIcon: BarButtons.chosen(.sidebarToggle, app: app),
@@ -278,7 +276,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
       ownDownloads.progress = s.downloadsProgress
       ownDownloads.progressTint = Ink.accent(s.accent, on: nil, appearance: effectiveAppearance)
     }
-    DewAgentButton.show(ownDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil, appearance: effectiveAppearance,
+    DewAgentButton.show(ownDewAgent, rewording: s.rewording, ink: nil, appearance: effectiveAppearance,
                         pulse: false)
     ownDewAgent.pulsing = s.rewording
   }
@@ -351,7 +349,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
         TopBar.actionReserve(width: bounds.width, room: rightEdge - TopBar.rightToggleInset - TopBar.buttonSize(sidebarToggle).width
           - TopBar.leftRowGap, actions: $0, row: row)
       } ?? 0
-      DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
+      DewAgentButton.show(dewAgent, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
       row.layoutMotion = layoutMotion
       TopBar.placeRightSidebarHeader(toggle: sidebarToggle, row: row, probe: rowProbe, minX: 0, width: bounds.width,
                                      rowTop: rowTop, trailingEdge: trailing, reserveBeforeRow: actionsReserve,
@@ -373,7 +371,7 @@ final class PanelHeader: NSView, WindowMoveHolding {
       put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       x += size.width + TopBar.lightsGap
     }
-    DewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
+    DewAgentButton.show(dewAgent, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
     row.layoutMotion = layoutMotion
     _ = TopBar.placeSidebarRow(toggle: sidebarToggle, row: row, probe: rowProbe, x: x, rowTop: rowTop, width: bounds.width,
                                    bandRoom: 0, reserveBeforeRow: reserve, put: put)

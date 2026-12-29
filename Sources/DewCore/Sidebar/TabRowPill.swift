@@ -9,9 +9,6 @@ import Foundation
 /// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer)
 ///   and the other page on screen: the main page, or the side page while the split screen shows it (with the split
 ///   screen closed it keeps its gray, flat). Never the drag placeholder.
-/// - The Agents hub: only the page with the keyboard is lit, the chat or the side page; the other pane's page is plain,
-///   neither gray nor embossed.
-///   With the split screen closed, the chat.
 public struct TabRowPill: Equatable, Sendable {
   public enum Fill: Equatable, Sendable {
     case none, tint, hover, gray
@@ -26,7 +23,7 @@ extension TabRowPill {
   /// depend on workspace-switch, favorite or split-screen state.
   public init(isActive: Bool, isPrimary: Bool, isSecondary: Bool, inCurrentWorkspace: @autoclosure () -> Bool,
               favoriteOpen: @autoclosure () -> Bool, sideShown: @autoclosure () -> Bool, hovered: Bool,
-              isDragPlaceholder: Bool, agentsHub: @autoclosure () -> Bool = false) {
+              isDragPlaceholder: Bool) {
     if !isActive && !isPrimary && !isSecondary && !hovered && !isDragPlaceholder {
       fill = .none
       isEmbossed = false
@@ -35,21 +32,9 @@ extension TabRowPill {
     let inCurrent = inCurrentWorkspace()
     let favorite = isPrimary && favoriteOpen()
     let inPane = (isPrimary && !favorite) || isSecondary
-    var isActive = isActive
-    let hub = inCurrent && inPane && agentsHub()
-    if hub {
-      // With the split screen closed only the chat is on screen: its row is the lit one, whichever pane last had the
-      // keyboard (⌘→ leaves it on the side pane).
-      if !sideShown() { isActive = isPrimary && !favorite }
-      if !isActive && !hovered && !isDragPlaceholder {
-        fill = .none
-        isEmbossed = false
-        return
-      }
-    }
     if inCurrent {
       // Hovered, the other page on screen stays lit: it's selected too.
-      let staysLit = hovered && !isActive && !isDragPlaceholder && !hub && inPane && (isPrimary || sideShown())
+      let staysLit = hovered && !isActive && !isDragPlaceholder && inPane && (isPrimary || sideShown())
       if isActive || isDragPlaceholder || hovered && !staysLit {
         fill = !isActive && hovered ? .hover : .tint
       } else {
@@ -91,12 +76,11 @@ extension TabRowPill {
       // A main page with a side page attached is one row for both (`Workspace.attachedSide`): active while either is,
       // so the side page in front keeps the row's pill as it is, never the other pane's gray.
       active = secondary || primary && !tab.displayInSideView && tab.workspace?.isAgents == false
-        && tab.workspace?.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
+        && tab.dewPage != .agentThread && tab.workspace?.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
     } else {
       active = !favorite && primary
     }
     self.init(isActive: active, isPrimary: primary, isSecondary: secondary, inCurrentWorkspace: current,
-              favoriteOpen: favorite, sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder,
-              agentsHub: tab.workspace?.isAgents == true)
+              favoriteOpen: favorite, sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 }

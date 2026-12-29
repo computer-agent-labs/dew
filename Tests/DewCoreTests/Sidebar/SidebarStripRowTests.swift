@@ -929,37 +929,6 @@ final class SidebarStripRowTests: XCTestCase {
     XCTAssertEqual(FolderLayout.divider(of: groupPage)?.name, "Source")
   }
 
-  func testAgentsRejectSectionTargetsAndRequireEveryCarriedRootToShareAThread() throws {
-    func thread(_ title: String) -> AgentThread {
-      let thread = AgentThread(title: title, sourceWorkspaceID: ws.id, sourceProfileID: BrowserProfile.personalID, surface: .panel)
-      actions.openAgentThread(thread)
-      return thread
-    }
-    let a = thread("A"), b = thread("B")
-    let a1 = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://a1.example")!, thread: a.id))
-    let a2 = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://a2.example")!, thread: a.id))
-    let b1 = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://b1.example")!, thread: b.id))
-    let hub = actions.ensureAgents()
-    let aFolder = try XCTUnwrap(FolderLayout.folder(of: a1))
-    let item = try XCTUnwrap(SidebarStripItems.items(for: hub).first { $0.id == aFolder.id })
-    let drawer = SidebarStripRow.drawer(for: item, dragged: .page(a2))
-    let gap = try XCTUnwrap(drawer.entries.first { $0.id == a1.id }).gapBefore
-    let own = TabDragSession(draggingTab: a2)
-    XCTAssertFalse(StripSectionTarget.empty(.side).accepts(own, in: hub))
-    XCTAssertFalse(StripSectionTarget.create(.main).accepts(own, in: hub))
-    let reorder = try XCTUnwrap(drawer.projectGap(gap, session: own, in: hub, library: library, fractionAcross: 1))
-    XCTAssertEqual(own.draggedIsSubTab, false)
-    XCTAssertEqual(reorder.drop(own, in: hub, actions: actions), .reordered)
-    XCTAssertNil(a2.parent)
-
-    hub.liveState.selection = [a2, b1]
-    let mixed = TabDragSession(draggingTab: a2)
-    XCTAssertNil(drawer.projectGap(gap, session: mixed, in: hub, library: library))
-    let other = TabDragSession(draggingTab: b1)
-    XCTAssertNil(drawer.projectGap(gap, session: other, in: hub, library: library))
-    XCTAssertEqual(library.agentThread(owning: b1)?.id, b.id)
-  }
-
   func testAnEmptyFoldersDrawerTakesTheDropIntoIt() {
     let a = tab("a")
     let f = PageFolder(name: "F")

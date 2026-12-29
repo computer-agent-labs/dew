@@ -60,6 +60,22 @@ final class PageCommandsTests: XCTestCase {
     XCTAssertEqual(context.log.last, "duplicateTab(\(main),side:false)")
   }
 
+  /// A chat, or an agent's page, in Main has no copy, isn't a subpage and stays in its workspace.
+  func testNoOrganizingAChatOrAnAgentsPage() throws {
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let i = try XCTUnwrap(context.tabs.firstIndex { $0.id == context.primaryTabID })
+    context.secondaryTabID = context.primaryTabID
+    let commands: [CommandID] = [.duplicateMainPage, .makeSubpage, .removeSubpage, .moveMainPage,
+                                 .duplicateSidePage, .makeSideSubpage, .removeSideSubpage, .moveSidePage]
+    XCTAssertEqual(commands.map { env.row($0)?.disabled }, commands.map { _ in false }, "a page of the person's")
+    context.tabs[i].workspaceID = Workspace.agentsWorkspaceId
+    XCTAssertEqual(commands.map { env.row($0)?.disabled }, commands.map { _ in true }, "an agent's page")
+    context.tabs[i].workspaceID = context.currentWorkspaceID
+    context.tabs[i].url = DewPage.agentThreadURL(UUID())
+    XCTAssertEqual(commands.map { env.row($0)?.disabled }, commands.map { _ in true }, "a chat")
+  }
+
   /// Dew Agent's page commands (aimed at a named page) are among them: one rule for what acts on a page.
   func testDewAgentsPageCommandsAreAmongThem() {
     for command in DewAgentAppTiers.commands where command.scope == .page {

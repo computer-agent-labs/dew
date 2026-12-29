@@ -40,11 +40,15 @@ final class EmbossedCard: NSView {
   /// macOS 15, a solid frame), where a card is otherwise a see-through chip. For a control that floats over a chat's
   /// words ("Jump to the latest"): the words under it blur instead of showing through. Off: as before.
   var liveGlass = false { didSet { if liveGlass != oldValue { sync(shown) } } }
-  /// On another card (the composer's agent squircle, in its box): over a frosted picture it draws its emboss alone, the
+  /// On another card (the composer's agent squircle, in its box): over a frosted picture or a panel it draws its emboss alone, the
   /// card under it being its surface, never a second fill stacked on it (`EmbossedCardBackground(onCard:)`).
   var onCard = false { didSet { if onCard != oldValue { sync(shown) } } }
   /// It lies on the frosted picture (`OverFrostedPicture.isOver`), read when it moves and when a mark changes.
   private var overFrostedPicture = false
+  /// It lies on a panel's glass (`OnPanelGlass.isOn`), read when it moves.
+  private var overPanelGlass = false
+  /// Raised one level from a panel (design rule G13): a card, never a button, which keeps the panel's fill.
+  private var raisedFromPanel: Bool { onPanel || overPanelGlass && stepsUp && !liveGlass && !raisedKey }
   /// On a New Page's picture (its own search's backing, `NewPageSearchHost`): the glass is live over the picture
   /// under it, never clear over the desktop's.
   var overPage = false { didSet { if overPage != oldValue { sync(shown) } } }
@@ -198,6 +202,8 @@ final class EmbossedCard: NSView {
 
   /// Over the frosted picture, and not in a private window (`overFrostedPicture && !palette.incognito`).
   private var frostedLook: Bool { overFrostedPicture && !shown.incognito }
+  /// Its emboss alone: the card under it is its surface.
+  private var embossAlone: Bool { onCard && (frostedLook || overPanelGlass) }
 
   /// Stops observing palette changes and drops the retained blurred frost image while the card's host is parked hidden.
   func setParked(_ parked: Bool) {
@@ -236,7 +242,7 @@ final class EmbossedCard: NSView {
     // Ask Dew's key has no glass of its own: a second glass over the sidebar's took the theme's color twice and lost the
     // panel's own (the desktop through it), so on a Magic or Personal theme the key stood out in another color. It's
     // the favorites' raised face instead, a step lighter in the panel's own color.
-    if new.glassFrame || liveGlass, !(frosted && onCard), !raisedKey {
+    if new.glassFrame || liveGlass, !embossAlone, !raisedKey {
       let view: GlassView
       if let made = glass {
         view = made
@@ -247,8 +253,8 @@ final class EmbossedCard: NSView {
         glass = view
       }
       // On the frame: clear over wallpaper glass (`maxGlassOverDesktop`); over the frosted picture: its fill alone on the
-      // page's blur (`maxGlassOverFrostedUnderlay`).
-      view.overDesktop = !frosted && !overPage && !liveGlass
+      // page's blur (`maxGlassOverFrostedUnderlay`); on a panel: live over its glass, as the panel's is over the page.
+      view.overDesktop = !frosted && !overPage && !liveGlass && !overPanelGlass
       view.overFrostedUnderlay = (frosted || pageGlass != nil) && !liveGlass
     } else {
       glass?.removeFromSuperview()
@@ -275,9 +281,10 @@ final class EmbossedCard: NSView {
 
   /// Where it lies (`OverFrostedPicture`) read again: a move, or a mark above it answering otherwise.
   func frostedMarkChanged() {
-    let over = OverFrostedPicture.isOver(self)
-    if over != overFrostedPicture {
+    let over = OverFrostedPicture.isOver(self), panel = OnPanelGlass.isOn(self)
+    if over != overFrostedPicture || panel != overPanelGlass {
       overFrostedPicture = over
+      overPanelGlass = panel
       sync(shown)
     } else {
       needsLayout = true
@@ -334,8 +341,7 @@ final class EmbossedCard: NSView {
       }
       restTint.backgroundColor = pageGlass.tint.cgColor(in: appearance)
       typingTint.backgroundColor = (pageGlass.typingTint ?? pageGlass.tint).cgColor(in: appearance)
-    } else if frosted && onCard {
-      // Its emboss alone: the card under it is its surface.
+    } else if embossAlone {
       chip.isHidden = true
     } else if let view = glass {
       view.frame = bounds
@@ -346,7 +352,7 @@ final class EmbossedCard: NSView {
         // color: the frosted card's white recipe
         fill.layer?.backgroundColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
-        if onPanel {
+        if raisedFromPanel {
           let face = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
           // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
           fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
@@ -362,7 +368,7 @@ final class EmbossedCard: NSView {
       chip.isHidden = false
       chip.frame = bounds
       chip.path = path
-      if onPanel, !frosted {
+      if raisedFromPanel, !frosted {
         let face = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
         // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
         chip.fillColor = face.color.opacity(face.opacity).cgColor(in: appearance)
@@ -396,7 +402,7 @@ final class EmbossedCard: NSView {
       face = nil
     } else if let pageGlass {
       face = pageGlass.tint.rgba(for: appearance)
-    } else if onPanel {
+    } else if raisedFromPanel {
       let raised = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
       face = seeThrough(raised.color, raised.opacity)
     } else if glass == nil {

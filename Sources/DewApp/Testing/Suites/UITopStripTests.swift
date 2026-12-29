@@ -1295,7 +1295,7 @@ extension UISuites {
 
     // D69–D72, D77–D78: near-strip pane & Attach-to cards, last-Side closure, pair replacement + undo,
     // window-edge tear-out (top/right/bottom + 4-root confirmation + canceled non-page exterior drops),
-    // and native URL/file drops (including Agents and outside-list rejection). The title's drags are D75's, above.
+    // and native URL/file drops (including outside-list rejection). The title's drags are D75's, above.
     s.test("sidebar at the top and bottom: pane cards, attach-to, window-edge tear-out, and native URL drops",
            timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])], folder: ["f"])
@@ -1535,7 +1535,7 @@ extension UISuites {
       try await ctx.waitUntilSteady("a pill back at top", timeout: 3) { pill(a.id) }
 
       // 5. D77 & D78: native URL drops on visible strip list create pages in order leaving last shown, reject outside list
-      // and unregistered types, and Agents offers .copy cursor yet refuses at perform time.
+      // and unregistered types.
       let stripView = try ctx.unwrap(app.dragController.strip, "SidebarStrip")
       let url1 = try ctx.fixture("/nav/a.html")
       let url2 = try ctx.fixture("/nav/b.html")
@@ -1561,18 +1561,6 @@ extension UISuites {
 
       let wrongType = StripTestDraggingInfo(window: w, location: NSPoint(x: pillsPoint.midX, y: pillsPoint.midY), pasteboard: textPasteboard)
       ctx.expectEqual(stripView.draggingEntered(wrongType), [], "D78: unregistered pasteboard type is rejected")
-
-      if let agents = app.library.workspaces.first(where: \.isAgents) {
-        app.actions.goToWorkspace(agents)
-        try await ctx.waitUntil("on Agents workspace", timeout: 3) { app.currentWorkspace === agents }
-        try await self.sidebarAtRest(ctx, in: w)
-        let agentsBefore = agents.tabs.count
-        let onAgents = StripTestDraggingInfo(window: w, location: NSPoint(x: pillsPoint.midX, y: pillsPoint.midY), pasteboard: urlPasteboard)
-        ctx.expectEqual(stripView.draggingEntered(onAgents), .copy, "D77: Agents still offers copy cursor on hover")
-        ctx.expect(!stripView.performDragOperation(onAgents), "D77: Agents refuses URL drop at perform time")
-        ctx.expectEqual(agents.tabs.count, agentsBefore, "D77: Agents created no tabs")
-        app.actions.goToWorkspace(ws)
-      }
     }
 
     // Side split retention after local/title Side drops vs close-on-cancel, release-only boundary crossings in both

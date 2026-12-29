@@ -280,7 +280,7 @@ final class RowSpace {
   private(set) var focusSecondary = false
   /// Select mode's pages, by identity (`selection`; empty: not in select mode).
   private(set) var selection: Set<ObjectIdentifier> = []
-  /// Its pairs (`Workspace.attachedSide(of:)`): each main page's id with its side page's, none in Agents. A row reads
+  /// Its pairs (`Workspace.drawnSide(of:)`): each main page's id with its side page's, none in Agents. A row reads
   /// its own page's entry (`side(of:)`), so pairing or separating two pages wakes the rows once, here, and no row scans the
   /// workspace's pages itself.
   private(set) var pairs: [UUID: UUID] = [:]
@@ -348,7 +348,7 @@ final class RowSpace {
     if pairs != pairIDs { pairs = pairIDs }
   }
 
-  /// Each main page's side page (`Workspace.attachedSide(of:)`: the first side page in the workspace's order attached to
+  /// Each main page's side page (`Workspace.drawnSide(of:)`: the first side page in the workspace's order attached to
   /// it, not being closed), by the main page's id: none in Agents. One pass over the pages for the side pages, one for the
   /// main pages they name.
   static func pairs(of workspace: Workspace) -> [UUID: BrowserTab] {
@@ -356,7 +356,7 @@ final class RowSpace {
     let tabs = workspace.tabs
     var firstSide: [UUID: BrowserTab] = [:]
     for tab in tabs where tab.displayInSideView {
-      guard let id = tab.attachedToID, firstSide[id] == nil, !tab.liveState.pendingDeletion else { continue }
+      guard let id = tab.attachedToID, firstSide[id] == nil, !tab.liveState.pendingDeletion, tab.dewPage != .agentPage else { continue }
       firstSide[id] = tab
     }
     guard !firstSide.isEmpty else { return [:] }

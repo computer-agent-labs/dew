@@ -704,12 +704,9 @@ public struct SidebarStripRow {
     }
     if let slot = gap.slot {
       guard slot.tab.workspace === workspace else { return nil }
-      if workspace.isAgents {
-        guard slot.membership != nil, AgentHub.accepts(session, over: slot.tab, above: slot.above, library: library) else { return nil }
-      }
       session.hoveredTarget = nil
       session.place(at: slot)
-      session.updateHorizontal(fractionX: workspace.isAgents ? 0 : fractionAcross ?? (gap.sub ? 1 : 0),
+      session.updateHorizontal(fractionX: fractionAcross ?? (gap.sub ? 1 : 0),
                                openFolderID: openFolderID)
       var placement = StripPlacement(target: target)
       if session.movesGroup, let divider = gap.slot.flatMap({ FolderLayout.divider(of: $0.tab) }), slot.membership?.dividerID == divider.id {
@@ -812,7 +809,6 @@ public struct SidebarStripRow {
       return StripPlacement(target: .folder(folder), folder: folder)
     }
     guard let slot = session.draggedPosition, slot.tab.workspace === workspace,
-          !workspace.isAgents || (slot.membership != nil && AgentHub.accepts(session, over: slot.tab, above: slot.above, library: library)),
           let index = position(of: slot, fallback: fallback) else { return nil }
     return StripPlacement(target: .gap(index))
   }

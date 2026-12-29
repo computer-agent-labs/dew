@@ -24,7 +24,8 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
     case textField(isCommandBar: Bool, isEmpty: Bool)
     /// The find bar's field (a page's, a mini-window's or a Peek's): typed in like a field of that page, not like Dew's
     /// own fields. Chrome's reserved shortcuts run before it, and a ⌘ key it leaves alone runs Dew's shortcut as one a
-    /// page's field passed on (`KeyEventPipeline.handleFindFieldKeyDown`), as in Chrome's find bar.
+    /// page's field passed on (`KeyEventPipeline.handleFindFieldKeyDown`), as in Chrome's find bar. Also the field of a
+    /// chat in Main, which is that page's own.
     case findField
     /// A DevTools (inspector) view: its keys are its own, but for those `KeyEventPipeline` step 6 runs before it (⌥⌘I,
     /// ⌥⌘J; docked beside a page also the keys that run before a page's typing, and ⌘Q). A ⌘ key it passes on reaches

@@ -28,14 +28,6 @@ public struct HintID: RawRepresentable, Hashable, Sendable, Codable, Expressible
   public static let archiveWorkspace: HintID = "archive-workspace"
   /// Hold-Command Link Previews when Dew Agent is on.
   public static let magicPreviews: HintID = "magic-previews"
-  /// Open the Agents hub workspace from the bottom bar.
-  public static let agentsHub: HintID = "agents-hub"
-  /// Inside Agents hub: start any agent from + New chat.
-  public static let agentsNewChat: HintID = "agents-new-chat"
-  /// Inside Agents hub: point at any page element with Send to Agent.
-  public static let agentsSendToAgent: HintID = "agents-send-to-agent"
-  /// Inside Agents hub: inspect a thread's pages side by side.
-  public static let agentsSideBySide: HintID = "agents-side-by-side"
   /// Reply to a waiting agent from Lazy Search without switching workspaces.
   public static let agentsReplyAnywhere: HintID = "agents-reply-anywhere"
   /// ⌥⌘-click, for someone who opens link after link as pages.
@@ -274,22 +266,6 @@ public enum HintCatalog {
       netNeeds: .all([.stat(.clearablePagesInWorkspace, atLeast: 6), .flag(.regularWorkspace)]),
       copy: HintCopy(icon: "tornado", title: "Clear the clutter",
                      body: "Sweep away unpinned pages at once. Pinned pages stay safe, and undo brings closed pages back.")),
-    // Agents hub discovery tip: above the box whose picker lists it.
-    HintDefinition(
-      id: .agentsHub, priority: 4, style: .card, anchor: .allWorkspacesButton, on: [.dewAgentAsked, .pageOpened],
-      trigger: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
-      mastery: [.agentsHubOpened], byUse: 90 * 60,
-      netNeeds: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
-      copy: HintCopy(icon: "terminal", title: "Open \(Workspace.agentsTitle)",
-                     body: "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the {box} icon and pick it.")),
-    // Inside Agents hub A: anchored beside + New chat.
-    HintDefinition(
-      id: .agentsNewChat, priority: 5, style: .card, anchor: .agentsNewChatButton, on: [.agentsHubOpened],
-      trigger: .flag(.inAgentsHub),
-      mastery: [.agentsChatStarted],
-      copy: HintCopy(icon: "plus.bubble", title: "Start any agent here",
-                     body: "Pick Dew Agent, Claude Code, Codex, or Cursor from the composer. Each thread keeps its own pages.")),
-
     // MARK: Update-Style Strip in Sidebar Footer (zero floating notification toasts)
     // Flipping back and forth between pages: Ctrl-Tab Recent Pages switcher (tracks user's active shortcut mapping).
     HintDefinition(
@@ -359,21 +335,7 @@ public enum HintCatalog {
       mastery: [.cheatSheetOpened], command: .toggleCheatSheet,
       copy: HintCopy(icon: "command", title: "Every shortcut at a glance",
                      body: "See every Dew shortcut in one searchable sheet. Press {keys}.")),
-    // Inside Agents hub B: Send to Agent element picker.
-    HintDefinition(
-      id: .agentsSendToAgent, priority: 4, style: .compact, on: [.agentThreadOpenedPage],
-      trigger: .all([.count(.agentThreadOpenedPage, atLeast: 1, within: .session), .flag(.inAgentsHub)]),
-      mastery: [.agentPickedElement], masteryCommands: [.sendToAgent],
-      copy: HintCopy(icon: "scope", title: "Send any part of a page",
-                     body: "**Right-click** anything on a page and pick **Send to Agent** to share that spot with your agent.")),
-    // Inside Agents hub C: Inspect thread folder pages side by side.
-    HintDefinition(
-      id: .agentsSideBySide, priority: 3, style: .compact, on: [.agentThreadOpenedPage],
-      trigger: .all([.count(.agentThreadOpenedPage, atLeast: 2, within: .session), .flag(.inAgentsHub)]),
-      mastery: [.agentThreadSideOpened],
-      copy: HintCopy(icon: "rectangle.split.2x1", title: "Inspect pages side by side",
-                     body: "Every thread keeps its pages in its folder. Click any page to inspect it beside the chat.")),
-    // Inside Agents hub D: Reply to waiting agents from Lazy Search anywhere.
+    // Reply to waiting agents from Lazy Search anywhere.
     HintDefinition(
       id: .agentsReplyAnywhere, priority: 4, style: .compact, on: [.agentWaiting],
       trigger: .all([.count(.agentWaiting, atLeast: 1, within: .session), .flag(.regularWorkspace), .flag(.agentQuestionWaiting)]),
@@ -535,14 +497,6 @@ public enum HintCatalog {
       ? "See the pages of every workspace at once. Click the {box} icon, then Show gallery view."
       : "See the pages of every workspace at once. Click your workspace name, then Show gallery view."
   }
-
-  /// The `.agentsHub` tip's body across workspace picker and column layouts.
-  public static func agentsHubTipBody(row: Bool, fromCorner: Bool = true) -> String {
-    guard row else { return "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click Agent hub in the sidebar." }
-    return fromCorner
-      ? "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the {box} icon and pick it."
-      : "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click your workspace name and pick it."
-  }
 }
 
 // MARK: - The tour
@@ -565,8 +519,11 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
   case workspaces
   /// Send a practice page to the side: two pages at once. Left out in a window too narrow for two.
   case split
-  /// Open Dew Agent: nothing in Dew has to be memorized, it can be asked. Left out where Ask Dew is off. Last.
+  /// Open Dew Agent: nothing in Dew has to be memorized, it can be asked. Left out where Ask Dew is off.
   case askDew
+  /// A New Page asks Dew too: its switch, then the cards under its field, and what becomes of a chat started there. On a
+  /// New Page of the tour's own, which goes again after it. Left out where Ask Dew is off.
+  case newPageAsk
   /// Set Up with Dew, when the person kept its tick on the welcome card after an import: the walkthrough's last step
   /// before it says they're all set up. The setup ran meanwhile, out of sight, so its result is ready: the card shows
   /// its plan (`TourSetupCard`). After a quit, which loses that run, it asks for one again:
@@ -641,7 +598,7 @@ public struct TourCopy: Sendable, Equatable {
   public func text(hasKey: Bool, hasControl: Bool = true, away: Bool = false, hasKey2: Bool = true) -> String {
     if away, let bodyAway { return hasKey ? bodyAway : bodyAwayWithoutKey ?? bodyAway }
     // (Lazy Search's step names New Page's row beside its key: with the row hidden, the words that name no control.)
-    if !hasControl, bodyWithoutKey2 != nil, let bodyWithoutControl { return bodyWithoutControl }
+    if !hasControl, bodyWithoutKey2 != nil || command == nil, let bodyWithoutControl { return bodyWithoutControl }
     if hasKey, !hasKey2, let bodyWithoutKey2 { return bodyWithoutKey2 }
     if hasKey || !body.contains("{keys}") { return body }
     return hasControl ? bodyWithoutKey : bodyWithoutControl ?? bodyWithoutKey
@@ -662,7 +619,7 @@ public enum TourScript {
   public static func needsSidebar(_ step: TourStep) -> Bool {
     switch step {
     case .sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split: true
-    case .askDew, .dewAgentSetup, .finale: false
+    case .askDew, .newPageAsk, .dewAgentSetup, .finale: false
     }
   }
 
@@ -713,16 +670,18 @@ public enum TourScript {
     return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body, command: nil, anchor: bar ? .workspaceBar : .workspaceRow)
   }
 
+
   /// `doneButton`: page rows show their ✓ (the person didn't hide it); without it the Done step asks for the row's menu.
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks"). `setupRun`:
   /// onboarding's setup that ran during the tour, as its card shows it. `setupWaits`: the person chose to see that
   /// setup later: the last card says where it is. `moreButton`: the workspace's name has its ⋯ beside it (a strip's has none).
+  /// `asking`: New Page is in Ask Dew, where onboarding's setup waits at its card.
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
                           rowOpen: Bool = true, fromCorner: Bool = true, setup: SetupCounts? = nil,
                           dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, backButton: Bool = false, otherLocalWorkspace: Bool = false,
                           newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false,
-                          list: Bool = false, moreButton: Bool = true, doneButton: Bool = true) -> TourCopy {
+                          list: Bool = false, moreButton: Bool = true, doneButton: Bool = true, asking: Bool = false) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
     let dewAgentReady: Bool = { if case .ready = availability { true } else { false } }()
     switch step {
@@ -808,18 +767,26 @@ public enum TourScript {
                       bodyWithoutKey: "See two pages side by side. Drag this page to the right side.",
                       command: .sendToSideView, anchor: .playgroundPageRow)
     case .askDew:
-      // What to ask it, then how to open the chat and close it again. Lazy Search finds "Ask Dew Agent" by name.
-      let what = "Ask Dew Agent about your tabs."
+      // What it's for, then how to open it. Lazy Search finds "Ask Dew Agent" by name.
+      let what = "Get help with pages or tasks."
       // AI off: Dew Agent is still where to ask, once it's on; its button turns AI on.
       guard dewAgent else {
         let off = "\(what) Turn on AI first."
         return TourCopy(subtitle: "", title: "Ask Dew", body: off, bodyWithoutKey: off)
       }
       return TourCopy(subtitle: "", title: "Ask Dew",
-                      body: "\(what) Press {keys} or click Ask Dew. Use the same shortcut or click Close Chat to close it.",
-                      bodyWithoutKey: "\(what) Click Ask Dew to open chat and Close Chat to close it.",
+                      body: "\(what) Press {keys} or click Ask Dew.",
+                      bodyWithoutKey: "\(what) Click Ask Dew to open it.",
                       bodyWithoutControl: "\(what) Open Lazy Search and type “Ask Dew”.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
+    case .newPageAsk:
+      // Onboarding's setup waits (`asking`): its card, one click from the plan.
+      if asking {
+        let body = "Click this card. Dew sorts your pages for you."
+        return TourCopy(subtitle: "", title: "Let Dew set you up", body: body, bodyWithoutKey: body, anchor: .newPageSetupCard)
+      }
+      let body = "Click the Dew icon to chat right here."
+      return TourCopy(subtitle: "", title: "Ask Dew on New Page", body: body, bodyWithoutKey: body, anchor: .newPageAskMode)
     case .dewAgentSetup:
       // The setup that ran during the tour: its plan, or where it is.
       switch setupRun {
@@ -827,8 +794,7 @@ public enum TourScript {
         let body = "Dew Agent is placing your pages. Your plan shows here when it's ready."
         return TourCopy(subtitle: "", title: "Dew Agent is still sorting", body: body, bodyWithoutKey: body)
       case .ready:
-        let pages = setup?.text ?? "your pages"
-        let body = "Dew Agent has a plan for \(pages). Open it to look it over, then Apply. Nothing moves until you do."
+        let body = "Click Apply. You can put it back."
         return TourCopy(subtitle: "", title: "Your setup is ready", body: body, bodyWithoutKey: body, anchor: .dewAgentSetupPlan)
       case .readyElsewhere:
         let pages = setup?.text ?? "your pages"

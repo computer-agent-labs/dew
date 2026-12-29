@@ -92,7 +92,8 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case workspaceArchived
   /// Used Hold-Command Link Previews.
   case magicPreviewUsed
-  /// Opened the Agents hub workspace.
+  /// Opened the Agents hub, a workspace of earlier builds. Not sent any more, but saved: who did knows their workspaces
+  /// (`HintID.workspace`).
   case agentsHubOpened
   /// Started a chat from New chat in the Agents hub.
   case agentsChatStarted
@@ -187,8 +188,6 @@ public enum HintFlag: String, Codable, Sendable {
   case sidebarHiddenNow
   /// Split screen is not currently open in this window.
   case splitClosed
-  /// The current workspace is the Agents hub.
-  case inAgentsHub
   /// The user has connected at least one external agent or already has agent threads.
   case hasConnectedAgent
   /// The sidebar Now Playing card is currently shown in this window.
@@ -232,10 +231,6 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case sidebarCreateButton
   /// The Now Playing mini media player card in the sidebar.
   case nowPlayingCard
-  /// The Agents hub's line in the workspace picker, or its tile in the workspace rail.
-  case agentsHubButton
-  /// The "+ New chat" row inside the Agents hub sidebar.
-  case agentsNewChatButton
   /// The sidebar's parts, top to bottom (favorites, the workspace's name, the page list): the tour's sidebar step rings
   /// them all.
   case sidebarParts
@@ -255,6 +250,10 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// The setup's plan in its Dew Agent chat, by its Open and Apply: the tour's Sort with Dew step rings
   /// them once onboarding's setup has its plan.
   case dewAgentSetupPlan
+  /// A New Page's Ask Dew: its icon in the switch beside the field.
+  case newPageAskMode
+  /// The card in a New Page's Ask Dew that sets Dew up, while onboarding's setup waits for the person.
+  case newPageSetupCard
   /// The top bar's sidebar button: a tour step in the sidebar rings it while the sidebar is closed, to ask for it back.
   case sidebarToggle
 }

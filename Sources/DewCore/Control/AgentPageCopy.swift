@@ -1,8 +1,8 @@
 import Foundation
 
-/// Where an agent's command acts: by default in Agents, on copies of the person's open pages. A recognized agent
+/// Where an agent's command acts: by default in Ask Dew, on copies of the person's open pages. A recognized agent
 /// reads the person's pages as they are, but a command that would change one acts on a copy of it in the agent's
-/// chat's folder in Agents, made the first time, unless it passes `--in-place`.
+/// chat's folder in Ask Dew, made the first time, unless it passes `--in-place`.
 public enum AgentPageCopy {
   /// The switch that acts on the person's page itself.
   public static let inPlaceOption = "in-place"
@@ -28,18 +28,18 @@ public enum AgentPageCopy {
 
   /// What Dew knows about the caller and the page a command was given.
   public struct Facts: Equatable, Sendable {
-    /// A recognized agent's run, with no session or a session that's a chat in Agents: the only caller this applies to.
+    /// A recognized agent's run, with no session or a session that's a chat in Ask Dew: the only caller this applies to.
     /// A person's terminal, an unknown program, Dew Agent and a session from before the hub act as they always did.
     public var isAgent: Bool
     /// The command changes the page (`acts`).
     public var acts: Bool
     /// `--in-place`.
     public var inPlace: Bool
-    /// The page is in the agent's own chat's folder in Agents.
+    /// The page is in the agent's own chat's folder in Ask Dew.
     public var isOwnPage: Bool
-    /// The page is in Agents (another chat's: those are refused, not copied).
+    /// The page is in Ask Dew (another chat's: those are refused, not copied).
     public var isInAgents: Bool
-    /// The page is incognito: nothing of it goes into Agents.
+    /// The page is incognito: nothing of it goes into Ask Dew.
     public var isPrivate: Bool
     /// The page has a website an agent may load (not a New Page, not one of Dew's pages hidden from agents).
     public var hasWebsite: Bool
@@ -63,7 +63,7 @@ public enum AgentPageCopy {
   public enum Refusal: Equatable, Sendable {
     /// `close` on the person's page: a copy closed would be nothing.
     case closesPersonsPage
-    /// An incognito page isn't copied into Agents.
+    /// An incognito page isn't copied into Ask Dew.
     case privatePage
     /// The agent's chat signs in as another profile than the page.
     case otherSignIns
@@ -106,9 +106,9 @@ public enum AgentPageCopy {
   /// person's page's id still names theirs, and how to act on theirs. `failed`: the command failed after the copy was made.
   public static func note(title: String, number: Int?, id: String, reused: Bool, failed: Bool) -> String {
     let page = (number.map { "page \($0), " } ?? "") + "id \(id)"
-    let what = reused ? "used your copy of \"\(title)\" in your chat in Agents (\(page))"
-      : failed ? "made a copy of \"\(title)\" in your chat in Agents (\(page)) before this failed"
-      : "copied \"\(title)\" into your chat in Agents (\(page)) and acted there"
+    let what = reused ? "used your copy of \"\(title)\" in your chat in Ask Dew (\(page))"
+      : failed ? "made a copy of \"\(title)\" in your chat in Ask Dew (\(page)) before this failed"
+      : "copied \"\(title)\" into your chat in Ask Dew (\(page)) and acted there"
     return "\(what). Your page commands go to it now; the person's page's id still reads theirs, so name yours (--tab \(id), "
       + "or no --tab) and look again before acting by number. The person's page is unchanged: pass --\(inPlaceOption) to act on "
       + "it instead, only if they asked you to work in it"
@@ -120,14 +120,14 @@ public enum AgentPageCopy {
       return "that's one of the person's pages, and dew close leaves theirs open: close your own (dew tabs lists them), or pass "
         + "--\(inPlaceOption) if the person asked you to close this one"
     case .privatePage:
-      return "that page is incognito, so Dew doesn't copy it into your chat in Agents: open the address yourself (dew open), or "
+      return "that page is incognito, so Dew doesn't copy it into your chat in Ask Dew: open the address yourself (dew open), or "
         + "pass --\(inPlaceOption) if the person asked you to work in this page"
     case .noHistory(let forward):
       let way = forward ? "forward" : "back"
-      return "that's one of the person's pages, and a copy of it in your chat in Agents would have no history to go \(way) in: "
+      return "that's one of the person's pages, and a copy of it in your chat in Ask Dew would have no history to go \(way) in: "
         + "open the address you want with dew open, or pass --\(inPlaceOption) if the person asked you to go \(way) in their page"
     case .otherSignIns:
-      return "your chat in Agents signs in as \(profile ?? "another profile"), not as that page does, so a copy there wouldn't be "
+      return "your chat in Ask Dew signs in as \(profile ?? "another profile"), not as that page does, so a copy there wouldn't be "
         + "signed in the same way: open the address yourself (dew open) if that's fine, or pass --\(inPlaceOption) if the person "
         + "asked you to work in this page"
     }

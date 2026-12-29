@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// A view whose content lies on the new page's frosted picture (`NewPage.frosted`: a Dew Agent chat's tab, the Agents
-/// hub's pages), marked where the page card lays a frosted page. The nearest mark above a view says: a mark that
+/// A view whose content lies on the new page's frosted picture (`NewPage.frosted`: the Agents hub's
+/// pages), marked where the page card lays a frosted page. The nearest mark above a view says: a mark that
 /// answers false is a surface of its own over the picture (the composer's menus, whose rows keep their look).
 @MainActor
 protocol OverFrostedPictureMark: NSView {
@@ -28,6 +28,23 @@ enum OverFrostedPicture {
       (view as? EmbossedCard)?.frostedMarkChanged()
       stack.append(contentsOf: view.subviews)
     }
+  }
+}
+
+/// A view whose content lies on a panel's glass (`PanelGlass`): a chat, on the side and in Main. The raised cards under it
+/// step up from that panel (design rule G13) on glass that's live over it, never clear as over the frame.
+@MainActor
+protocol OnPanelGlassMark: NSView {}
+
+@MainActor
+enum OnPanelGlass {
+  static func isOn(_ view: NSView) -> Bool {
+    var next = view.superview
+    while let ancestor = next {
+      if ancestor is OnPanelGlassMark { return true }
+      next = ancestor.superview
+    }
+    return false
   }
 }
 

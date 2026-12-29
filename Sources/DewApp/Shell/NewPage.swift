@@ -80,7 +80,7 @@ final class NewPage: NSView {
     if liveChat { return .frosted }
     if let page = tab?.dewPage {
       guard page != .catchTheRaccoon else { return nil }
-      return page.isFrosted || NativePages.isLive(tab?.url) ? .frosted : .plain
+      return page.isFrosted ? .frosted : .plain
     }
     return !incognito && (tab?.isNewPage ?? true) ? .marked : nil
   }

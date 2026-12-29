@@ -13,10 +13,12 @@ protocol AppChatExtras: AnyObject {
   /// Dew Agent's commands (Ask Dew, Summarize, Translate, Set Up, …), and rewording a page with a prompt.
   func perform(_ action: AIAction, tabID: UUID?, in app: AppState)
   func reword(_ tabID: UUID?, prompt: String, in app: AppState)
-  /// The window's panes were shown (`AppState.start`): one that opens on the hub gets its New chat.
+  /// The window's panes were shown (`AppState.start`).
   func windowStarted(_ app: AppState)
-  /// Into the hub after a while away (`ActionEffects.hubEnteredAfterAway`).
-  func hubEnteredAfterAway(_ hub: Workspace, in app: AppState)
+  /// Ask Dew on its list of every chat (`ActionEffects.showAllChats`).
+  func showAllChats(in app: AppState)
+  /// Ask Dew on chat `id` (`ActionEffects.showChat`).
+  func showChat(_ id: UUID, in app: AppState)
   /// The workspace changed: a voice question recorded for Dew Agent stops in incognito; Ask Dew enters the new one.
   func workspaceSwitched(in app: AppState)
   /// Ask Dew was opened or toggled (`RightPanelState.onAssistantEntry`).

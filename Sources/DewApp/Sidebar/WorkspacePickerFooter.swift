@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-/// The end of the workspace picker, past a hairline under its list: Agent hub's line (its ✋ and its working look, as its
-/// tile's), then "Show gallery view", which opens the Workspaces sheet. Both drawn as the list's lines are. The strip's
-/// picker has them over its corner buttons (`StripWorkspaceRowFooter`).
+/// The end of the workspace picker, past a hairline under its list: "Show gallery view", which opens the Workspaces sheet,
+/// drawn as the list's lines are. The strip's
+/// picker has it over its corner buttons (`StripWorkspaceRowFooter`).
 @MainActor
 final class WorkspacePickerFooter: NSView {
   /// From the footer's top to its lines: the hairline in the middle of it.

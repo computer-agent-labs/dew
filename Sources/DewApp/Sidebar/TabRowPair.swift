@@ -90,7 +90,7 @@ struct PairShown: Equatable {
         renamingTabID: UUID??, pageRow: PageRowLayout = PageRowLayout(), splitShowsSide: () -> Bool,
         neutralTile: (() -> NSColor?)? = nil, previewLook: PreviewLook? = nil) {
     guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
-    let attached = space.map { $0.side(of: tab) } ?? workspace.attachedSide(of: tab)
+    let attached = space.map { $0.side(of: tab) } ?? workspace.drawnSide(of: tab)
     guard let side = attached, !side.liveState.isDraggedInSidebar else { return nil }
     sideID = side.id
     self.side = PageRef(page: side)

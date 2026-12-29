@@ -1827,7 +1827,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       table.enumerateAvailableRowViews { rowView, index in
         let i = offset + index
         guard i < rows.count, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
-              cell.rowID == rows[i].id, cell.pageRow?.drawsStaleDepth(card: rows[i].card) == true else { return }
+              cell.rowID == rows[i].id, cell.pageRow?.drawsStaleDepth == true else { return }
         configure(cell, for: rows[i], atTop: rowAtTop(rows[i], index: index, in: table))
       }
     }
@@ -2104,8 +2104,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       return RowSize.pitch
     case .tab, .createPage, .folder, .folderDropArea: return RowSize.pitch
     case .divider: return FolderMetrics.dividerRowHeight
-    case .newChat, .liveWall: return RowSize.pitch
-    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     case .emptyDropArea(let section):
       let natural = TabListRowMetrics.emptyDropAreaHeight(for: section, width: table.bounds.width,
                                                           explains: explainsSections)
@@ -3056,10 +3054,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       rowRect.origin.y += listRow.card?.paddingTop ?? 0
       rowRect.size.height -= (listRow.card?.paddingTop ?? 0) + (listRow.card?.paddingBottom ?? 0)
       // A main page's row with a side page attached: its right half is the side page's (`TabRow.pairedSide`).
-      let paired = tab.workspace.map { !$0.isAgents && $0.attachedSide(of: tab) != nil } ?? false
-      // The row's drawn depth: a hub chat's card draws the chat's own sub-pages at its one depth
-      // (`AgentHub.drawsAsSubTab`), the card's shift included.
-      let isSub = AgentHub.drawsAsSubTab(tab, card: listRow.card)
+      let paired = tab.workspace.map { !$0.isAgents && $0.drawnSide(of: tab) != nil } ?? false
+      // The row's drawn depth, the card's shift included.
+      let isSub = tab.isSubTab
       let folderIndent = listRow.isInFolder ? FolderMetrics.indent + (listRow.card?.shift ?? 0) : 0
       let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: isSub,
                                            folderIndent: folderIndent,
@@ -3795,7 +3792,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
     switch listRow.kind {
-    case .header, .actions, .pinDropArea, .createPage, .emptyDropArea, .newChat, .liveWall, .hubHeader: return true
+    case .header, .actions, .pinDropArea, .createPage, .emptyDropArea: return true
     case .tab, .folder, .divider, .folderDropArea: return false
     }
   }

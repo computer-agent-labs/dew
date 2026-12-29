@@ -458,6 +458,8 @@ struct LazySearchOptionsBuilder {
       guard tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, !tab.isNewPage,
             let accessed = tab.lastAccessed else { return }
       if recent.count == recentLimit, !(accessed > recent[recentLimit - 1].lastAccessed!) { return }
+      // The row of an agent's page in front.
+      if let page = DewPage.agentPageID(tab.url), page == snapshot.primaryTabID || page == snapshot.secondaryTabID { return }
       var i = recent.count
       while i > 0, accessed > recent[i - 1].lastAccessed! { i -= 1 }
       recent.insert(tab, at: i)

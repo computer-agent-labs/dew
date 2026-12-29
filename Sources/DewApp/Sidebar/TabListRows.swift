@@ -23,11 +23,6 @@ struct RowContent {
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
     /// `workspace`: the list's (`LockDropAreaCell(workspace:)`).
     case pinDropArea(taken: Bool, workspace: Workspace?)
-    /// The Agents hub's New chat and a section's label.
-    case newChat
-    /// "Agents at work", above New chat.
-    case liveWall
-    case hubHeader(AgentHubSection, count: Int)
     case notBuilt(String)
   }
 
@@ -137,15 +132,11 @@ struct RowContent {
       area.workspace = workspace
       area.appeared()
       return area
-    case .newChat, .liveWall, .hubHeader:
-      // The Agents hub's rows are the private side's (`SidebarExtras.hubRow`); without it, an empty row.
-      return AppExtras.sidebar?.hubRow(kind, reusing: current, app: app)
-        ?? current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView()
     case .notBuilt(let what):
       Stub.notBuilt(what)
       return current.flatMap { $0 is TabRow || $0 is CardedTabRow || $0 is FolderRow || $0 is SectionLabel || $0 is CreatePageRow
         || $0 is DividerRow || $0 is CardedFolderRow || $0 is EmptyDropArea || $0 is FolderDropArea
-        || $0 is ActionsListRow || $0 is PinDropArea || AppExtras.sidebar?.isHubRow($0) == true ? nil : $0 } ?? NSView()
+        || $0 is ActionsListRow || $0 is PinDropArea ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -344,7 +335,7 @@ extension TabListController {
   private func makeRowContentKind(for row: SidebarRow, atTop: Bool) -> RowContent {
     switch row.kind {
     case .tab(let tab, let section):
-      return RowContent(app: app, kind: .page(tab, section, isSubTab: AgentHub.drawsAsSubTab(tab, card: row.card), card: row.card))
+      return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .actions:
       // (Nothing without the list's workspace.)
@@ -357,9 +348,6 @@ extension TabListController {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
-    case .newChat: return RowContent(app: app, kind: .newChat)
-    case .liveWall: return RowContent(app: app, kind: .liveWall)
-    case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))
     }
   }
 }

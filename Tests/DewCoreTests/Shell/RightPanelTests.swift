@@ -1083,32 +1083,21 @@ final class RightPanelTests: ShellTestCase {
     ws.secondaryTab = loose
     ws.liveState.focusedOn = .secondary
 
-    let landed = RightPanelState.previewLandedSecondary(in: ws, agentsNewChat: false)
+    let landed = RightPanelState.previewLandedSecondary(in: ws)
     XCTAssertTrue(landed === attached)
     let resolved = RightPanelState.previewFocusedTab(primary: ws.primaryTab, landedSecondary: landed, focusedOn: ws.liveState.focusedOn)
     XCTAssertTrue(resolved === attached, "paired destination resolves the pair's attached side page rather than the replaced loose side page")
 
-    let pairPreview = RightPanelState.previewDestination(in: ws, agentsNewChat: false, looseSideRememberedOpen: false,
+    let pairPreview = RightPanelState.previewDestination(in: ws, looseSideRememberedOpen: false,
                                                          nonSplitPanelStays: false, extensionSidePanelShowsOnDestination: false)
     XCTAssertEqual(pairPreview, .init(splitShowsSide: true, focus: .secondary, secondaryTabID: attached.id))
 
-    let pairCoveredByExt = RightPanelState.previewDestination(in: ws, agentsNewChat: false, looseSideRememberedOpen: false,
+    let pairCoveredByExt = RightPanelState.previewDestination(in: ws, looseSideRememberedOpen: false,
                                                               nonSplitPanelStays: false, extensionSidePanelShowsOnDestination: true)
     XCTAssertEqual(pairCoveredByExt, .init(splitShowsSide: false, focus: .primary, secondaryTabID: attached.id))
 
-    // Agents New Chat clears secondaryTab to nil and hands focus to primary.
-    let hub = Fixture.workspace("Agents", in: library, id: Workspace.agentsWorkspaceId)
-    let hubChat = Fixture.tab("https://chat.example", title: "Chat", in: hub)
-    let hubSide = Fixture.tab("https://side.example", title: "Side", in: hub)
-    hubSide.displayInSideView = true
-    hub.primaryTab = hubChat
-    hub.secondaryTab = hubSide
-    hub.liveState.focusedOn = .secondary
-    let agentsNewChatPreview = RightPanelState.previewDestination(in: hub, agentsNewChat: true, looseSideRememberedOpen: true,
-                                                                  nonSplitPanelStays: false, extensionSidePanelShowsOnDestination: false)
-    XCTAssertEqual(agentsNewChatPreview, .init(splitShowsSide: false, focus: .primary, secondaryTabID: nil))
-    let resolvedNoSide = RightPanelState.previewFocusedTab(primary: hub.primaryTab, landedSecondary: nil, focusedOn: hub.liveState.focusedOn)
-    XCTAssertTrue(resolvedNoSide === hubChat, "when landedSecondary is nil (e.g. Agents New Chat), resolves primary")
+    let resolvedNoSide = RightPanelState.previewFocusedTab(primary: ws.primaryTab, landedSecondary: nil, focusedOn: ws.liveState.focusedOn)
+    XCTAssertTrue(resolvedNoSide === main, "with no side page landed, the main page")
   }
 }
 

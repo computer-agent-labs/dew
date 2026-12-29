@@ -194,11 +194,10 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
       && runID == nil && pendingRequest == nil && folderID == nil && titleSource != .person
   }
 
-  /// The hub's New chat before its first question (New chat is selected; the first question makes the chat and its
-  /// row): a Dew Agent hub chat, no job's worker, nothing asked, said or done in
-  /// it, no pages of its own, no name the person gave it, not archived. Its row shows from its first question
-  /// (`SidebarRowsBuilder.hubBase`), and it doesn't go up to the account until then (`LiveAgentThreads`). Never another
-  /// Mac's: its record leaves out what would tell (a job worker's lead, its folder), so it always keeps its row.
+  /// A new chat before its first question: a Dew Agent hub chat, no job's worker, nothing asked, said or done in
+  /// it, no pages of its own, no name the person gave it, not archived. It doesn't go up to the account until its first
+  /// question (`LiveAgentThreads`). Never another Mac's: its record leaves out what would tell (a job worker's lead, its
+  /// folder).
   public var isUnstartedHubChat: Bool {
     !isRemote && kind == .dewAgent && surface == .hub && leadID == nil && sessionID == nil && transcript == nil && lastMessageAt == nil
       && lastActivityAt == nil && state == .idle && runID == nil && pendingRequest == nil && folderID == nil
@@ -237,8 +236,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
     return "\(agentName) · \(title)"
   }
 
-  /// When something last happened in it: the hub's Chats and Working sort by it, newest first, whatever order its pages
-  /// are in.
+  /// When something last happened in it.
   public var latestAt: Date { max(createdAt, lastMessageAt ?? createdAt, lastActivityAt ?? createdAt) }
 
   /// An answer came since the person last read it, and it isn't working: its row's dot.
@@ -247,34 +245,10 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
     return readAt.map { $0 < message } ?? true
   }
 
-  /// Where its row is in the hub's sidebar: archived ones folded at the bottom, running ones in
-  /// Working, the rest (done, idle, waiting on the person) in Chats. An outside agent's run with no conversation found is
-  /// under Activity instead, which only the library can tell (`AgentHub.section`).
-  public var hubSection: AgentHubSection {
-    if archivedAt != nil { return .archived }
-    return state == .working ? .working : .chats
-  }
-
   /// A name until Dew Agent gives it one: the question's first words, on one line, at most 40 characters.
   public static func provisionalTitle(_ question: String?) -> String? {
     let line = (question ?? "").components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     guard !line.isEmpty else { return nil }
     return line.count > 40 ? String(line.prefix(39)) + "…" : line
-  }
-}
-
-/// The hub's sidebar sections, top to bottom: Chats (threads not running), Working
-/// (running now, in the lower part), Activity (outside agents' runs with no conversation of theirs found: what they did
-/// in Dew, `AgentHub.isActivity`), Archived (folded at the very bottom, with a count).
-public enum AgentHubSection: String, Sendable, CaseIterable {
-  case chats, working, activity, archived
-
-  public var title: String {
-    switch self {
-    case .chats: return "Chats"
-    case .working: return "Working"
-    case .activity: return "Activity"
-    case .archived: return "Archived"
-    }
   }
 }

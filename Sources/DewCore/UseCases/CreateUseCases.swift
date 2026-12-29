@@ -389,7 +389,7 @@ public enum OpenInWorkspaceUseCase {
       return Plan(closePopOut: !mode.previews(hasRule: true), targetWorkspace: match.workspace, rule: match.rule)
     }
     let defaultRow = library?.defaultPagePreference ?? PagePreference.makeBaseDefault()
-    let named = (defaultRow.openInWorkspace?.workspaceID).flatMap { uuid in library?.workspacesArray.first { $0.id == uuid } }
+    let named = (defaultRow.openInWorkspace?.workspaceID).flatMap { uuid in library?.workspacesArray.first { $0.id == uuid && !$0.isAgents } }
     let target = named ?? library?.loosePagesWorkspace
     return Plan(closePopOut: !mode.previews(hasRule: false), targetWorkspace: target)
   }

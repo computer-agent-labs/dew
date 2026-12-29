@@ -680,7 +680,7 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .imported, resumed: false))), "sidebar sections come first")
     effects = rig.send(.tourStepDone(.done, performed: true), after: 5)
     XCTAssertFalse(effects.contains { if case .tour = $0 { return true } else { return false } }, "not this step's action")
-    let order: [TourStep] = [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale]
+    let order: [TourStep] = [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .newPageAsk, .dewAgentSetup, .finale]
     XCTAssertEqual(TourStep.allCases, order)
     XCTAssertEqual(TourStep.first, .sidebar)
     let activeOrder = Array(order.drop(while: { $0 != TourStep.first }))
@@ -1025,37 +1025,7 @@ final class HintEngineTests: XCTestCase {
     rig.send(.signal(.magicPreviewUsed), after: 5)
     XCTAssertEqual(rig.engine.ledger.records["magic-previews"]?.retired, .mastered)
 
-    // 5. Agents hub discovery + 4 inside-hub tips.
-    rig = toured()
-    rig.context.flags.insert(.hasConnectedAgent)
-    rig.send(.signal(.dewAgentAsked), after: 5)
-    XCTAssertEqual(rig.wake()?.hint, .agentsHub)
-    rig.context.flags.remove(.regularWorkspace)
-    rig.context.flags.insert(.inAgentsHub)
-    rig.send(.signal(.agentsHubOpened), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["agents-hub"]?.retired, .mastered)
-    XCTAssertEqual(rig.wake()?.hint, .agentsNewChat)
-    rig.send(.signal(.agentsChatStarted), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["agents-new-chat"]?.retired, .mastered)
-
-    rig = toured()
-    rig.context.flags = [.inAgentsHub, .sidebarFooterFree]
-    rig.send(.signal(.agentThreadOpenedPage), after: 5)
-    XCTAssertEqual(rig.wake()?.hint, .agentsSendToAgent)
-    rig.send(.signal(.agentPickedElement), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["agents-send-to-agent"]?.retired, .mastered)
-
-    rig = toured()
-    rig.context.flags = [.inAgentsHub, .sidebarFooterFree]
-    rig.send(.signal(.agentPickedElement))
-    rig.send(.signal(.agentThreadOpenedPage), after: 5)
-    rig.send(.signal(.agentThreadOpenedPage), after: 5)
-    XCTAssertEqual(rig.wake()?.hint, .agentsSideBySide)
-    rig.send(.signal(.sideOpened), after: 5)
-    XCTAssertNil(rig.engine.ledger.records["agents-side-by-side"]?.retired, "ordinary split outside hub does not retire hub tip")
-    rig.send(.signal(.agentThreadSideOpened), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["agents-side-by-side"]?.retired, .mastered)
-
+    // 5. Reply to an agent from anywhere.
     rig = toured()
     rig.send(.signal(.agentWaiting), after: 5)
     XCTAssertEqual(rig.wake()?.hint, .agentsReplyAnywhere)
@@ -1420,10 +1390,6 @@ final class HintEngineTests: XCTestCase {
         XCTAssertLessThanOrEqual(overview.count, HintCatalog.bodyLimit, overview)
         XCTAssertLessThanOrEqual(sentenceCount(overview), 2, overview)
         XCTAssertFalse(overview.contains("\u{2014}"))
-        let agents = HintCatalog.agentsHubTipBody(row: row, fromCorner: fromCorner)
-        XCTAssertLessThanOrEqual(agents.count, HintCatalog.bodyLimit, agents)
-        XCTAssertLessThanOrEqual(sentenceCount(agents), 2, agents)
-        XCTAssertFalse(agents.contains("\u{2014}"))
         let list = TourScript.workspaceList(bar: row, fromCorner: fromCorner)
         XCTAssertEqual(list.anchor, row ? .workspaceBar : .workspaceRow)
         XCTAssertLessThanOrEqual(list.title.count, HintCatalog.titleLimit, list.title)
@@ -1494,7 +1460,14 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(newPageStep.text(hasKey: true, hasControl: false), newPageStep.bodyWithoutControl,
                    "New Page's row hidden: no click on it, whatever the keys")
     let askDew = TourScript.copy(.askDew, cohort: .fresh)
-    for body in [askDew.body, askDew.bodyWithoutKey] { XCTAssertTrue(body.contains("Close Chat"), "the card says how to close the chat: \(body)") }
+    XCTAssertTrue(askDew.body.contains("{keys}") && !askDew.bodyWithoutKey.contains("{keys}"))
+    // Ask Dew on New Page: at its switch.
+    let newPageAsk = TourScript.copy(.newPageAsk, cohort: .fresh)
+    XCTAssertEqual(newPageAsk.anchor, .newPageAskMode)
+    // With onboarding's setup waiting: at the card that opens it.
+    let setupWaits = TourScript.copy(.newPageAsk, cohort: .fresh, asking: true)
+    XCTAssertEqual(setupWaits.anchor, .newPageSetupCard)
+    for text in [setupWaits.title, setupWaits.body] { XCTAssertNotEqual(text, newPageAsk.title); XCTAssertLessThanOrEqual(text.count, HintCatalog.bodyLimit) }
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).anchor, .workspaceRow)
@@ -1519,7 +1492,7 @@ final class HintEngineTests: XCTestCase {
     // for it back by the person's key or the button, within the limits. Lazy Search's (its New Page button) asks too;
     // Dew Agent's steps never ask.
     for step: TourStep in [.sidebar, .lazySearch, .done, .workspaces] { XCTAssertTrue(TourScript.needsSidebar(step), "\(step) asks") }
-    for step: TourStep in [.askDew, .dewAgentSetup, .finale] { XCTAssertFalse(TourScript.needsSidebar(step), "\(step)") }
+    for step: TourStep in [.askDew, .newPageAsk, .dewAgentSetup, .finale] { XCTAssertFalse(TourScript.needsSidebar(step), "\(step)") }
     let doneCopy = TourScript.copy(.done, cohort: .fresh)
     let sidebarAsk = TourScript.openSidebar(doneCopy)
     XCTAssertEqual(sidebarAsk.title, doneCopy.title)
@@ -1530,8 +1503,8 @@ final class HintEngineTests: XCTestCase {
     XCTAssertLessThanOrEqual(sidebarAsk.body.count, TourScript.bodyLimit)
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Ask Dew"), "Ask Dew unavailable: not named")
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, hasPracticePages: false).body.contains("practice pages"), "no practice pages left: first clause omitted")
-    XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],
-                   "ask last, then Set Up with Dew")
+    XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .newPageAsk, .dewAgentSetup, .finale],
+                   "ask last, in the panel and then on New Page, then Set Up with Dew")
     XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentSetupPrompt)
     let askOff = TourScript.copy(.askDew, cohort: .fresh, dewAgent: false)
     XCTAssertNil(askOff.anchor)
@@ -1588,11 +1561,9 @@ final class HintEngineTests: XCTestCase {
       XCTAssertTrue(tipBody.contains(row ? "{box}" : "tile"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(tipBody).count, HintCatalog.bodyLimit, tipBody)
       XCTAssertTrue(HintCatalog.overviewTipBodyWithoutKey(row: row).contains(row ? "Show gallery view" : "All workspaces"))
-      XCTAssertTrue(HintCatalog.agentsHubTipBody(row: row).contains(row ? "{box}" : "Agent hub"))
     }
     XCTAssertTrue(HintCatalog.workspaceTipBody(row: true, fromCorner: false).contains("workspace name"))
     XCTAssertTrue(HintCatalog.overviewTipBodyWithoutKey(row: true, fromCorner: false).contains("workspace name"))
-    XCTAssertTrue(HintCatalog.agentsHubTipBody(row: true, fromCorner: false).contains("workspace name"))
     let listBeat2 = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: true, list: true)
     XCTAssertTrue(listBeat2.body.contains("Here are your workspaces by name") && listBeat2.body.contains("Click one to switch, or click Next."))
     let gridBeat2 = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: true, otherLocalWorkspace: true, list: false)

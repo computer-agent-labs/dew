@@ -421,7 +421,7 @@ extension UISuites {
       }
     }
 
-    s.test("air traffic: a new waypoint can't go to Agents; one saved before still shows Agents in its row",
+    s.test("air traffic: a new waypoint can't go to the agents' store; one saved to it before shows no workspace and takes one",
            timeout: 60, requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -431,11 +431,10 @@ extension UISuites {
       let agents = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace")
       let own = app.actions.createWorkspace(title: "Moved here \(site.tag)", icon: "📥", goTo: false)
       ctx.onCleanup { app.actions.deleteWorkspace(own, undoable: false, userInitiated: false) }
-      let agentsTitle = IconText.titleWithIcon(try ctx.unwrap(env.context.workspaces.first { $0.id == agents.id }, "Agents' summary"))
       // Links reach Dew, so the sheet isn't grayed out and its fields take typing.
       DefaultBrowser.statusOverride = .dew
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
-      // A rule from before: its row keeps Agents so it says where its links go.
+      // A rule from before: its row names no workspace, and its links open as if it weren't there.
       app.library.saveLinkRule(LinkRule(text: AirTraffic.site, workspaceID: agents.id))
       env.modals.present(.accountPreferences(.pagesAndLinks))
       ctx.onCleanup { env.modals.dismiss() }
@@ -443,12 +442,12 @@ extension UISuites {
 
       let new = try await site.popUp("preferences.linkRules.new.workspace", in: w, "the new waypoint's workspace menu")
       let offered = site.titles(of: new)
-      ctx.expect(!offered.contains(agentsTitle), "a new waypoint isn't offered Agent hub", "\(offered)")
+      ctx.expect(!offered.contains { $0.contains(Workspace.agentsTitle) }, "a new waypoint isn't offered the agents' store", "\(offered)")
       ctx.expect(offered.contains { $0.hasPrefix("Moved here \(site.tag)") }, "a workspace of the person's is", "\(offered)")
       let old = try await site.popUp("preferences.linkRules.workspace.\(AirTraffic.site)", in: w, "the saved rule's workspace menu")
-      ctx.expectEqual(old.titleOfSelectedItem, agentsTitle, "the rule from before shows Agents")
+      ctx.expect((old.titleOfSelectedItem ?? "").isEmpty, "the rule from before names no workspace", "\(old.titleOfSelectedItem ?? "nil")")
       _ = ctx.capture(w, "waypoints-no-agents")
-      // Moved off Agents while new text is typed in it: both stick (the row made again keeps neither the old place nor text).
+      // Given a workspace while new text is typed in it: both stick (the row made again keeps neither the old place nor text).
       let ruleField = try await ctx.visibleControl("preferences.linkRules.text.\(AirTraffic.site)", in: w, "the rule's field")
       await E2EInput.click(at: NSPoint(x: ruleField.midX, y: ruleField.midY), in: w)
       try await ctx.waitUntil("typing goes to the field", timeout: 2) { w.firstResponder is NSTextView }

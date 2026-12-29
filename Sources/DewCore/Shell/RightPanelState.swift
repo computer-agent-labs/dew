@@ -165,6 +165,11 @@ public final class RightPanelState {
   /// What quick access shows in this window now (`AgentPanelView`): transient, never saved. One chosen
   /// while the panel is closed (`entry` nil) is what its next entry opens on.
   public var agentPanel: AgentPanelShown?
+  /// Ask Dew shows a chat, not its list.
+  public var showsChat: Bool {
+    if case .thread = agentPanel?.view { return true }
+    return false
+  }
   /// Who made the latest entry: the person's counts as their use of the chat it opens on (once that's decided), however
   /// they opened it (Ask Dew, the split handle, a side view given back); another agent's input, a card's automatic
   /// opening (`openingAutomatically`) and a relaunch's restored panel don't.
@@ -284,7 +289,7 @@ public final class RightPanelState {
   }
 
   /// Predicted landed right-panel state for a swipe preview (`PreviewLook`): whether the Side Page shows, which pane
-  /// holds keyboard focus, and which page sits in the secondary pane after `followPair` / Agents New Chat settle.
+  /// holds keyboard focus, and which page sits in the secondary pane after `followPair` settles.
   public struct PreviewPrediction: Equatable, Sendable {
     public var splitShowsSide: Bool
     public var focus: FocusedPane
@@ -296,12 +301,11 @@ public final class RightPanelState {
     }
   }
 
-  /// Resolves the destination page that will sit in the secondary pane once `followPair` / Agents New Chat run.
-  public static func previewLandedSecondary(in workspace: Workspace, agentsNewChat: Bool) -> BrowserTab? {
+  /// Resolves the destination page that will sit in the secondary pane once `followPair` runs.
+  public static func previewLandedSecondary(in workspace: Workspace) -> BrowserTab? {
     if !workspace.isAgents, let primary = workspace.primaryTab, let attached = workspace.attachedSide(of: primary) {
       return attached
     }
-    if agentsNewChat { return nil }
     guard let shown = workspace.secondaryTab else { return nil }
     if let owner = workspace.attachedMain(of: shown), owner !== workspace.primaryTab {
       return workspace.liveState.lastLooseSide.flatMap {
@@ -314,16 +318,15 @@ public final class RightPanelState {
   /// Resolves the destination swipe preview state (`splitShowsSide`, `focus`, `secondaryTabID`) for `workspace`.
   public static func previewDestination(
     in workspace: Workspace,
-    agentsNewChat: Bool,
     looseSideRememberedOpen: Bool,
     nonSplitPanelStays: Bool,
     extensionSidePanelShowsOnDestination: Bool
   ) -> PreviewPrediction {
     let isPaired = !workspace.isAgents && workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
-    let landedSecondary = previewLandedSecondary(in: workspace, agentsNewChat: agentsNewChat)
+    let landedSecondary = previewLandedSecondary(in: workspace)
     let splitShowsSide = previewSplitShowsSide(
       isPaired: isPaired,
-      wantsLooseSideOpen: !agentsNewChat && landedSecondary != nil && looseSideRememberedOpen,
+      wantsLooseSideOpen: landedSecondary != nil && looseSideRememberedOpen,
       nonSplitPanelStays: nonSplitPanelStays,
       extensionSidePanelShowsOnDestination: extensionSidePanelShowsOnDestination
     )

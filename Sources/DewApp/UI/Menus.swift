@@ -214,11 +214,9 @@ enum TabRowMenu {
     let isSelectMode = workspace?.isSelectMode ?? false
     let selectionOrTab: [BrowserTab] = isSelectMode ? (workspace?.liveState.selection ?? [tab]) : [tab]
     let roots = selectionOrTab.selectionRoots
-    // A hub chat's row is its thread: the thread's menu, not a page's.
-    if !isSelectMode, let thread = AgentHubChatMenu.items(for: tab, app: app) { return thread }
     var items: [DewMenuItem] = isSelectMode ? [] : PageRowButtons.menuItems(own, page: tab, app: app)
     // A thread's chat in Agents: Archive or Unarchive, and Delete Chat….
-    if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.agentThread(tab: tab.id) {
+    if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.chat(shownBy: tab) {
       let threadItems = AppExtras.appChat?.threadMenuItems(threadID: thread.id, app: app) ?? []
       if !threadItems.isEmpty { items += threadItems + [.divider] }
     }
@@ -275,7 +273,7 @@ enum TabRowMenu {
       })
     }
     if !isSelectMode {
-      items.append(.button("Duplicate", systemImage: "doc.on.doc") { app.actions.duplicateTab(tab, belowTab: tab) })
+      items.append(.button("Duplicate", systemImage: "doc.on.doc", enabled: !tab.pointsAtAgents) { app.actions.duplicateTab(tab, belowTab: tab) })
     }
     items += folderItems(for: tab, pages: selectionOrTab, app: app)
     if tab.liveState.isMuted {
@@ -290,7 +288,7 @@ enum TabRowMenu {
       ? ("rectangle.lefthalf.inset.fill", nil)
       : Menus.commandIcon(for: .sendToSideView, defaultSymbol: BarButtons.sidePageSymbol, in: app.preferences.buttonLayout)
     items.append(.button(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
-                         systemImage: shiftIcon.systemImage, image: shiftIcon.image) {
+                         systemImage: shiftIcon.systemImage, image: shiftIcon.image, enabled: tab.dewPage != .agentThread) {
       // One Undo for them all.
       app.actions.sendPagesAcross(roots, toSide: !tab.displayInSideView)
     })
@@ -315,7 +313,7 @@ enum TabRowMenu {
     let targets = app.library.visibleWorkspaces.filter {
       $0 !== workspace && !$0.isPlayground && $0.isMoveTarget && app.actions.canMove(tab, to: $0)
     }
-    items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
+    items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: !roots.contains { $0.isPlaygroundPractice || $0.pointsAtAgents }, targets.map { target in
       .button(target.titleWithIcon()) {
         // The pages that open again there (other cookies) with unsaved changes ask first.
         app.actions.askBeforeMoving(roots, to: target) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }

@@ -24,15 +24,14 @@ extension DewCommands {
                                        width: window.frame.width, height: window.frame.height, active: window === active,
                                        key: window.isKeyWindow, visible: window.isVisible))
     }
-    let hides: (TabSummary) -> Bool = { Self.holdsPrivatePages && Self.isPrivatePage($0, app: app) }
     for state in app.allWindows {
       guard let window = delegate?.services?.windows.controller(of: state)?.window else { continue }
       add(window, kind: "main", workspace: Self.shownWorkspaceName(state.currentWorkspace))
     }
     for tab in app.effects.miniWindowTabs {
       guard let window = app.effects.miniWindows.window(for: tab.id) else { continue }
-      // A private page's title is the person's alone (`refusePrivatePage`).
-      add(window, kind: "mini-window", title: app.tab(tab.id).map { hides($0) ? Self.privatePageName : $0.overriddenTitle ?? $0.title })
+      // A private page's title is the person's alone (`refusePrivatePage`), another agent's page's that agent's.
+      add(window, kind: "mini-window", title: app.tab(tab.id).map { hiddenPageName($0, app: app) ?? $0.overriddenTitle ?? $0.title })
     }
     // Popovers, panels and sheets: what else of Dew's is on screen.
     for window in NSApp.windows where window.isVisible && window.alphaValue > 0.01 && window.frame.width > 2 && window.frame.height > 2 {
@@ -48,8 +47,10 @@ extension DewCommands {
       modal = DewUIState.Modal(name: Self.modalKind(current), tab: tab, inMiniWindow: env.modals.showingInMiniWindow)
       if current == .workspaceOverview, let sheet = WorkspaceOverviewState.shown { modal?.workspaces = Self.workspaceSheet(sheet) }
     }
-    // A private page is counted, never named: no id, title or address.
-    let shown: (TabSummary) -> DewUIState.Page = { hides($0) ? DewUIState.Page(id: "", title: Self.privatePageName, url: nil) : Self.uiPage($0) }
+    // A private page, or another agent's, is counted, never named: no id, title or address.
+    let shown: (TabSummary) -> DewUIState.Page = { page in
+      self.hiddenPageName(page, app: app).map { DewUIState.Page(id: "", title: $0, url: nil) } ?? Self.uiPage(page)
+    }
     let page = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab).map(shown)
     let side = app.secondaryTabID.flatMap(app.tab).map(shown)
     return DewUIState(

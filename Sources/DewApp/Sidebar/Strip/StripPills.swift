@@ -737,7 +737,7 @@ final class StripPills: NSView {
   /// A pinned page's pill: its icon, or a pair's two favicons side by side (`StripPill.iconPairWidth`), as a pair shrunk
   /// to icons shows them.
   static func pinnedPillWidth(_ e: StripRowEntry) -> CGFloat {
-    if case .item(.pinned(let page, _)) = e.kind, page.workspace?.attachedSide(of: page) != nil { return StripPill.iconPairWidth }
+    if case .item(.pinned(let page, _)) = e.kind, page.workspace?.drawnSide(of: page) != nil { return StripPill.iconPairWidth }
     return 36
   }
 
@@ -1087,7 +1087,7 @@ final class StripPills: NSView {
         let isShown = selectedEntryIDs.contains(id)
         var w = isShown ? selectedWidth : even
         // Shrunk to an icon, a pair keeps both favicons side by side (`StripPill.iconPairWidth`): it still says it's a pair.
-        if w < 60, case .item(.page(let page, _)) = e.kind, !page.displayInSideView, page.workspace?.attachedSide(of: page) != nil {
+        if w < 60, case .item(.page(let page, _)) = e.kind, !page.displayInSideView, page.workspace?.drawnSide(of: page) != nil {
           w = max(w, StripPill.iconPairWidth)
         }
         frame = CGRect(x: advance(w), y: 2, width: w, height: 30)

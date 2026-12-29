@@ -395,7 +395,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
       let isSub: Bool = { if case .member(_, _, _, true) = entry.kind { return true } else { return false } }()
       l.hasCount = !subpages.isEmpty && !isSub && kind != .drawer
       l.renaming = app.sidebar.renamingTabID == page.id
-      if !page.displayInSideView, let side = page.workspace?.attachedSide(of: page) {
+      if !page.displayInSideView, let side = page.workspace?.drawnSide(of: page) {
         l.side = side
         l.sideTitle = side.titleForTabRow
         if shown != nil { l.sideOnScreen = app.splitScreenShowsSideTab && page.workspace?.secondaryTab === side }

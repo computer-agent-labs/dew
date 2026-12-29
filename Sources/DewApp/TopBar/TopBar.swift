@@ -34,6 +34,14 @@ final class TopBar: NSView, WindowMoveHolding {
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   /// Built lazily on first split screen so single-pane windows don't pay for a second 2,000-line title pill at launch.
   private var sidePill: TitlePill?
+  /// An agent's page beside its chat: back to the chat's pages, and the page in Main with a row of its own.
+  private var chatPages: HeaderWordButton?
+  private var chatPageInMain: TabActionButton?
+  private var chatPageTip: ToolTip?
+  /// A control of the side panel's header is in the side card's row at a point of the window (`SideViews.hasBandControl`).
+  var panelControl: ((NSPoint) -> Bool)?
+  /// Where this bar's own buttons over the side panel's row start, in the window (`SideViews.bandButtonsStart`).
+  var onSideBandEdge: ((CGFloat?) -> Void)?
   /// Present only when the sidebar mirrors the page in focus above two independent page bars.
   private var focusedAddress: TitlePill?
   /// An extension's side panel's title in the side row (`ExtensionSidePanelTitle`), by extension, with its
@@ -390,6 +398,8 @@ final class TopBar: NSView, WindowMoveHolding {
     if inlineCovered, let hit, hit.isDescendant(of: sidebarToggle) || hit.isDescendant(of: sidebarRow) { return nil }
     // Fading out to the strip: no clicks.
     if stripFade.leaving, let hit, hit.isDescendant(of: rightCluster) { return nil }
+    // Ask Dew's header is the side card's row, under this bar: its buttons take their clicks, the rest drags the window.
+    if let hit, hit is TopBarChromeNSView, let superview, panelControl?(superview.convert(point, to: nil)) == true { return nil }
     return hit === self ? nil : hit
   }
 
@@ -477,7 +487,7 @@ final class TopBar: NSView, WindowMoveHolding {
   private func showSidebarDewAgent(_ s: Shown, ink: ToolbarInk?, look: NSAppearance?) {
     let inSidebar = mainPill.sidebarAgent === sidebarDewAgent
     Self.look(sidebarDewAgent, inSidebar ? nil : look)
-    DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: inSidebar ? nil : ink,
+    DewAgentButton.show(sidebarDewAgent, rewording: s.rewording, ink: inSidebar ? nil : ink,
                         appearance: inSidebar ? effectiveAppearance : look ?? effectiveAppearance)
   }
 
@@ -490,7 +500,7 @@ final class TopBar: NSView, WindowMoveHolding {
     Self.look(rightCluster, look)
     focusMode.symbol = s.focusMode ? "target" : "circle.circle"
     focusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
-    DewAgentButton.show(dewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: ink,
+    DewAgentButton.show(dewAgent, rewording: s.rewording, ink: ink,
                         appearance: look ?? effectiveAppearance, pulse: false)
     splitScreen.symbol = BarButtons.panelSymbol(s.panelOpen)
     splitScreen.setAccessibilityLabel(BarButtons.panelTitle(app))
@@ -581,7 +591,8 @@ final class TopBar: NSView, WindowMoveHolding {
     // Over the fig light's system zoom button the window stays movable: macOS's window menu leaves out Move & Resize and
     // Fill & Arrange for a window that can't move (only Full Screen showed). The button takes its own press, so the
     // window server drags nothing from it.
-    if let hit = hitTest(superview.convert(point, from: nil)), !hit.isInNativeZoomButton {
+    let hit = hitTest(superview.convert(point, from: nil))
+    if hit.map({ !$0.isInNativeZoomButton }) ?? (panelControl?(point) == true) {
       // Shared with the sidebar strip's hold (`WindowMoveHold`): the bar's exit doesn't free the window under the strip.
       WindowMoveHold.hold(window, by: self)
       heldWindow = window
@@ -876,7 +887,10 @@ final class TopBar: NSView, WindowMoveHolding {
     var offersAlwaysShowTopBar = true
     /// A Peek shows: the page's row and the right-hand buttons hide at once and take no clicks.
     var peek = false
-    var dewAgentActive = false
+    /// A chat is in Main: its row is its name and the right-hand buttons, alone or with a page beside it.
+    var chatInMain = false
+    /// The side card is Ask Dew, Downloads or Extensions: its header is that card's row.
+    var sideHasItsHeader = false
     var rewording = false
     /// Ask Dew is in the sidebar's row (its default place), not the top bar's buttons.
     var dewAgentInSidebar = true
@@ -979,7 +993,8 @@ final class TopBar: NSView, WindowMoveHolding {
     s.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar
     s.offersAlwaysShowTopBar = !app.layout.sidebarPlacement.topBarHidesWithSidebar && !app.sidebarAddressSelected
     s.peek = ModalLayerPeek.peekShown(app)
-    s.dewAgentActive = app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
+    s.sideHasItsHeader = [.assistant, .downloadManager, .extensions].contains(app.rightPanel.sideViewType)
+    s.chatInMain = app.mainPaneTab?.dewPage == .agentThread
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     s.dewAgentInSidebar = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar && BarButtons.applies(.dewAgent, app: app)
     s.hasWorkspace = app.currentWorkspace != nil
@@ -988,7 +1003,7 @@ final class TopBar: NSView, WindowMoveHolding {
     s.splitShowsSide = app.splitScreenShowsSideTab
     s.mainPaneTab = PageRef(app.mainPaneTab)
     s.focusedTab = PageRef(app.focusedTab)
-    s.sideTab = PageRef(s.splitShowsSide ? app.currentWorkspace?.secondaryTab : nil)
+    s.sideTab = PageRef(s.splitShowsSide ? app.sidePaneTab : nil)
     s.extensionSidePanelID = app.rightPanel.extensionSidePanelID
     s.hasDownloads = app.downloads.hasDownloads
     if s.hasDownloads {
@@ -999,7 +1014,8 @@ final class TopBar: NSView, WindowMoveHolding {
         && app.currentWorkspace?.secondaryTabs.isEmpty == false
     }
     s.accent = app.palette.accent
-    if let tab = s.focusedTab.tab {
+    // A chat's row keeps the right-hand buttons with a page beside it: its own room, whichever is focused.
+    if let tab = s.chatInMain ? s.mainPaneTab.tab : s.focusedTab.tab {
       s.mainPillMinimum = TitlePill.rowMinimum(tab: tab, app: app)
     }
     s.savedSidebarWidth = app.layout.savedLeftPanelWidth
@@ -1049,6 +1065,47 @@ final class TopBar: NSView, WindowMoveHolding {
       }
     }
     resplit()
+  }
+
+  /// ‹ Pages and Open in Main at the two ends of the side row while the side page is an agent's; the room they take there.
+  /// Too narrow for both beside a title: Open in Main gives way.
+  private func placeChatPageButtons(in row: CGRect, page: BrowserTab?, look: NSAppearance?) -> (leading: CGFloat, trailing: CGFloat) {
+    guard let page, page.workspace?.isAgents == true else {
+      chatPages?.isHidden = true
+      chatPageInMain?.isHidden = true
+      return (0, 0)
+    }
+    if chatPages == nil {
+      let back = HeaderWordButton("Pages", .back, identifier: "topbar.chatPage.pages")
+      back.action = { [weak self] in
+        guard let self, let workspace = self.app.currentWorkspace else { return }
+        self.app.actions.closeAgentPageBeside(in: workspace)
+        self.app.refreshDisplayedTabs()
+      }
+      let main = TabActionButton.inHeader(symbol: TabActionButton.openInMainSymbol, label: "Open in Main", identifier: "topbar.chatPage.openInMain")
+      main.action = { [weak self] in
+        guard let self, let page = self.app.sidePaneTab else { return }
+        self.app.actions.openAgentPageInMain(page)
+        self.app.refreshDisplayedTabs()
+      }
+      mainSegment.insertControl(back, positioned: .above, relativeTo: rightChrome)
+      mainSegment.insertControl(main, positioned: .above, relativeTo: rightChrome)
+      chatPages = back
+      chatPageInMain = main
+      chatPageTip = ToolTip(on: main, app: app, text: { "Open in Main" })
+    }
+    guard let chatPages, let chatPageInMain else { return (0, 0) }
+    let back = chatPages.intrinsicContentSize, side = TabActionButton.headerSide
+    let fitsMain = row.width >= back.width + side + 120
+    let y = row.midY - HeaderWordButton.height / 2
+    Self.look(chatPages, look)
+    Self.look(chatPageInMain, look)
+    chatPages.levels = app.palette.levels
+    chatPages.isHidden = false
+    chatPageInMain.isHidden = !fitsMain
+    chatPages.frame = CGRect(x: row.minX, y: y, width: back.width, height: back.height)
+    chatPageInMain.frame = CGRect(x: row.maxX - side, y: row.midY - side / 2, width: side, height: side)
+    return (back.width + 6, fitsMain ? side + 6 : 0)
   }
 
   /// Builds the side page's title pill on first split screen, outside layout (never during a layout pass).
@@ -1661,7 +1718,7 @@ final class TopBar: NSView, WindowMoveHolding {
         sidebarRow.ink = nil
         for view in [sidebarToggle, sidebarRow, sidebarDewAgent] as [NSView] { Self.look(view, nil) }
       }
-      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
+      DewAgentButton.show(sidebarDewAgent, rewording: s.rewording, ink: nil,
                           appearance: effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
       var rightEdge = colMinX + width - Metrics.appMargin
@@ -1687,7 +1744,7 @@ final class TopBar: NSView, WindowMoveHolding {
     let clusterUnderPanel = ownActionsInPanel && clusterHome == .inline && (geometry.sidebarPanelShown || heldUnderPanel)
     if let panel {
       configureRightButtons(shown: s, ink: nil, look: nil, motion: nil)
-      DewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil,
+      DewAgentButton.show(sidebarDewAgent, rewording: s.rewording, ink: nil,
                           appearance: effectiveAppearance)
       panel.agentBesideNavigation = mainPill.sidebarAgent != nil
       panel.needsLayout = true
@@ -1794,11 +1851,17 @@ final class TopBar: NSView, WindowMoveHolding {
     let sideInk = t.sideInk
     let sideLook = t.sideScheme?.appearance
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    // Beside Ask Dew, Downloads or Extensions the page's row is the one it has alone, only narrower: the right-hand buttons stay at its end, on the
+    // page's own card. The side card's row is the panel's own header (`SidePanelBandHeader`). So does a chat's row with a page
+    // beside it: the page's row has its own buttons, ‹ Pages and Open in Main.
+    let besideAskDew = split && s.sideHasItsHeader
+    let clusterOnMain = split && (besideAskDew || s.chatInMain)
+    let splitRows = split && !clusterOnMain
     let inlineEnd = bounds.width - Self.edgeInset
     var end = rightColumnWidth.map { bounds.width - $0 - (clusterInSidebar ? Self.cardInset : Self.rightBoundaryInset) }
       ?? (onRight ? inlineEnd : bounds.width - geometry.margin - Self.rightCardInset)
     let sideMinX = mainMaxX + ShellGeometry.handleColumn
-    let onSide = split
+    let onSide = splitRows
     let rightInk = onSide ? sideInk : mainInk
     let rightLook = onSide ? sideLook : mainLook
     let inlineInk = split ? sideInk : mainInk
@@ -1826,9 +1889,16 @@ final class TopBar: NSView, WindowMoveHolding {
                                                    rowTop: rowTop, put: put)
         end = toggleX - Self.topBarButtonGap
       }
+      if besideAskDew { onSideBandEdge?(inlineCovered || heldUnderPanel ? nil : geometry.topBar.minX + end) }
       for view in [sidebarToggle, sidebarRow] as [NSView] {
         LayerMotion.set(view.layer!, "opacity", to: inlineCovered ? 0 : 1, animation: layoutMotion)
       }
+    }
+    if besideAskDew, buttonsHome != .inline || panel != nil { onSideBandEdge?(nil) }
+    // Where the side card's own row ends.
+    let sideRowEnd = end
+    if clusterOnMain {
+      end = mainMaxX - (clusterInSidebar ? Self.cardInset : Self.rightCardInset)
     }
     // Split-screen workspace extensions anchor at the rightmost pane (10 pt before `rightCluster`) so the puzzle never
     // jumps to the middle of the window; extreme-narrow guards keep overflow and puzzle reachable on the side band.
@@ -1843,12 +1913,13 @@ final class TopBar: NSView, WindowMoveHolding {
     let splitMainUsable = max(0, splitMainEnd - splitMainStart)
     let splitSideStart = sideMinX + Self.cardInset
     let splitSideBandWidth = max(0, end - mainMaxX)
-    let moveMainOverflowToSide = split && mainPill.tab != nil && splitMainUsable + 0.5 < plate
+    let moveMainOverflowToSide = splitRows && mainPill.tab != nil && splitMainUsable + 0.5 < plate
     // The pinned extensions are the focused page's (a click on one acts on it): the side page's row has them while it has
     // the focus, the main page's otherwise. A right panel showing no page (the Extensions manager, Downloads, Ask Dew)
     // leaves the page's pill the only one: the main row keeps them. A row too narrow for them folds them into its "…"
     // (`TitlePill`). With the address in the sidebar for both pages, the sidebar's address (`focusedAddress`) has them.
-    let sideFocused = splitSideTab != nil && s.focusedTab.tab === splitSideTab
+    // (A chat has no use for them: the page beside it does, focused or not.)
+    let sideFocused = splitSideTab != nil && (s.focusedTab.tab === splitSideTab || s.chatInMain)
     let mainHostsSplitExt = split && mainPill.tab != nil && focusedAddress == nil && !sideFocused
     // Known before the buttons' room (`clusterRoom`) so the side row's floor counts the puzzle it's about to get or lose;
     // the hand-off itself is below.
@@ -1856,7 +1927,7 @@ final class TopBar: NSView, WindowMoveHolding {
     // Room for the side-band slot of the main page's "…" (an extreme-narrow main page).
     let reservedWidth: CGFloat = moveMainOverflowToSide ? plate + Self.groupGap : 0
     func clusterRoom(reserved: CGFloat) -> CGFloat {
-      if split {
+      if splitRows {
         // The side page's row keeps the least it has before its navigation folds: the buttons fold into its "…" first.
         let sideRow = s.splitShowsSide ? (sidePill?.navigationFloor(hostsExtensions: sideHostsExt) ?? 0) : 0
         return splitSideBandWidth - ShellGeometry.handleColumn - Self.cardInset - Self.groupGap - reserved - sideRow
@@ -1880,7 +1951,7 @@ final class TopBar: NSView, WindowMoveHolding {
       // Right after a page's row (the side page's in split screen, the page's with one page): one "…" for both, the row's.
       // The buttons fold into it and draw no "…" of their own; in split screen never the side page's button, which opens
       // and closes the side page. While customizing each keeps its own "…", its own drop area.
-      let rowBefore: TitlePill? = split ? (s.splitShowsSide ? sidePill : nil)
+      let rowBefore: TitlePill? = splitRows ? (s.splitShowsSide ? sidePill : nil)
         : (s.addressInSidebar || mainPill.inSidebar ? nil : mainPill)
       if !inStrip, !rightCluster.state.editing, let row = rowBefore, row.tab != nil {
         rightCluster.showsOverflow = false
@@ -1948,7 +2019,7 @@ final class TopBar: NSView, WindowMoveHolding {
     // The two chromes split the band where TopBarView's HStack does: the page's row's (`topbar.dragStrip`) up to the
     // right-hand buttons' group, which starts at its first button, or in split screen at the main card's right edge
     // (`sideRowWidth`); the buttons' (`topbar.dragStrip.right`) from there to the window's edge.
-    let rightStart = min(bounds.width, max(leftWidth, split ? mainMaxX : right))
+    let rightStart = min(bounds.width, max(leftWidth, splitRows ? mainMaxX : right))
     put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, rightStart - leftWidth), height: bounds.height))
     // To a docked right column's or revealed floating right panel's edge, else the window's edge.
     let chromeEnd = rightColumnWidth.map { bounds.width - $0 } ?? bounds.width
@@ -2027,7 +2098,7 @@ final class TopBar: NSView, WindowMoveHolding {
 
     let mainStart = splitMainStart
     let mainEnd: CGFloat = {
-      if split {
+      if splitRows {
         return mainMaxX - Self.cardInset
       }
       if lightsOnly && stripHoldsButtons {
@@ -2036,12 +2107,12 @@ final class TopBar: NSView, WindowMoveHolding {
       return right - (noTrailingCluster ? 0 : Self.groupGap)
     }()
     let sideTrailingGap: CGFloat = (noTrailingCluster && sideEndBeforeCluster == right) ? 0 : Self.groupGap
-    let sideFrameWidth = max(0, sideEndBeforeCluster - sideTrailingGap - splitSideStart)
+    let sideFrameWidth = max(0, (clusterOnMain ? sideRowEnd : sideEndBeforeCluster - sideTrailingGap) - splitSideStart)
 
     mainPill.externalHostsOverflow = moveMainOverflowToSide
     sidePill?.externalHostsOverflow = false
 
-    if split {
+    if split, !besideAskDew {
       let start = splitSideStart
       let frame = CGRect(x: start, y: rowTop, width: sideFrameWidth, height: rowHeight)
       // Coming in, at its place at once (only its fade runs).
@@ -2051,10 +2122,11 @@ final class TopBar: NSView, WindowMoveHolding {
       }
       if let sidePill {
         // Clamp side pill to its available clipped width so trailing controls are never clipped off-screen.
-        let pillFrame = CGRect(x: start, y: rowTop, width: max(0, frame.width), height: rowHeight)
+        let ends = placeChatPageButtons(in: frame, page: sideTab, look: sideLook)
+        let pillFrame = CGRect(x: start + ends.leading, y: rowTop, width: max(0, frame.width - ends.leading - ends.trailing), height: rowHeight)
         // From its card's left edge (the side card's, past the handle) to its end.
-        let cardEdge = sideMinX - start
-        let clip = CGRect(x: cardEdge, y: -clipVertical, width: max(0, frame.width - cardEdge), height: rowHeight + 2 * clipVertical)
+        let cardEdge = sideMinX - pillFrame.minX
+        let clip = CGRect(x: cardEdge, y: -clipVertical, width: max(0, pillFrame.width - cardEdge), height: rowHeight + 2 * clipVertical)
         if !(sideArriving && wipes) { sidePill.rowClip = clip }
         sidePill.ink = sideInk
         Self.look(sidePill, sideLook)
@@ -2064,7 +2136,7 @@ final class TopBar: NSView, WindowMoveHolding {
           if wipes {
             // Laid out at its places at once; its card's left edge, sliding in from the main card's old edge, reveals it.
             // The cut first: the pill's own layout would set it to its end at once (called back mid-slide, it jumped).
-            let startEdge = previousMainMaxX + ShellGeometry.handleColumn - start
+            let startEdge = previousMainMaxX + ShellGeometry.handleColumn - pillFrame.minX
             let from = CGRect(x: startEdge, y: clip.minY, width: max(0, clip.maxX - startEdge), height: clip.height)
             sidePill.wipeRowClip(from: sideReversing ? nil : from, to: clip, motion: edgeMotion)
             sidePill.layoutSubtreeIfNeeded()
@@ -2073,6 +2145,9 @@ final class TopBar: NSView, WindowMoveHolding {
           put(sidePill, pillFrame)
         }
       }
+    } else {
+      chatPages?.isHidden = true
+      chatPageInMain?.isHidden = true
     }
     // In the sidebar it isn't under the row's cover: hidden behind a Peek, as before.
     let pillPeekHidden = s.peek && mainPill.inSidebar
@@ -2544,38 +2619,31 @@ extension ShellGeometry.Input {
 }
 
 /// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
-/// `make(raised:)`) or in the top bar. Compact keys use the Dew mark, in color while chat is open.
-/// VoiceOver always names the available action. It stays with Ask Dew off in Settings › AI: pressed, it opens Settings there
-/// (`AppState.dewAgentChatAction`).
+/// `make(raised:)`) or in the top bar. It opens the chat, and goes while the chat is on the side, which closes with its own
+/// ✕ (`BarButtons.applies`); the shortcut does both. It stays with Ask Dew off in Settings › AI: pressed, it opens
+/// Settings there (`AppState.dewAgentChatAction`).
 @MainActor
 enum DewAgentButton {
   static let ask = "Ask Dew"
-  static let close = "Close Chat"
-  static let askSymbol = DewMark.monochrome
-  static let closeSymbol = DewMark.symbol
+  static let symbol = DewMark.monochrome
+  /// The words its key is as wide as, a little past its own.
+  static let widest = "Close Chat"
 
   /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
   static func make(app: AppState, raised: Bool = false) -> TopBarButton {
-    let button = TopBarButton(symbol: askSymbol, identifier: "topbar.dewAgent")
-    if raised { button.makeKey(title: ask, alternate: close, app: app) }
-    button.setAccessibilityLabel("Ask Dew")
-    button.action = { [weak app] in
-      guard let app else { return }
-      if app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant {
-        app.toggleSideView(.assistant)
-      } else {
-        app.commandSystem?.env.run(.toggleAssistant)
-      }
+    let button = TopBarButton(symbol: symbol, identifier: "topbar.dewAgent")
+    if raised {
+      button.makeKey(title: ask, widest: widest, app: app)
+      button.followAgents(app)
     }
+    button.setAccessibilityLabel(ask)
+    button.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     return button
   }
 
   static func toolTip(on button: TopBarButton, app: AppState) -> ToolTip {
     ToolTip(on: button, app: app) { [weak app, weak button] in
       guard let app else { return [] }
-      if app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant {
-        return [DewToolTip("Close Chat")]
-      }
       // On its key the words already say "Ask Dew": the tooltip invites a question instead (`TopBarDewAgentButton`).
       if let button, button.keyTitle != nil, !button.keyCompact { return [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))] }
       // Its click opens the chat and nothing else, so it names only that (no "Reword page/selection" line).
@@ -2583,15 +2651,10 @@ enum DewAgentButton {
     }
   }
 
-  /// Its look on its band (`ink`, in `appearance`): lit while the chat shows or a reword runs; `pulse` false leaves the
-  /// pulse to the caller (the top bar sets it after its layout).
-  static func show(_ button: TopBarButton, active: Bool, rewording: Bool, ink: ToolbarInk?, appearance: NSAppearance, pulse: Bool = true) {
-    let title = active ? close : ask
-    button.symbol = active ? closeSymbol : askSymbol
-    button.updateKeyTitle(title)
-    button.setAccessibilityLabel(title)
-    let lit = active || rewording
-    button.tint = lit ? Ink.accent(BrandColor.fig.nsColor, on: ink, appearance: appearance) : nil
+  /// Its look on its band (`ink`, in `appearance`): lit while a reword runs; `pulse` false leaves the pulse to the caller
+  /// (the top bar sets it after its layout).
+  static func show(_ button: TopBarButton, rewording: Bool, ink: ToolbarInk?, appearance: NSAppearance, pulse: Bool = true) {
+    button.tint = rewording ? Ink.accent(BrandColor.fig.nsColor, on: ink, appearance: appearance) : nil
     button.ink = ink
     if pulse { button.pulsing = rewording }
   }

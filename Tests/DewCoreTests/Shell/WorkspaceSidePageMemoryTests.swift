@@ -287,38 +287,6 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertTrue(effects.isSplitScreenOpen, "undoing delete restores A's side page")
   }
 
-  func testEnteringAgentsWithAskDewOpenRestoresAgentsSidePageOrClosesAskDew() {
-    let a = Fixture.workspace("A", in: library)
-    let hub = actions.ensureAgents()
-    _ = page("a-main", in: a)
-    let hubChat = page("hub-chat", in: hub)
-    let hubSide = page("hub-side", in: hub, side: true)
-    actions.setPrimary(hubChat, in: hub)
-    actions.setSecondary(hubSide, in: hub)
-    library.currentWorkspace = hub
-
-    // Open Agents' side page, then move to A and open Ask Dew (auto-collapse off).
-    effects.setSplitScreen(open: true)
-    actions.goToWorkspace(a)
-    XCTAssertTrue(memory.isOpen(hub))
-
-    preferences.autoCollapseAskDew = false
-    effects.panel = RightPanelShown(showing: true, view: .assistant)
-    actions.goToWorkspace(hub)
-    XCTAssertTrue(effects.isSplitScreenOpen, "entering Agents collapses Ask Dew and restores Agents' remembered side page")
-    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
-
-    // Close Agents' side page, go back to A, open Ask Dew, and re-enter Agents: Ask Dew closes and side stays closed.
-    effects.setSplitScreen(open: false)
-    actions.goToWorkspace(a)
-    XCTAssertFalse(memory.isOpen(hub))
-
-    effects.panel = RightPanelShown(showing: true, view: .assistant)
-    actions.goToWorkspace(hub)
-    XCTAssertFalse(effects.isSplitScreenOpen)
-    XCTAssertEqual(effects.panel?.showing, false, "Ask Dew closes when entering Agents with no open side page")
-  }
-
   func testCrossWorkspaceCreateSideTabDoesNotMarkDepartingOpenAndOpensDestination() {
     let a = Fixture.workspace("A", in: library)
     let b = Fixture.workspace("B", in: library)
@@ -341,29 +309,18 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertTrue(effects.isSplitScreenOpen)
   }
 
-  func testEnteringAgentsAfterAwayDoesNotClearDepartingSidePageMemory() {
+  func testAskingForAgentsStoreLeavesTheSidePageOpen() {
     let a = Fixture.workspace("A", in: library)
-    let hub = actions.ensureAgents()
     let aSide = page("a-side", in: a, side: true)
-    let hubSide = page("hub-side", in: hub, side: true)
     actions.setSecondary(aSide, in: a)
-    actions.setSecondary(hubSide, in: hub)
     library.currentWorkspace = a
     effects.setSplitScreen(open: true)
 
-    let homeCallsBefore = effects.sideHomeShown
-    effects.onHubEnteredAfterAway = { [weak self] enteredHub in
-      // Mirrors `selectHubNewChat` clearing the hub's side page before `switchWorkspace` leaves A.
-      self?.actions.setSecondary(nil, in: enteredHub)
-    }
-
-    actions.goToWorkspace(hub)
-    XCTAssertEqual(effects.sideHomeShown, homeCallsBefore, "clearing a background workspace's secondary tab must not show Side Home on A")
-    XCTAssertTrue(memory.isOpen(a), "A's open side-page memory is preserved")
-    XCTAssertFalse(effects.isSplitScreenOpen, "hub opened on New chat with no side page")
-
-    actions.goToWorkspace(a)
-    XCTAssertTrue(effects.isSplitScreenOpen, "returning to A reopens A's side page")
+    // No window shows it: Ask Dew's list opens instead, and A keeps its side page.
+    actions.goToWorkspace(actions.ensureAgents())
+    XCTAssertTrue(library.currentWorkspace === a)
+    XCTAssertEqual(effects.allChatsShown, 1)
+    XCTAssertTrue(a.secondaryTab === aSide)
   }
 
   func testExtensionSidePanelUpdatesReturnStateForDestinationInBothDirections() {

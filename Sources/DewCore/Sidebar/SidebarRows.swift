@@ -32,14 +32,6 @@ public struct SidebarRow: Identifiable, Equatable {
     case divider(PageDivider, folder: PageFolder)
     /// An open folder without pages: "Drop pages here" on its card (a drop target: into the folder).
     case folderDropArea(PageFolder)
-    /// Agents (the hub) only: "New chat", its first row; the hub has no New Page.
-    case newChat
-    /// Agents only: "Agents at work", above New chat: the live wall (`dew://agents/live`). Always there, and the same:
-    /// no scanned names or counts on it.
-    case liveWall
-    /// Agents only: a section's label (Chats, Working, Archived; `AgentHubSection`), with its thread count (Archived
-    /// shows it; a click there opens or folds it).
-    case hubHeader(AgentHubSection, count: Int)
 
     public static func == (a: Kind, b: Kind) -> Bool {
       switch (a, b) {
@@ -52,8 +44,6 @@ public struct SidebarRow: Identifiable, Equatable {
       case (.folder(let f), .folder(let g)): return f === g
       case (.divider(let d, let f), .divider(let e, let g)): return d === e && f === g
       case (.folderDropArea(let f), .folderDropArea(let g)): return f === g
-      case (.newChat, .newChat), (.liveWall, .liveWall): return true
-      case (.hubHeader(let x, let n), .hubHeader(let y, let m)): return x == y && n == m
       default: return false
       }
     }
@@ -63,13 +53,11 @@ public struct SidebarRow: Identifiable, Equatable {
   /// between sections is a new identity. Folder rows by the
   /// folder's id, divider rows by the divider's.
   public struct RowID: Hashable, Sendable, CustomStringConvertible {
-    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, pinDrop, pinRoom, newChat, hubHeader, liveWall }
+    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, pinDrop, pinRoom }
     public var kind: Kind
     /// The page's, folder's or divider's id.
     public var tabID: UUID?
     public var section: TabListSection?
-    /// A hub section label's section (its count isn't part of who it is: the row keeps its view as threads come and go).
-    public var hub: AgentHubSection? = nil
     public var description: String {
       switch kind {
       case .header: return "header.\(section?.rawValue ?? "")"
@@ -82,9 +70,6 @@ public struct SidebarRow: Identifiable, Equatable {
       case .actions: return "actions"
       case .pinDrop: return "lockDrop"
       case .pinRoom: return "lockRoom"
-      case .newChat: return "newChat"
-      case .liveWall: return "liveWall"
-      case .hubHeader: return "hubHeader.\(hub?.rawValue ?? "")"
       }
     }
   }
@@ -103,7 +88,7 @@ public struct SidebarRow: Identifiable, Equatable {
     public var dividerStart: Bool
     public var dividerEnd: Bool
     /// How much further in than a folder's the card sits (the new page's search well, drawn with a card's look); 0 for
-    /// every folder and hub chat's card.
+    /// every folder's card.
     public var shift: CGFloat
     public init(top: Bool, bottom: Bool, tinted: Bool = true, inDivider: Bool = false, dividerStart: Bool = false,
                 dividerEnd: Bool = false, shift: CGFloat = 0) {
@@ -135,9 +120,6 @@ public struct SidebarRow: Identifiable, Equatable {
     case .folder(let f): id = RowID(kind: .folder, tabID: f.id, section: .main)
     case .divider(let d, _): id = RowID(kind: .divider, tabID: d.id, section: .main)
     case .folderDropArea(let f): id = RowID(kind: .folderEmpty, tabID: f.id, section: .main)
-    case .newChat: id = RowID(kind: .newChat, tabID: nil, section: nil)
-    case .liveWall: id = RowID(kind: .liveWall, tabID: nil, section: nil)
-    case .hubHeader(let h, _): id = RowID(kind: .hubHeader, tabID: nil, section: nil, hub: h)
     }
   }
 
@@ -172,30 +154,11 @@ public enum SidebarRowsBuilder {
     /// The parts are shown with their drop areas though nothing is dragged (`WorkspaceLiveState.showsSections`).
     public var showsSections = false
     public weak var workspace: Workspace?
-    /// Agents (the hub): its rows are its threads' (`hubRows`), not Main and Side.
-    public var hub: HubBase?
-  }
-
-  /// What the hub's rows depend on: its threads by section, newest first (`AgentThread.latestAt`, independently of
-  /// page order), and its pages in no thread's folder.
-  public struct HubBase {
-    public var chats: [AgentThread] = []
-    public var working: [AgentThread] = []
-    /// Outside agents' runs whose conversation wasn't found (`AgentHub.isActivity`), newest first.
-    public var activity: [AgentThread] = []
-    public var archived: [AgentThread] = []
-    public var archivedOpen = false
-    /// Pages of the hub that are no thread's (a page the person moved in, a folder they removed): listed under Chats.
-    public var loose: [BrowserTab] = []
   }
 
   public static func base(for workspace: Workspace) -> Base {
     var base = Base()
     base.workspace = workspace
-    if workspace.isAgents {
-      base.hub = hubBase(for: workspace)
-      return base
-    }
     func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
     let primary = workspace.primaryTabs
     // A side page attached to a main page shows in that page's row, beside it (`TabRow`), not
@@ -226,7 +189,6 @@ public enum SidebarRowsBuilder {
   }
 
   private static func allRows(from base: Base, drag: TabDragSession?, revealPinDropArea: Bool) -> [SidebarRow] {
-    if let hub = base.hub, let workspace = base.workspace { return hubRows(hub, in: workspace, drag: drag) }
     let dragging = drag != nil
 
     func project(_ list: [BrowserTab], _ section: TabListSection) -> [BrowserTab] { projected(list, section, drag: drag) }
@@ -546,15 +508,12 @@ public enum SidebarRowsBuilder {
       ?? rows.firstIndex { if case .pinDropArea = $0.kind { return true } else { return false } } ?? 0
   }
 
-  /// The index of the Side section's first row in `rows` (its label; in Agents, Working's, Activity's or Archived's):
+  /// The index of the Side section's first row in `rows` (its label):
   /// from there on the rows are the Side section's (`SidebarSectionShares`), or nil without one.
   public static func sideSectionStart(in rows: [SidebarRow]) -> Int? {
     rows.firstIndex { row in
       switch row.kind {
       case .header(.side): return true
-      // The hub's lower part (Working in the lower half, Activity, Archived at the very bottom): placed as
-      // the Side section is, on the list's bottom edge once Chats fill it (`SidebarSectionShares`).
-      case .hubHeader(.working, _), .hubHeader(.activity, _), .hubHeader(.archived, _): return true
       default: return false
       }
     }
@@ -619,13 +578,13 @@ public enum SidebarSectionShares {
     }
 
     /// A section of the list, from its rows and their bottom edges: its label rows are the first ones that aren't pages
-    /// or folders (in Agents, the live wall and New chat too), and an open folder's title is kept with its first page.
+    /// or folders, and an open folder's title is kept with its first page.
     /// Classic sidebar's New Page row comes after the pages and stays over the section's bottom edge: its room is kept
     /// too.
     public init(rows: [SidebarRow], ends: [CGFloat]) {
       var chrome = rows.firstIndex { row in
         switch row.kind {
-        case .header, .actions, .pinDropArea, .createPage, .emptyDropArea, .hubHeader, .newChat, .liveWall: return false
+        case .header, .actions, .pinDropArea, .createPage, .emptyDropArea: return false
         default: return true
         }
       } ?? rows.count

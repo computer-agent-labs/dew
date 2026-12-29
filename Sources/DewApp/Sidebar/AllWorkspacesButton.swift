@@ -118,7 +118,8 @@ final class AllWorkspacesButton: NSView {
     let cue = app.hints?.tourCornerPickerCue(inWindow: app.window?.windowNumber)
     return Shown(isOpen: opensPicker ? picker : sheet, standsForPicker: opensPicker && !app.workspaceRow.isInteractive,
                  dragging: app.sidebar.isDragging, frameHighlight: app.palette.frameHighlight,
-                 needsYou: opensPicker && !picker && app.library.needsYouAgentThreadCount > 0 && app.currentWorkspace?.isAgents != true,
+                 // Ask Dew's key has the agents' marks (`TopBarButton.followAgents`).
+                 needsYou: false,
                  accentIcon: app.palette.accentIcon, background: app.palette.background,
                  tourCue: opensPicker ? cue : nil)
   }

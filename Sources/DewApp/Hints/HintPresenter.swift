@@ -636,7 +636,7 @@ final class HintPresenter {
     // actions (Tidy and Clear too) a card to their right, past the sidebar's edge, so it never covers the sidebar's rows.
     let cornerWorkspaceRow = id == .workspaceRow && Self.opensFromCornerClosed(in: window)
     let verticalAnchor = id == .dewAgentButton || id == .allWorkspacesButton || cornerWorkspaceRow
-      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton
+      || id == .focusModeButton || id == .sidebarCreateButton
     let preferredSide: HintCardLayout.Preference = verticalAnchor ? .vertical : .trailing
     // Every card beside the sidebar stands the same clean gap past its edge.
     let minTrailingX: CGFloat? = inSidebar && !verticalAnchor ? page.minX + m.rowTipGap : nil
@@ -665,7 +665,7 @@ final class HintPresenter {
       fallthrough
     case .line:
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id, frame: frame), bounds: bounds, page: page,
-                                  prefers: id == .dewAgentButton || id == .sidebarToggle || id == .workspaceName || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
+                                  prefers: id == .dewAgentButton || id == .newPageAskMode || id == .newPageSetupCard || id == .sidebarToggle || id == .workspaceName || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
                                   line: HintLook.connector(tour: content.isMarked) == .line,
                                   enter: content.isMarked ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
@@ -706,7 +706,7 @@ final class HintPresenter {
     guard let visible = HintAnchors.visibleFrame(id, in: window), let height = window.contentView?.bounds.height else { return nil }
     let workspaceRow = rowIsOn(in: window)
     let usual: CGFloat = switch id {
-    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .newPageButton: RowSize.pill
+    case .activePageRow, .playgroundPageRow, .folderTarget, .newPageButton: RowSize.pill
     case .workspaceRow: workspaceRow ? WorkspaceGridPlan.slotHeight : Metrics.workspaceTilePitch
     case .homeWorkspaceTile: workspaceRow ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize
     case .practiceDoneButton: RowSize.iconSlot
@@ -716,10 +716,12 @@ final class HintPresenter {
     case .dewAgentNewChat: 20
     // (The plan's Open and Apply in the chat, side by side: `PromptCard.ActionButton.height`.)
     case .dewAgentSetupPlan: PromptCard.ActionButton.height
+    case .newPageAskMode: 30
+    case .newPageSetupCard: 90
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
-    case .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton, .agentsHubButton: 24
+    case .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
     case .sidebarPinned: 30
@@ -742,15 +744,15 @@ final class HintPresenter {
     case .dewAgentButton: frame.height < Metrics.topBarButtonHeight - 1 ? Metrics.dewAgentKeyCornerRadius : Metrics.topBarButtonCornerRadius
     case .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
     case .tidyBroom, .clearButton: 7
-    case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .workspaceRow, .homeWorkspaceTile:
+    case .activePageRow, .playgroundPageRow, .folderTarget, .workspaceRow, .homeWorkspaceTile:
       Metrics.tabRowCornerRadius
     case .sidebarParts, .nowPlayingCard: 12
     case .sidebarPinned, .sidebarPages, .sidebarSide, .newPageButton: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
-    case .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton, .agentsHubButton: 10
+    case .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton: 10
     case .dewAgentSetupPrompt: 13.5
     case .dewAgentNewChat: 8
-    case .dewAgentSetupPlan: 10
+    case .dewAgentSetupPlan, .newPageAskMode, .newPageSetupCard: 10
     }
   }
 

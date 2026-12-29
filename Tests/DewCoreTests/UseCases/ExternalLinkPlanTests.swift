@@ -118,10 +118,8 @@ final class ExternalLinkPlanTests: XCTestCase {
     }
     XCTAssertEqual(WorkspaceSummary.selectedLinkFallback(.workspace(workspaceId: homeSummary.id.uuidString), in: choices), 2)
 
-    // A waypoint can keep a rule that already names Agent hub.
+    // A waypoint is never offered the agents' store.
     XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.id), [mine.id, homeSummary.id, junk.id])
-    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: agents.id).map(\.id), [mine.id, homeSummary.id, junk.id, agents.id])
-    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: mine.id).map(\.id), [mine.id, homeSummary.id, junk.id])
   }
 
   /// A rule, or "Other links open in", naming an inbox of an earlier build's goes to the workspace it is now, wherever the
@@ -372,6 +370,17 @@ final class LinkRuleActionsTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Links moved")
     effects.performUndo()
     XCTAssertEqual(library.linkRules.filter { $0.workspaceID == q3.id }.count, 2, "one undo puts them back")
+  }
+
+  /// A waypoint saved to the agents' store while it was a workspace in the sidebar: its links open as if it had none, in sight.
+  func testAWaypointThatNamesAgentsOpensInSight() {
+    let agents = library.ensureAgents()
+    library.saveLinkRule(LinkRule(text: "linear.app", workspaceID: agents.id))
+    let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://linear.app/acme"), in: library)
+    XCTAssertTrue(plan.targetWorkspace === library.loosePagesWorkspace)
+    XCTAssertNotNil(plan.targetWorkspace)
+    XCTAssertNil(plan.rule)
+    XCTAssertEqual(library.linkRules.map(\.workspaceID), [agents.id], "the waypoint is kept, for the person to point elsewhere")
   }
 
   /// A profile's sites from before rules, with no workspace on it to send them to, wait for one (before rules, a link to
