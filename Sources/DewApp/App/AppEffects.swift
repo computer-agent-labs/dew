@@ -35,6 +35,8 @@ final class ModalPresenter {
     case agentSwitch(AgentSwitchQuestion)
     /// "Codex wants to send example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
     case agentFiles(AgentFileQuestion)
+    /// "Claude Code wants to change a setting" (`AgentPermissions.askToChange`): only the person answers it.
+    case agentSetting(AgentSettingQuestion)
     /// Set Up with Dew's preview ("Your new setup", `ModalsExtras.setupPreview`), opened from its card's Open: Apply, Edit in
     /// chat or Not now. Closed without one, the card in the chat still waits.
     case setupPreview(any SetupPreviewModal)
@@ -42,7 +44,7 @@ final class ModalPresenter {
     /// Dew's own questions about agents, which only the person answers.
     var isAgentQuestion: Bool {
       switch self {
-      case .agentPermission, .agentSwitch, .agentFiles: return true
+      case .agentPermission, .agentSwitch, .agentFiles, .agentSetting: return true
       default: return false
       }
     }
@@ -53,6 +55,7 @@ final class ModalPresenter {
       case let question as AgentQuestion: return .agentPermission(question)
       case let question as AgentSwitchQuestion: return .agentSwitch(question)
       case let question as AgentFileQuestion: return .agentFiles(question)
+      case let question as AgentSettingQuestion: return .agentSetting(question)
       default: return nil
       }
     }
@@ -65,6 +68,7 @@ final class ModalPresenter {
       case .agentPermission(let q): return "agent.\(q.id.uuidString)"
       case .agentSwitch(let q): return "agentSwitch.\(q.id.uuidString)"
       case .agentFiles(let q): return "agentFiles.\(q.id.uuidString)"
+      case .agentSetting(let q): return "agentSetting.\(q.id.uuidString)"
       case .confirmation(let c): return "confirm.\(c.title)"
       case .jsDialog(let r, _): return "js.\(ObjectIdentifier(r).hashValue)"
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
@@ -152,7 +156,7 @@ final class ModalPresenter {
   /// over the page (`PageCards`); a confirmation, What's New and the setup preview stay centered over the window.
   static func movesToCorner(_ modal: Modal) -> Bool {
     switch modal {
-    case .agentPermission, .agentSwitch, .agentFiles: return true
+    case .agentPermission, .agentSwitch, .agentFiles, .agentSetting: return true
     default: return false
     }
   }
@@ -413,6 +417,8 @@ final class ModalPresenter {
     case .agentSwitch(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
     // Nothing is given.
     case .agentFiles(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
+    // Nothing changes.
+    case .agentSetting(let q): (NSApp.delegate as? AppDelegate)?.agentPermissions?.dismissed(q)
     }
   }
 }

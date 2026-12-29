@@ -886,7 +886,7 @@ extension DewCommands {
     Command(name: "run", usage: "run <command id or title> [--tab <page> | --workspace <ws>]", summary: "Runs a command, as picking it in the command bar does; on a named page or workspace (for the commands that take one) instead of what's in front.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
     Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> [<item>] | set <key> [<item>] <value> | remove <key> <item> | open [<section>]",
-            summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>; set site-search-built-in <keyword> off|on turns one of Dew's own off or on. A site's own settings are lists of sites too: set site-zoom example.com 120%, remove site-zoom example.com (back to the default); default-zoom and the other default- keys are every site's.") { dew, args in try dew.settings(args) },
+            summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>; set site-search-built-in <keyword> off|on turns one of Dew's own off or on. A site's own settings are lists of sites too: set site-zoom example.com 120%, remove site-zoom example.com (back to the default); default-zoom and the other default- keys are every site's.") { dew, args in try await dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all] | like <browser> [--dry-run]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
     Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions|page-row] [--after <button>] | hide <button> [--in …] | show <button> [--in …] [--after …] | move <button> --in … [--after <button>] | reset | icon <button> <SF Symbol name, emoji, custom:<id> or default> | reset-icons",
@@ -1142,6 +1142,7 @@ extension DewCommands {
       return "\(AgentPermissionModalView.asker(q.agent)) wants to \(AgentQuestion.wants(q.kind, q.site, title: q.title, toAgent: true)) (only the person can answer this)"
     case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
     case .agentFiles(let q): return "\(q.title) (only the person can answer this)"
+    case .agentSetting(let q): return "\(AgentSettingQuestion.title(q.agent)) (only the person can answer this)"
     }
   }
 
@@ -1744,7 +1745,7 @@ extension DewCommands {
 
   // MARK: Settings
 
-  func settings(_ args: DewArguments) throws -> Output {
+  func settings(_ args: DewArguments) async throws -> Output {
     let env = try env
     let verb = args.positionals.first?.lowercased()
     switch verb {
@@ -1790,7 +1791,13 @@ extension DewCommands {
         }
         // Removing one of Dew's own from the turned-off list turns it back on, already on or not.
         if removing, had.isEmpty, list.noValue == nil { throw Failure("no \(list.one) \"\(rest[1])\" of yours in \(setting.key)") }
-        let value = try listing { try DewSettings.setItem(setting.key, rest[1], to: removing ? "" : rest.dropFirst(2).joined(separator: " "), env: env) }
+        var (item, to) = (rest[1], removing ? "" : rest.dropFirst(2).joined(separator: " "))
+        // Full access off: only what the person said yes to is set.
+        if asksToChangeSettings {
+          let agreed = try await askToChangeSetting(setting.key, item: item, to: to, env: env)
+          (item, to) = (agreed.item ?? item, agreed.to)
+        }
+        let value = try listing { try DewSettings.setItem(setting.key, item, to: to, env: env) }
         let shown = value.isEmpty ? list.noValue ?? value : value
         return Output(removing && list.noValue == nil ? "removed \(rest[1]) from \(setting.key)" : "\(setting.key) \(rest[1]) = \(shown)",
                       data: ["key": setting.key, "item": rest[1], "value": value])
@@ -1809,6 +1816,7 @@ extension DewCommands {
            let why = DewSettings.favoriteRowsStepRefusal(now: env.context.favoriteRows, to: to) {
           throw Failure(why, code: 2)
         }
+        if asksToChangeSettings { given = try await askToChangeSetting(rest[0], item: nil, to: given, env: env).to }
         let value = try DewSettings.set(rest[0], to: given, env: env)
         let kind = DewSettings.setting(rest[0])?.kind ?? .text
         return Output("\(rest[0]) = \(Self.displayValue(value, kind))", data: ["key": rest[0], "value": value])
@@ -2099,7 +2107,7 @@ extension DewCommands {
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
       case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth, .popup, .whatsNew, .agentPermission,
-           .agentSwitch, .agentFiles, .setupPreview:
+           .agentSwitch, .agentFiles, .agentSetting, .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }

@@ -205,6 +205,28 @@ enum AgentSwitchModalView {
   static var turnOn: String { AppExtras.isPresent ? "Turn on AI agents" : "Allow" }
 }
 
+/// "Claude Code wants to change a setting" (`AgentSettingModalView`'s words): which setting, and its value now and then;
+/// the button says what it does.
+@MainActor
+enum AgentSettingModalView {
+  static let change = "Change"
+  static let dont = "Don't"
+
+  /// "**Appearance › Theme**", then "System → Dark" on a line of its own: the card's markdown, the agent's own words in it
+  /// shown as typed (bold takes no escapes, so a name with a `*` in it goes without).
+  static func text(_ asked: AgentSettingChange) -> String {
+    let escaped = AgentPermissionModalView.escaped
+    let place = asked.place.contains("*") ? escaped(asked.place) : "**\(asked.place)**"
+    return "\(place)\n\(escaped(asked.oldWord)) → \(escaped(asked.newWord))"
+  }
+
+  /// What must be read first: what Dew can't confirm about who asks, and whose task it is.
+  static func noticeText(_ question: AgentSettingQuestion) -> String? {
+    let lines = [AgentPermissionModalView.signerText(question.agent), question.behind.map(AgentPermissionModalView.behindText)].compactMap { $0 }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
+  }
+}
+
 /// `AgentDialogCard.list`: a heading ("From ~/Desktop/Shots"), the items, and "and 2 more".
 struct AgentDialogList {
   var heading: String?
@@ -277,6 +299,18 @@ enum AgentDialogs {
     ]
     card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent), title: question.title,
               notice: nil, text: nil, list: AgentFileModalView.listed(question), buttons: buttons, footnote: nil, extra: nil)
+    return card
+  }
+
+  static func setting(app: AppState, question: AgentSettingQuestion, answer: @escaping (Bool) -> Void) -> AgentDialogCard {
+    let card = AgentDialogCard(app: app, identifier: "modal.agentSetting")
+    let buttons = [
+      PromptCard.Button(title: AgentSettingModalView.change, role: .mainAction, shortcutEnabled: false) { answer(true) },
+      PromptCard.Button(title: AgentSettingModalView.dont, role: .cancelAction) { answer(false) },
+    ]
+    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent),
+              title: AgentSettingQuestion.title(question.agent), notice: AgentSettingModalView.noticeText(question),
+              text: AgentSettingModalView.text(question.asked), list: nil, buttons: buttons, footnote: nil, extra: nil)
     return card
   }
 

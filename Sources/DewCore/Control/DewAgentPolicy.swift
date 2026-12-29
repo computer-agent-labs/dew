@@ -54,9 +54,10 @@ public enum DewAgentPolicy {
 
 /// What an outside agent (`dew mcp`, or a shell under an agent's own process) may do in Dew beyond the pages it's allowed
 /// on. Whatever an agent could do anyway by going around Dew (its own files, its own shell) is open to it. Only these are
-/// held, each behind Settings › AI "Full access", off by default: changing settings, answering Dew's own confirmations
-/// (and a page's request to open another app), going past a certificate warning, and reading a page's cookies over `dew
-/// cdp`. Never through `dew`, by anyone, Full access or not: allowing a page's camera, microphone or site permission
+/// held, each behind Settings › AI "Full access", off by default: changing settings (with it off, `dew settings set`
+/// puts one change to the person instead: `AgentSettingChange`), answering Dew's own confirmations (and a page's
+/// request to open another app), going past a certificate warning, and reading a page's cookies over `dew cdp`. Never
+/// through `dew`, by anyone, Full access or not: allowing a page's camera, microphone or site permission
 /// (`DewPermissionPrompts`: turned down or put to the person), answering an agent's site question, and changing "Let
 /// agents control Dew" or Full access themselves; the person does these in Dew.
 public enum OutsideAgentAccess {

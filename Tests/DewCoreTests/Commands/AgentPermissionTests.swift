@@ -542,17 +542,20 @@ final class AgentPermissionTests: XCTestCase {
   }
 
   /// Whose `dew` waits for Full access (`isHeldAsAgent`): an agent's. A caller with nothing lasting above it is held as an
-  /// agent; the person's own terminal isn't.
+  /// agent; the person's own terminal isn't. And which of them Dew can name to the person, as its question about a setting
+  /// needs (`canBeNamed`).
   func testACallerWithNothingLastingAboveItIsHeldAsAnAgent() {
     let claude = p(500, 400, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"])
-    let rows: [(String, [ProcessRecord], held: Bool)] = [
-      ("an agent's shell", terminalChain(agent: claude), true),
-      ("nothing above it", [p(900, 1, "/usr/local/bin/dew")], true),
-      ("already gone", [], true),
-      ("the person's terminal", terminalChain(agent: p(500, 400, "/bin/zsh", ["-zsh"])), false),
+    let rows: [(String, [ProcessRecord], held: Bool, named: Bool)] = [
+      ("an agent's shell", terminalChain(agent: claude), true, true),
+      ("nothing above it", [p(900, 1, "/usr/local/bin/dew")], true, false),
+      ("already gone", [], true, false),
+      ("the person's terminal", terminalChain(agent: p(500, 400, "/bin/zsh", ["-zsh"])), false, true),
     ]
-    for (name, chain, held) in rows {
-      XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(chain)).isHeldAsAgent, held, name)
+    for (name, chain, held, named) in rows {
+      let caller = AgentIdentity.resolve(peer: 900, in: FakeTable(chain))
+      XCTAssertEqual(caller.isHeldAsAgent, held, name)
+      XCTAssertEqual(caller.canBeNamed, named, "\(name): named to the person")
     }
   }
 

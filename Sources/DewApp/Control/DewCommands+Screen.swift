@@ -362,8 +362,8 @@ extension DewCommands {
 
   /// Let agents control Dew and Full access are switched in Dew alone (`OutsideAgentAccess.neverFromDew`): while Settings ›
   /// AI shows in any window, Dew's own UI takes no clicks, typing or keys from dew, whoever runs it. While any of Settings
-  /// shows, none from an agent (`fromAgent`): its settings change through `dew settings set` under Full
-  /// access. Checked again right before each input goes.
+  /// shows, none from an agent (`fromAgent`): its settings change through `dew settings set`, under Full access or by the
+  /// person's yes to that one change (`askToChangeSetting`). Checked again right before each input goes.
   func requireNoSettingsInput() throws {
     let windows = (try? app)?.allWindows ?? []
     if windows.contains(where: Self.showsAISettings) {
@@ -376,7 +376,7 @@ extension DewCommands {
     }
     if Self.fromAgent, windows.contains(where: Self.showsSettings) {
       throw Failure("Settings is open: an agent's clicks, typing and keys don't reach it. dew settings set changes a setting "
-                    + "(with Full access on in \(OutsideAgentAccess.fullAccessPlace)); otherwise ask the person")
+                    + "(Dew asks the person first, unless Full access is on in \(OutsideAgentAccess.fullAccessPlace))")
     }
   }
 

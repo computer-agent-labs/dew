@@ -736,6 +736,13 @@ extension AgentIdentity {
   /// (`SessionKind.none`) is held as an agent.
   public var isHeldAsAgent: Bool { isAgentsOwnProcess || sessionKind == .none }
 
+  /// An agent, or the app it runs in, that Dew can name to the person: what a card that changes something needs
+  /// (`AgentSettingQuestion`). Not a program Dew only knows by its process, nor one with nothing above it.
+  public var canBeNamed: Bool {
+    kind != .unknown && sessionKind != .none && !name.isEmpty
+      && ![Self.unknownProgramName, Self.unknownAppName, Self.anotherAgentName].contains(name)
+  }
+
   /// Where an app known by its place is (an unsigned or updated one: `appKey`), as the person reads it.
   public var place: String? {
     guard kind == .app, key.hasPrefix("app:/") else { return nil }

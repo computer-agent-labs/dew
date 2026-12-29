@@ -123,6 +123,24 @@ final class AgentFileQuestion: AgentAsk {
   static func sendTitle(_ count: Int) -> String { count == 1 ? "Send 1 file" : "Send \(count) files" }
 }
 
+/// "Claude Code wants to change a setting": `dew settings set` from an outside agent while Full access is off, asked every
+/// time. Change makes that one change, once; nothing is remembered. The card goes when its command stops waiting, so a
+/// late answer changes nothing.
+@MainActor
+final class AgentSettingQuestion: AgentAsk {
+  /// What Change sets, and all it sets (`DewCommands.askToChangeSetting`): fixed before the card shows.
+  let asked: AgentSettingChange
+  /// The agent whose work it's doing (`AgentGrantStore.onBehalf`), named on the card.
+  let behind: AgentIdentity?
+
+  init(agent: AgentIdentity, asked: AgentSettingChange, behind: AgentIdentity?) {
+    self.asked = asked; self.behind = behind
+    super.init(agent: agent)
+  }
+
+  static func title(_ agent: AgentIdentity) -> String { "\(AgentPermissionModalView.asker(agent)) wants to change a setting" }
+}
+
 /// Per-agent, per-site permission for `dew`. Commands that read
 /// or act on a page's content ask here first (`DewCommands.requireAgentAccess`); the first time an agent touches a site,
 /// Dew asks the person in the main window (`AgentPermissionModalView`), with a notification and a Dock bounce when Dew is
@@ -169,6 +187,13 @@ final class AgentPermissions {
   private(set) var switchQuestion: AgentSwitchQuestion?
   /// "Codex wants to send example.com a file", one per command waiting.
   private(set) var fileQuestions: [AgentFileQuestion] = []
+  /// "Claude Code wants to change a setting", while it's open: one at a time, whoever asks.
+  private(set) var settingQuestion: AgentSettingQuestion?
+  /// Until when each agent's next setting is refused unasked (`askToChange`), by its answers' keeper.
+  @ObservationIgnored private var settingsQuiet: [String: Date] = [:]
+  /// After Don't, or the card closed; and after no answer, so an agent that keeps trying doesn't bring card after card.
+  static let settingsQuietAfterNo: TimeInterval = 300
+  static let settingsQuietAfterNoAnswer: TimeInterval = 60
   /// What a command gets while the switch is off, and the quiet after a Not now.
   @ObservationIgnored private(set) var gate = AgentSwitchGate()
   /// The Mac's settings, where the quiet after a Not now is kept across relaunches (`AgentSwitchGate.save(to:)`): read
@@ -187,7 +212,7 @@ final class AgentPermissions {
     self.asks = asks
   }
 
-  var hasOpenQuestion: Bool { !questions.isEmpty || switchQuestion != nil || !fileQuestions.isEmpty }
+  var hasOpenQuestion: Bool { !questions.isEmpty || switchQuestion != nil || !fileQuestions.isEmpty || settingQuestion != nil }
 
   /// The asks open in a thread's chat, oldest first.
   func openAsks(in thread: UUID) -> [AgentAsk] {
@@ -205,6 +230,7 @@ final class AgentPermissions {
   static func historyTitle(_ ask: AgentAsk) -> String {
     let who = AgentPermissionModalView.asker(ask.agent)
     if let file = ask as? AgentFileQuestion { return "\(who) wants to send \(file.files.count == 1 ? "a file" : "\(file.files.count) files")" }
+    if ask is AgentSettingQuestion { return AgentSettingQuestion.title(ask.agent) }
     guard let question = ask as? AgentQuestion else { return "\(who) wants to use Dew" }
     switch question.kind {
     case .control: return "\(who) wants to control a site"
@@ -218,6 +244,8 @@ final class AgentPermissions {
     // A command still running asks no more in this account's chats: its ask is over before it opens.
     threadIsKept = { _ in false }
     threadsEnded(Set(((questions as [AgentAsk]) + fileQuestions).compactMap(\.threadID)))
+    // The setting it would change is this account's.
+    if let settingQuestion { settle(settingQuestion, .closed) }
   }
 
   /// The thread's asks go, unanswered (`DewCommands.threadsLeft`: archived or deleted): their commands are refused.
@@ -381,6 +409,7 @@ final class AgentPermissions {
   func pauseInSettings() {
     changeGate { $0.paused = true }
     if let switchQuestion { settle(switchQuestion, .closed) }
+    if let settingQuestion { settle(settingQuestion, .closed) }
   }
 
   /// The switch went on, from the question or from Settings: the question is settled as allowed, and a later Off asks
@@ -416,6 +445,56 @@ final class AgentPermissions {
     settle(question, .closed)
   }
 
+  // MARK: Changing a setting
+
+  enum SettingOutcome: Equatable {
+    case answered(Outcome)
+    /// Another setting's card is open: this one isn't asked.
+    case busy
+    /// This agent was just told no, or not answered: not asked for so many more seconds.
+    case quiet(TimeInterval)
+  }
+
+  /// Asks the person whether `agent` may make this one change, and waits (`waitLimit`). It changes nothing itself: the
+  /// command does, once it's allowed.
+  func askToChange(_ asked: AgentSettingChange, for agent: AgentIdentity, notice: (String) -> Void) async -> SettingOutcome {
+    guard settingQuestion == nil else { return .busy }
+    let key = store.keeper(for: agent).key
+    if let until = settingsQuiet[key] {
+      let left = until.timeIntervalSinceNow
+      if left > 0 { return .quiet(left) }
+      settingsQuiet[key] = nil
+    }
+    let question = AgentSettingQuestion(agent: agent, asked: asked, behind: store.onBehalf(agent))
+    settingQuestion = question
+    show(question, title: AgentSettingQuestion.title(agent))
+    notice("waiting for the person to let \(agent.name) change \(asked.place): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
+    let outcome = await wait(on: question)
+    // Stopped by the tool leaving, too.
+    if outcome == .unanswered { settingsQuiet[key] = Date().addingTimeInterval(Self.settingsQuietAfterNoAnswer) }
+    return .answered(outcome)
+  }
+
+  /// Change or Don't.
+  func answer(_ question: AgentSettingQuestion, allow: Bool) {
+    guard settingQuestion === question else { return }
+    question.ending = AgentAsk.Ending(words: allow ? AgentSettingModalView.change : AgentSettingModalView.dont, byPerson: true)
+    if !allow { keepQuiet(about: question) }
+    settle(question, allow ? .allowed : .denied)
+  }
+
+  /// Closed without an answer (a click beside it, signing out): as Don't.
+  func dismissed(_ question: AgentSettingQuestion) {
+    guard settingQuestion === question else { return }
+    question.ending = AgentAsk.Ending(words: "Closed", byPerson: false)
+    keepQuiet(about: question)
+    settle(question, .closed)
+  }
+
+  private func keepQuiet(about question: AgentSettingQuestion) {
+    settingsQuiet[store.keeper(for: question.agent).key] = Date().addingTimeInterval(Self.settingsQuietAfterNo)
+  }
+
   // MARK: Questions and their waiters
 
   private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?, _ thread: UUID?) -> AgentQuestion {
@@ -441,11 +520,11 @@ final class AgentPermissions {
 
   /// Whether an ask with this id is still open.
   func isOpen(id: UUID) -> Bool {
-    questions.contains { $0.id == id } || switchQuestion?.id == id || fileQuestions.contains { $0.id == id }
+    questions.contains { $0.id == id } || switchQuestion?.id == id || fileQuestions.contains { $0.id == id } || settingQuestion?.id == id
   }
 
   func isOpen(_ ask: AgentAsk) -> Bool {
-    questions.contains { $0 === ask } || switchQuestion === ask || fileQuestions.contains { $0 === ask }
+    questions.contains { $0 === ask } || switchQuestion === ask || fileQuestions.contains { $0 === ask } || settingQuestion === ask
   }
 
   /// Closes a question and gives its waiting commands the outcome.
@@ -465,6 +544,7 @@ final class AgentPermissions {
     questions.removeAll { $0 === ask }
     fileQuestions.removeAll { $0 === ask }
     if switchQuestion === ask { switchQuestion = nil }
+    if settingQuestion === ask { settingQuestion = nil }
     withdraw(ask)
     AgentPermissionNotification.remove(for: ask)
   }
@@ -505,12 +585,12 @@ final class AgentPermissions {
     scheduleWithdrawal(of: question)
   }
 
-  /// A question nobody waits for any more stays open `openWithoutWaiters`, then goes. A file question goes at once: its
-  /// one command has failed, so an answer would give nothing.
+  /// A question nobody waits for any more stays open `openWithoutWaiters`, then goes. A file or setting question goes at
+  /// once: its one command has failed, so an answer would give nothing.
   private func scheduleWithdrawal(of question: AgentAsk) {
     guard !question.isWaitedFor, isOpen(question), question.withdrawal == nil else { return }
     // Dew Agent's run stopped (Stop, its chat ended): its question goes with it, at once.
-    if question is AgentFileQuestion || Self.isDewAgent(question.agent) { return close(question) }
+    if question is AgentFileQuestion || question is AgentSettingQuestion || Self.isDewAgent(question.agent) { return close(question) }
     question.withdrawal = Task { @MainActor [weak self, weak question] in
       try? await Task.sleep(for: .seconds(Self.openWithoutWaiters))
       guard !Task.isCancelled, let question, !question.isWaitedFor else { return }
@@ -528,7 +608,7 @@ enum AgentPermissionNotification {
 
   /// Under the title: who the work is for, when another agent started it, then where to answer.
   @MainActor static func body(for question: AgentAsk) -> String {
-    [(question as? AgentQuestion)?.behind.map(AgentPermissionModalView.behindText), "Open Dew to allow or deny it. It's waiting for you."]
+    [((question as? AgentQuestion)?.behind ?? (question as? AgentSettingQuestion)?.behind).map(AgentPermissionModalView.behindText), "Open Dew to allow or deny it. It's waiting for you."]
       .compactMap { $0 }.joined(separator: " ")
   }
 

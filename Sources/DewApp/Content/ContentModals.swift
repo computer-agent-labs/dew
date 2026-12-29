@@ -37,6 +37,11 @@ enum PagePromptCards {
       return AgentDialogs.files(app: app, question: question) { allow in
         delegate()?.agentPermissions?.answer(question, allow: allow)
       }
+    case .agentSetting(let question):
+      // `AgentSettingModalView`.
+      return AgentDialogs.setting(app: app, question: question) { allow in
+        delegate()?.agentPermissions?.answer(question, allow: allow)
+      }
     default:
       return nil
     }

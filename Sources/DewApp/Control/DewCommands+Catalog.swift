@@ -29,7 +29,9 @@ extension DewCommands {
   /// person's terminal, an editor's) isn't held to it: there a person and an agent look the same.
   func refuseForAgent(_ name: String, _ args: DewArguments) throws {
     if Self.forAgentTool, Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
-    if name == "settings", let verb = args.positionals.first?.lowercased(), ["set", "remove"].contains(verb) { try refuseHeld(.settings) }
+    // Changing one setting is put to the person instead (`askToChangeSetting`), where Dew can say who asks.
+    if name == "settings", let verb = args.positionals.first?.lowercased(), ["set", "remove"].contains(verb),
+       verb != "set" || !canAskToChangeSettings { try refuseHeld(.settings) }
     // The rest is `dew mcp`'s alone: an agent's shell reads the clipboard and writes files anyway.
     guard Self.forAgentTool else { return }
     // Pasting reads the person's clipboard into the page (`press` sends keys Dew doesn't use to the page too).
@@ -110,7 +112,7 @@ extension DewCommands {
     1: "failed (the message says why)", 2: "bad usage (`dew <command> --help`)", 3: "Dew isn't running or didn't start",
     4: "AI agents are off in Dew: the person didn't allow them when Dew asked (don't retry; ask them in your chat), or Dew is closed (`dew launch` opens it, then try again)",
     5: "Dew is signed out or still in its setup: the person finishes that in Dew", 6: "a wait timed out (the page was still loading, or a page's tool didn't answer)",
-    7: "the person didn't allow this agent on this site: don't retry, ask them in your chat",
+    7: "the person didn't allow this (this agent on this site, or the setting it asked to change): don't retry, ask them in your chat",
     8: "the person hasn't answered Dew's question yet: ask them to answer it in Dew, then try again",
     10: "the person stopped this agent in Dew: don't retry, ask them in your chat; they resume it from Dew's menu bar item",
     11: "the person answered `ask-human` with Can't, or didn't allow what `dialog ask` put to them: ask them in your chat what to do instead",

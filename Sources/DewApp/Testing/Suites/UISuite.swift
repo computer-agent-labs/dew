@@ -2334,6 +2334,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: With agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
       addDewAgentSwitchTests(s)
+      // MARK: With Full access off, Dew asks before an agent changes a setting (UIDewAgentSettingTests.swift)
+      addDewAgentSettingTests(s)
 
       // MARK: Agents' sessions, runs, threads and composer; dew cdp, extension frames and debugging extensions (Private/)
       s.addTests(at: "agents")

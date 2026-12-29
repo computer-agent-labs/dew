@@ -183,7 +183,7 @@ extension DewCommands {
     // Canceling a site's passkey request acts on the page it's over.
     case .passkey, .fillAsk: origin = nil
     case .confirmation, .popup, .whatsNew: return
-    case .agentPermission, .agentSwitch, .agentFiles: throw agentQuestionIsOpen()
+    case .agentPermission, .agentSwitch, .agentFiles, .agentSetting: throw agentQuestionIsOpen()
     case .setupPreview: throw setupPreviewIsOpen()
     }
     let asksForItsPage: Bool
@@ -342,7 +342,7 @@ extension DewCommands {
   }
 
   func agentQuestionIsOpen() -> Failure {
-    Failure("Dew is asking the person whether an agent may control a site (or use its tools), and only they can answer. Dew's own UI takes no clicks or keys from dew until then")
+    Failure("Dew is asking the person whether an agent may control a site, use its tools or change a setting, and only they can answer. Dew's own UI takes no clicks or keys from dew until then")
   }
 }
 

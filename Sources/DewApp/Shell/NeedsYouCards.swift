@@ -647,6 +647,7 @@ enum CornerPageCopy {
     case .agentPermission(let question): return question
     case .agentFiles(let question): return question
     case .agentSwitch(let question): return question
+    case .agentSetting(let question): return question
     default: return nil
     }
   }
@@ -671,6 +672,7 @@ enum CornerPageCopy {
     case .agentPermission: return "modal.agentPermission"
     case .agentSwitch: return "modal.agentSwitch"
     case .agentFiles: return "modal.agentFiles"
+    case .agentSetting: return "modal.agentSetting"
     default: return "corner.card"
     }
   }
@@ -1064,6 +1066,17 @@ final class CornerAgentBox: NSView, CornerPart {
       ]
       notice = AgentPermissionModalView.signerText(question.agent)
       text = AgentSwitchModalView.text
+    case .agentSetting(let question):
+      buttons = [
+        PromptCard.Button(title: AgentSettingModalView.change, role: .mainAction, shortcutEnabled: false) { [weak self] in
+          self?.go { self?.permissions?.answer(question, allow: true) }
+        },
+        PromptCard.Button(title: AgentSettingModalView.dont, role: .cancelAction, shortcutEnabled: false) { [weak self] in
+          self?.go { self?.permissions?.answer(question, allow: false) }
+        },
+      ]
+      notice = AgentSettingModalView.noticeText(question)
+      text = AgentSettingModalView.text(question.asked)
     default:
       break
     }
