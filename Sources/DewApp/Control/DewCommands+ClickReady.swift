@@ -19,7 +19,9 @@ extension DewCommands {
       // "account number" and "accession number" aren't one.
       const paymentAutocomplete = /^cc-/i;
       const paymentWords = /(?:^| )(?:card (?:number|num|no|code|verification)|cc (?:number|num|no|exp|csc|cvv|cvc)|csc|cvn|security code|exp (?:date|month|year|mm|yy))\d*(?= |$)|^mm yy$/;
-      const paymentToken = /^(?:credit|debit|payment|bank|new|my)?card(?:number|num|no)|^cc(?:number|num|no|exp)|cvv|cvc|securitycode|^expir|^exp(?:date|month|year|mm|yy)/;
+      // The same in a name with its words joined (txtcardnumber, inputccnum, cardexpiry), where "accnumber" and
+      // "scorecardnumber" aren't one either.
+      const paymentToken = /^(?:credit|debit|payment|bank|new|my)?card(?:number|num|no)|(?<!score)card(?:num|no(?![a-z]))|(?<!a)ccnum|^cc(?:no|exp)|cvv|cvc|csc\d*$|securitycode|expir|(?:^|card|cc)exp(?:date|month|year|mm|yy)/;
       const normalizePaymentText = value => String(value || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
         .replace(/[^a-z0-9]+/gi, ' ').toLowerCase().trim().replace(/\s+/g, ' ');
       const paymentInput = e => {

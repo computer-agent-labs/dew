@@ -124,6 +124,17 @@ const negatives = [
   ['collapsed checkbox card number', input({ type: 'checkbox', name: 'cardNumber', rendered: false })],
 ];
 
+// Names of one lowercase word, as many checkouts write them.
+const joined = {
+  true: ['cardnumber', 'txtcardnumber', 'billingcardnumber', 'primarycardnumber', 'cardnumber1', 'txtcardnum', 'txtcardno', 'ccnumber', 'txtccnumber',
+    'paymentccnumber', 'inputccnum', 'ccno', 'cardexpiry', 'cardexpirydate', 'cardexpirationmonth', 'txtexpirydate', 'ccexpiry', 'expirydate',
+    'cardexpdate', 'cardexpmonth', 'ccexpyear', 'cardcvc', 'txtcvv', 'cardcsc', 'txtcsc', 'cccsc2', 'csc', 'cardsecuritycode', 'txtsecuritycode'],
+  false: ['accountnumber', 'txtaccountnumber', 'accnumber', 'rowaccnumber', 'accnum', 'accountno', 'accno', 'accessionnumber', 'scorecardnumber',
+    'discardnow', 'discardnotes', 'discountcode', 'experience', 'userexperience', 'physics', 'physicscode', 'discuss', 'cscart', 'cardholdernotes', 'phonenumber'],
+};
+for (const name of joined.true) positives.push([`joined: ${name}`, input({ name })]);
+for (const name of joined.false) negatives.push([`joined: ${name}`, input({ name })]);
+
 for (const [name, element] of positives) assert.equal(payment([element]), true, `positive: ${name}`);
 for (const [name, element] of negatives) assert.equal(payment([element]), false, `negative: ${name}`);
 console.log(`click-ready payment detector: ${positives.length} positive and ${negatives.length} negative cases passed`);
