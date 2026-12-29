@@ -6,8 +6,8 @@ import Foundation
 /// names the elements that may hold one (`shadowAsk`, elements that take room and show nothing of their own), and the
 /// roots found are kept there (`shadowOf`), where the walk, a press's hit test and the focus read them as open ones. The
 /// page can't tell. An extension's own (a password manager's button or menu in the page) stays unread, and the read says
-/// so: one holding an extension's frame, or one right under the page's root or body, where extensions put theirs
-/// (`maybeExtensions`), unless the page's own script listens in it (`pageListens`). Chromium only: WebKit has no such call.
+/// so: one holding an extension's frame, or any that may be one (`maybeExtensions`: an extension puts its box anywhere, beside
+/// the field it's for too), unless the page's own script listens in it (`pageListens`). Chromium only: WebKit has no such call.
 extension DewCommands {
   /// The most elements asked about for one look, those asked longest ago first.
   static let shadowHostsAsked = 24
@@ -101,11 +101,10 @@ extension DewCommands {
   /// The most listeners looked at in one closed root to find one of the page's.
   static let shadowListenersAsked = 12
 
-  /// Extensions put their own boxes right under the page's root or body. A custom element that's defined is the page's:
-  /// only its scripts can define one (an extension's own can't).
+  /// A closed root says nothing of who made it, wherever its host is. A custom element that's defined is the page's: only
+  /// its scripts can define one (an extension's own can't).
   static let maybeExtensions = """
-    const maybeExtensions = el => (el.parentElement === document.body || el.parentElement === document.documentElement)
-      && !(el.localName.includes('-') && el.matches(':defined'));
+    const maybeExtensions = el => !(el.localName.includes('-') && el.matches(':defined'));
     """
 
   /// Keeps each root by its host, in Dew's world: `new` when there's one the last walk didn't know, `unsure` the indices of

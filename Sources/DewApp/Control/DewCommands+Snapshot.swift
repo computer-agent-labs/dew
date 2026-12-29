@@ -540,7 +540,7 @@ extension DewCommands {
     };
     \#(DewCommands.maybeExtensions)
     // An element's shadow root: an open one, or a closed one Dew was given (`openClosedRoots`), rechecked in case an
-    // extension frame was added or the host moved directly under the page's root or body.
+    // extension frame was added.
     const shadowOf = el => {
       if (el.shadowRoot) return el.shadowRoot;
       const closed = self.__dewShadow && self.__dewShadow.get(el);

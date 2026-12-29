@@ -25,10 +25,14 @@ main > * { margin: 24px 0; }
 const inside = (host, text) => {
   host.attachShadow({ mode: 'closed' }).innerHTML = `<button onclick="this.setAttribute('aria-pressed', 'true')">${text}</button>`;
 };
+// As `inside`, but the page's script listens to the button: nothing in the markup acts.
+const listening = (host, text) => {
+  const root = host.attachShadow({ mode: 'closed' });
+  root.innerHTML = `<button>${text}</button>`;
+  root.querySelector('button').addEventListener('click', event => event.currentTarget.setAttribute('aria-pressed', 'true'));
+};
 customElements.define('note-bar', class extends HTMLElement { connectedCallback() { inside(this, 'Dismiss the notice'); } });
-const feedback = document.getElementById('feedback').attachShadow({ mode: 'closed' });
-feedback.innerHTML = '<button>Send feedback</button>';
-feedback.querySelector('button').addEventListener('click', event => event.currentTarget.setAttribute('aria-pressed', 'true'));
+listening(document.getElementById('feedback'), 'Send feedback');
 inside(document.querySelector('x-helper'), 'Helper tag');
 inside(document.getElementById('helper'), 'Helper box');
 
@@ -38,7 +42,7 @@ const views = {
   '#/search': () => {
     main.innerHTML = '<h1>Search</h1><label>Tool <input id="tool"></label> <button id="find">Find tools</button> '
       + '<button id="check">Check the card</button><p id="said" role="status"></p><div id="settings"></div>';
-    inside(document.getElementById('settings'), 'Remember me');
+    listening(document.getElementById('settings'), 'Remember me');
     document.getElementById('find').onclick = () => { location.hash = '#/tools'; };
     document.getElementById('check').onclick = () => { document.getElementById('said').textContent = 'That card has expired'; };
   },
