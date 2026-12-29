@@ -8,9 +8,10 @@ public struct AgentSettingChange: Equatable, Sendable {
 
   /// Where it is, the card's bold line: "Appearance › Theme", "Site Search › gh", "example.com › Zoom".
   public var place: String { change.item == nil ? "\(change.section) › \(change.title)" : change.shownName }
-  /// What it is now, cut where it's long.
+  /// What it is now, cut where it's long and without anything invisible: it's the person's own, so an odd one is no
+  /// reason not to ask.
   public var oldWord: String {
-    let word = shown(change.from).replacingOccurrences(of: "\n", with: " ")
+    let word = String(shown(change.from).replacingOccurrences(of: "\n", with: " ").unicodeScalars.filter(Self.isSeen))
     return word.count > Self.longestOld ? word.prefix(Self.longestOld - 1).trimmingCharacters(in: .whitespaces) + "…" : word
   }
   /// What it would be, always whole: a value too long or odd to read on the card never gets one (`DewSettings.agentChange`).
@@ -44,12 +45,15 @@ public struct AgentSettingChange: Equatable, Sendable {
     let item = change.item ?? ""
     guard newWord.count <= Self.longestNew, item.count <= Self.longestItem else { return false }
     if isAddress(change.to), !change.to.allSatisfy(\.isASCII) { return false }
-    return (newWord + item).unicodeScalars.allSatisfy { scalar in
-      if Self.insideWords.contains(scalar) { return true }
-      switch scalar.properties.generalCategory {
-      case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned, .surrogate: return false
-      default: return !scalar.properties.isDefaultIgnorableCodePoint
-      }
+    return (newWord + item).unicodeScalars.allSatisfy(Self.isSeen)
+  }
+
+  /// Not invisible, a line's end or a turn of the text's direction.
+  private static func isSeen(_ scalar: Unicode.Scalar) -> Bool {
+    if insideWords.contains(scalar) { return true }
+    switch scalar.properties.generalCategory {
+    case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned, .surrogate: return false
+    default: return !scalar.properties.isDefaultIgnorableCodePoint
     }
   }
   /// Invisible but part of what's read: the joiners inside emoji and some scripts' words, and an emoji's own style.

@@ -50,6 +50,18 @@ final class AgentSettingChangeTests: XCTestCase {
     XCTAssertNotEqual(try DewSettings.agentChange("theme", item: nil, to: "dark", env: env), asked)
   }
 
+  /// What the person has now is shown without what can't be seen in it, and compared as it is.
+  func testAnOddOldValueIsShownCleanedAndStillAsksAbout() throws {
+    let (env, context) = environment()
+    let odd = "/Users/preview/txt\u{202E}exe\u{3164}\nSaved 👩‍💻"
+    context.downloadsFolder = URL(fileURLWithPath: odd, isDirectory: true)
+    let asked = try DewSettings.agentChange("downloads-folder", item: nil, to: "ask", env: env)
+    XCTAssertTrue(asked.oldWord.hasSuffix("/txtexe Saved 👩‍💻"), asked.oldWord.debugDescription)
+    XCTAssertEqual(asked.change.from, odd)
+    context.downloadsFolder = URL(fileURLWithPath: "/Users/preview/txtexe Saved 👩‍💻", isDirectory: true)
+    XCTAssertNotEqual(try DewSettings.agentChange("downloads-folder", item: nil, to: "ask", env: env), asked)
+  }
+
   func testWhatNoCardAsksAbout() throws {
     let (env, context) = environment()
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-change-\(UUID().uuidString)")
