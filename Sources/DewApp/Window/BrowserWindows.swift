@@ -640,6 +640,10 @@ final class BrowserWindows {
     var visible: [BrowserTab] = []
     for entry in entries { visible += entry.app.windowVisibleTabs }
     visible += services.miniWindows.tabs
+    // A settling swipe's pages under the panes' (`AppState.warmSwipeLanding`) stay shown until it ends.
+    for entry in entries where !entry.app.isClosed {
+      visible += entry.app.swipeWarmTabs.filter { tab in !visible.contains { $0 === tab } }
+    }
     for tab in visible {
       if runtime.browser(for: tab) == nil {
         SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }

@@ -916,7 +916,7 @@ final class WorkspaceRowController {
       // Fingers that never reported lifting (the window lost the gesture's end): let go where they left it.
       if tracker?.phase == .following {
         tracker?.release(at: CACurrentMediaTime())
-        startSwipeLink()
+        startSettling()
       }
       let height = window.contentView?.bounds.height ?? 0
       let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
@@ -1034,7 +1034,7 @@ final class WorkspaceRowController {
     }
     if !recognizer.isTrackingFingers {
       tracker?.lift(at: time)
-      startSwipeLink()
+      startSettling()
     }
   }
 
@@ -1058,6 +1058,7 @@ final class WorkspaceRowController {
   /// which the fingers' speed is measured from (the display's clock can be ahead of packets queued behind a switch).
   private func catchSwipe(fingersAt: TimeInterval) {
     guard var t = tracker, t.phase == .settling else { return }
+    app.endSwipeWarm()
     let heading = t.catchIt(at: lastSpringFrame ?? CACurrentMediaTime(), fingersAt: fingersAt)
     tracker = t
     stopSwipeLink()
@@ -1104,6 +1105,18 @@ final class WorkspaceRowController {
     if !listed { uncoverWhenListed(target.id) }
   }
 
+  /// The fingers lifted: the spring starts, and the pages of the workspace it will land on (if not back where it began)
+  /// go under the panes' pages and are shown to the engine (`AppState.warmSwipeLanding`), so a page the engine let go of
+  /// while hidden has drawn by the time the landing uncovers it. The landing itself still waits for nothing.
+  private func startSettling() {
+    startSwipeLink()
+    if let target = settlingTarget, app.presentationHold == nil {
+      SwitchCost.measure("swipe.lift.warm") { app.warmSwipeLanding(on: target) }
+    } else {
+      app.endSwipeWarm()
+    }
+  }
+
   // Design exception M1: the settle runs here, a spring stepped once per
   // display frame on the main thread (`WorkspaceSwipeTracker.step`), not a render-server `CASpringAnimation`, so a new
   // gesture can catch it where it is.
@@ -1142,6 +1155,7 @@ final class WorkspaceRowController {
     } else if place > 0, let previous = landable(swipeIDs.previous) {
       land(on: previous)
     } else {
+      app.endSwipeWarm()
       swipe.end()
       titleSettled()
     }
@@ -1172,7 +1186,7 @@ final class WorkspaceRowController {
     swipe.offset = t.position * swipe.pitch
     if ended {
       tracker?.lift(at: now)
-      startSwipeLink()
+      startSettling()
     }
   }
 
@@ -1256,6 +1270,7 @@ final class WorkspaceRowController {
       app.swipeLanding()
       SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
       app.swipeLanded()
+      app.endSwipeWarm()
     } else if handoffToken != nil, let landing = swipe.handoff, app.currentWorkspace?.id == landing.id {
       target = landing
       handoffToken = nil
@@ -1288,6 +1303,7 @@ final class WorkspaceRowController {
   }
 
   private func abandonSwipe() {
+    app.endSwipeWarm()
     stopSwipeLink()
     tracker = nil
     swipeSession = nil
@@ -1306,6 +1322,8 @@ final class WorkspaceRowController {
     app.swipeLanding()
     SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
     app.swipeLanded()
+    // Its pages went under the panes at the lift (`startSettling`): the switch showed them, any other goes.
+    app.endSwipeWarm()
     // `springTick` runs in CADisplayLink (after `UpdateCycle`'s order 1,000,000 observer has already passed for this
     // turn): flush now so the toolbar band, title, sidebar controls and window appearance commit in the same frame as
     // the newly attached page instead of 1–3 frames later.

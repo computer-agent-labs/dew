@@ -593,6 +593,61 @@ final class AppState {
   @ObservationIgnored private var swipeLandingUntil: CFTimeInterval = 0
   func swipeLanding() { swipeLandingUntil = CACurrentMediaTime() + 0.15 }
 
+  /// The pages a settling swipe will land on, put under the panes' pages and shown to the engine since the fingers lifted
+  /// (`warmSwipeLanding`): a page whose picture the engine dropped while it was hidden draws again under the page in
+  /// front while the spring runs, so the landing (which waits for nothing) uncovers a page that has drawn.
+  @ObservationIgnored private(set) var swipeWarmTabs: [BrowserTab] = []
+
+  /// A swipe settling on `workspace` (its fingers lifted): each page it will show, main and side, goes under the page
+  /// its pane shows now and is shown to the engine. Only under a page: a pane showing none, a page shown elsewhere, or
+  /// one its pane won't attach at once (a New Page, an unloaded or troubled page, Dew's own pages) is left as it is.
+  /// Nothing is activated, focused or told it's in front. The landing (`endSwipeWarm`) takes back what it doesn't show.
+  func warmSwipeLanding(on workspace: Workspace) {
+    endSwipeWarm()
+    guard !isClosed, presentationHold == nil, !requiresSignIn, onboarding == nil, workspace !== currentWorkspace,
+          !workspace.isAgents else { return }
+    let look = PreviewLook(self, workspace)
+    let favorite = activeFavorite.flatMap { $0.favoriteScope != nil && $0.favoriteScope == workspace.favoriteScope ? $0 : nil }
+    // The page each pane will show: an agent's page in place of the row that points at it (`mainPaneTab`, `sidePaneTab`).
+    var panes: [(BrowserTab?, NSView?)] = [(favorite ?? workspace.primaryTab.map(library.shownPage), mainBrowserContainer)]
+    if look.splitShowsSide, let side = look.secondaryTabID.flatMap(library.tab(withID:)).map(library.shownPage) {
+      panes.append((side, sideBrowserContainer))
+    }
+    var warmed: [BrowserTab] = []
+    for case let (tab?, container as BrowserContainerView) in panes where warms(tab) {
+      guard let view = runtime.shownView(for: tab), container.warmUnder(view) else { continue }
+      warmed.append(tab)
+    }
+    guard !warmed.isEmpty else { return }
+    swipeWarmTabs = warmed
+    SwitchCost.measure("swipe.warm") { runtime.setVisibleTabs(warmed, hidingOthers: false) }
+  }
+
+  /// As `attachPrimaryImmediately` (PageCard): a page its pane puts in at once, drawn by the engine, on screen nowhere.
+  private func warms(_ tab: BrowserTab) -> Bool {
+    let live = tab.liveState
+    return runtime.browser(for: tab) != nil && !runtime.visibleTabIDs.contains(tab.id)
+      && !tab.isNewPage && tab.dewPage == nil && !live.pendingDeletion && !live.isDiscarded && !live.isCrashed
+      && live.trouble == nil && live.comeback == nil && live.miniWindowID == nil && !live.inFullscreenWindow
+      && live.loadError == nil && !live.showsPrePaintCover
+  }
+
+  /// The swipe landed (after the switch), went back, or was caught or dropped: a page put under the panes
+  /// (`warmSwipeLanding`) that no pane shows now leaves the window and is hidden again; one a pane shows stays for it.
+  func endSwipeWarm() {
+    guard !swipeWarmTabs.isEmpty else { return }
+    let warmed = swipeWarmTabs
+    swipeWarmTabs = []
+    let shown = Set(windowVisibleTabs.map(\.id))
+    // By the view each pane put under its page, whatever view its page shows now (an engine switch's cover can take its
+    // place mid-spring); one a pane shows now stays for it.
+    let shownViews = windowVisibleTabs.compactMap { runtime.shownView(for: $0) }
+    for container in [mainBrowserContainer, sideBrowserContainer] {
+      (container as? BrowserContainerView)?.endWarm(keeping: shownViews)
+    }
+    services.windows.hideLeavingPanes(Set(warmed.map(\.id)).subtracting(shown))
+  }
+
   private(set) var presentationHold: PresentationHold?
   /// How the last hold ended: a fade (the chain settled) or at once (a click or key needs the real page now).
   private(set) var presentationRevealFades = true

@@ -555,7 +555,12 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   ///     attached now starts at the probe's top, but without `animated`'s hold.
   /// Told when a page view attaches to or detaches from this container (`hasShownView` flips).
   var onAttachmentChanged: (() -> Void)?
-  var hasShownView: Bool { !subviews.isEmpty }
+  var hasShownView: Bool { shownPage != nil }
+  /// A page put under the one shown here ahead of its turn (`warmUnder`): in the window, so a page shown to the engine
+  /// draws behind the one in front. Not this container's page until `show` shows it.
+  private weak var warmPage: NSView?
+  /// The page shown here (one under it, `warmPage`, isn't).
+  private var shownPage: NSView? { subviews.first { $0 !== warmPage } }
   /// Posted (object: the container) as a page attaches to or detaches from any container, or another page takes the
   /// place of the one shown: a page moving between windows (`MiniWindowVideoGlassWatch`).
   static let attachmentDidChange = Notification.Name("BrowserContainerView.attachmentDidChange")
@@ -605,11 +610,14 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   var showsMirror: Bool { mirror?.layer.superlayer === layer }
 
   func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false, inAnimatedUpdate: Bool = false) {
-    let hadShown = hasShownView, hadView = subviews.first
+    let hadShown = hasShownView, hadView = shownPage
+    // A page put under the one here (`warmUnder`) is shown now, or goes with the rest.
+    let wasWarm = browserView != nil && browserView === warmPage
+    warmPage = nil
     defer {
       if hasShownView != hadShown {
         attachmentChanged()
-      } else if subviews.first !== hadView {
+      } else if shownPage !== hadView {
         // Another page in place of the one shown: no flip, but a page left and another came.
         NotificationCenter.default.post(name: Self.attachmentDidChange, object: self)
       }
@@ -628,17 +636,24 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       dropKeptSize()
       return
     }
-    let wasHere = browserView.superview === self
+    let wasHere = browserView.superview === self && !wasWarm
     // A page from elsewhere (another workspace's pane, a mini-window) is framed before it joins: the engine syncs the
     // page's surface as it enters the window, there and then, and the frame it brought (its last pane's) was one more
     // resize a turn later, which holds the window's frames until the page has drawn again. Added at the end of `show`.
     var framedBeforeAttach: NSView?
     if browserView.superview !== self {
-      if let left = browserView.superview as? BrowserContainerView { left.mirrorPageLeaving(browserView) }
+      if let left = browserView.superview as? BrowserContainerView {
+        if left.warmPage === browserView { left.warmPage = nil } else { left.mirrorPageLeaving(browserView) }
+      }
       browserView.removeFromSuperview()
       if Self.attachesBeforeFraming { addSubview(browserView) } else { framedBeforeAttach = browserView }
       if ShellPerfCounters.enabled { ShellPerfCounters.browserAttaches += 1; ShellPerfCounters.touch() }
       // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
+      heldSize = nil
+      attachedFresh = true
+      dropKeptSize()
+    } else if wasWarm {
+      // Already in the window, under the page that was here: framed as a page that just came.
       heldSize = nil
       attachedFresh = true
       dropKeptSize()
@@ -689,6 +704,29 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     placePage(page: framedBeforeAttach)
     // At the frame `placePage` gives it now: nothing left to write once it is here.
     if let framedBeforeAttach { addSubview(framedBeforeAttach) }
+  }
+
+  /// `page` goes under the page shown here, at its frame, ahead of being shown here (a settling swipe's landing,
+  /// `AppState.warmSwipeLanding`). False when no page shows here to go under, another page is already under it, or
+  /// `page` is in a view of its own.
+  func warmUnder(_ page: NSView) -> Bool {
+    guard warmPage == nil, window != nil, !isHiddenOrHasHiddenAncestor, let shown = shownPage, page !== shown,
+          page.superview == nil else { return false }
+    page.autoresizingMask = []
+    page.frame = shown.frame
+    addSubview(page, positioned: .below, relativeTo: shown)
+    warmPage = page
+    // It joins the window here, once: its `show` later moves nothing.
+    if ShellPerfCounters.enabled { ShellPerfCounters.browserAttaches += 1; ShellPerfCounters.touch() }
+    return true
+  }
+
+  /// The page put under the page here (`warmUnder`) and not shown here since leaves the window, unless it's one of
+  /// `shown` (a page shown now, left for its `show`).
+  func endWarm(keeping shown: [NSView]) {
+    guard let page = warmPage, !shown.contains(where: { $0 === page }) else { return }
+    warmPage = nil
+    if page.superview === self { page.removeFromSuperview() }
   }
 
   /// True when the active live resize is driven by pointer tracking on this window (real corner/edge drag or synthetic
@@ -805,7 +843,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       liveTop = nil
       attachedMidMotion = false
     }
-    guard let page = pending ?? subviews.first else { return }
+    guard let page = pending ?? shownPage else { return }
     // A spring's last frames wobble within half a point of its end: the page fits the end (each sub-point refit was a
     // page resize, several per sidebar toggle).
     let atTarget = targetSize.map { abs($0.width - bounds.width) < 0.5 && abs($0.height - bounds.height) < 0.5 } ?? true
@@ -973,6 +1011,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     let hadShown = hasShownView
     endDividerResize(place: false)
     for sub in subviews { sub.removeFromSuperview() }
+    warmPage = nil
     dropKeptSize()
     // No page to move: a page attached later starts from the probe, not from this one's motion.
     liveTop = nil
@@ -998,7 +1037,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   func slidePageTop(to top: CGFloat) {
     // No page yet (made a turn later): nothing to move, and a live top left here would mark the page that comes as
     // attached mid-motion. It starts from the probe (`PageTopLink.top`) if the top still moves then.
-    guard liveTop != top, !subviews.isEmpty else { return }
+    guard liveTop != top, hasShownView else { return }
     liveTop = top
     placePage()
     // At the inset: the motion has arrived if it's still there a turn later (a rounded pass that meets the inset early

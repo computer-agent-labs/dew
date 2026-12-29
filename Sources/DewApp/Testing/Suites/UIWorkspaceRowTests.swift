@@ -961,6 +961,176 @@ extension UISuites {
       ctx.expect(!ColorMath.isDark(w.effectiveAppearance), "the window took the light workspace's appearance")
     }
 
+    // A settling swipe puts the pages it will land on under the panes' pages and shows them to the engine
+    // (`AppState.warmSwipeLanding`), so a page whose picture the engine dropped while hidden has drawn by the landing.
+    // However the swipe ends, only the pages shown stay live and in the window, and the page in front has the keyboard.
+    s.test("workspace row: a settling swipe's pages go under the panes' pages; after it, only the pages shown are live and the one in front has the keyboard",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      // WebKit pages: the fixtures' own origin, routed to WebKit with the switch on; Chromium pages: the other origin.
+      let base = try ctx.fixture("/")
+      DRMRouteMatcher.e2eHosts = [try ctx.unwrap(base.host, "host") + ":" + String(try ctx.unwrap(base.port, "port"))]
+      let wasSwitch = app.preferences.playProtectedVideoWithWebKit
+      app.preferences.playProtectedVideoWithWebKit = true
+      app.runtime.webKitRouting.settingChanged()
+      ctx.onCleanup {
+        DRMRouteMatcher.e2eHosts = []
+        app.preferences.playProtectedVideoWithWebKit = wasSwitch
+        app.runtime.webKitRouting.settingChanged()
+        app.effects.setSplitScreen(open: false)
+      }
+
+      @MainActor func make(_ name: String, _ urls: [URL]) async throws -> Workspace {
+        let tree = try await ctx.workspace(d, name, tree: urls.indices.map { ("\(name) \($0)", []) }, urls: urls)
+        let ws = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: tree.ws)!), name)
+        await d.e2eSelectWorkspace(id: tree.ws)
+        if let front = tree.order.first.flatMap(UUID.init(uuidString:)).flatMap(app.findTab) {
+          app.actions.goToTab(front)
+          _ = try await ctx.readyBrowser(d, w, front.id.uuidString)
+        }
+        return ws
+      }
+      let a = try await make("Warm A", [f.url("/tab", ["n": "warm-a"], alt: true)])
+      let b = try await make("Warm B", [f.url("/tab", ["n": "warm-b"], alt: true)])
+      let k = try await make("Warm WebKit", [f.url("/tab", ["n": "warm-k"])])
+      let e = try await make("Warm empty", [])
+      var splits: [Workspace] = []
+      for n in 1...2 {
+        let ws = try await make("Warm split \(n)", [f.url("/tab", ["n": "warm-s\(n)"], alt: true)])
+        let side = try ctx.unwrap(app.actions.createTab(in: ws, url: f.url("/tab", ["n": "warm-s\(n)-side"], alt: true),
+                                                        switchToTab: true, displayInSideView: true), "side page \(n)")
+        app.effects.setSplitScreen(open: true)
+        try await ctx.waitUntil("side page \(n) shows", timeout: 15) {
+          guard let b = app.runtime.browser(for: side) else { return false }
+          return b.view.window === w && !b.state.isLoading
+        }
+        splits.append(ws)
+      }
+      let spaces = [a, b, k, e] + splits
+      let list = app.library.visibleWorkspacesInThisWindow
+      guard let first = list.firstIndex(of: a), spaces.indices.allSatisfy({ list.indices.contains(first + $0) && list[first + $0] === spaces[$0] }) else {
+        try ctx.skip("fixture workspaces aren't side by side")
+      }
+      try ctx.require(k.primaryTab.flatMap { app.runtime.browser(for: $0) }?.pageEngine == .webkit, "the WebKit workspace's page is WebKit's")
+      let pages = spaces.flatMap { [$0.primaryTab, $0.secondaryTab].compactMap { $0 } }.filter { !$0.isNewPage }
+
+      @MainActor func settle(on ws: Workspace, _ what: String) async throws {
+        try await ctx.waitUntil("\(what): settled on \(ws.displayTitle)", timeout: 6) {
+          app.currentWorkspace === ws && !row.swipe.isActive && row.swipe.view?.isCovered != true
+            && app.presentationHold == nil && app.swipeWarmTabs.isEmpty
+        }
+        // Past the switch's hide after its commit.
+        await ctx.sleep(0.25)
+        let shown = Set(app.windowVisibleTabs.map(\.id))
+        let live = pages.filter { app.runtime.visibleTabIDs.contains($0.id) }.map(\.id)
+        ctx.expectEqual(Set(live), shown.intersection(pages.map(\.id)), "\(what): only the pages shown are live")
+        let shownViews = app.windowVisibleTabs.compactMap { app.runtime.shownView(for: $0) }
+        let inPanes = [app.mainBrowserContainer, app.sideBrowserContainer].flatMap { $0?.subviews ?? [] }
+        ctx.expect(inPanes.allSatisfy { view in shownViews.contains { $0 === view } }, "\(what): no page left in a pane besides the pages shown",
+                   "\(inPanes.count) in the panes, \(shownViews.count) shown")
+        let front = app.focusedTab.flatMap { app.runtime.browser(for: $0) }
+        ctx.expect(front == nil || PageActivation.last === front.map { $0 as AnyObject }, "\(what): the page in front is the active page")
+        for page in pages where !shown.contains(page.id) {
+          guard let view = app.runtime.browser(for: page)?.view, let responder = w.firstResponder as? NSView else { continue }
+          ctx.expect(!responder.isDescendant(of: view), "\(what): the keyboard isn't in a page not shown")
+        }
+      }
+      @MainActor func start(on ws: Workspace, _ what: String) async throws {
+        app.actions.goToWorkspace(ws)
+        try await ctx.waitUntil("\(what): on \(ws.displayTitle), its neighbors' previews ready", timeout: 6) {
+          app.currentWorkspace === ws && !row.swipe.isActive && row.swipe.view?.previewsSettledForTesting == true
+        }
+        try await settle(on: ws, "\(what) (before)")
+      }
+      /// A swipe as the film's: a little over halfway in a sixth of a second, then let go (+1 back, −1 forward).
+      @MainActor func swipe(_ direction: CGFloat) async throws {
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
+        for step in 1...10 {
+          row.debugSwipe(token, amount: direction * 0.06 * CGFloat(step))
+          await ctx.sleep(0.016)
+        }
+        row.debugSwipe(token, amount: direction * 0.65, ended: true)
+      }
+      /// Right after the lift: `to`'s pages that the panes show now went under them, and are live; the page in front is
+      /// still the active one.
+      @MainActor func expectWarm(_ to: Workspace, side: Bool, _ what: String) {
+        let leaving = app.focusedTab.flatMap { app.runtime.browser(for: $0) }
+        var wanted = [to.primaryTab].compactMap { $0 }
+        if side, let s = to.secondaryTab { wanted.append(s) }
+        for page in wanted {
+          ctx.expect(app.swipeWarmTabs.contains { $0 === page }, "\(what): \(page.title ?? "a page") went under its pane's page at the lift")
+          ctx.expect(app.runtime.visibleTabIDs.contains(page.id), "\(what): \(page.title ?? "a page") is live while the spring runs")
+        }
+        if let container = app.mainBrowserContainer, let view = to.primaryTab.flatMap({ app.runtime.shownView(for: $0) }) {
+          ctx.expect(view.superview === container && container.subviews.last !== view, "\(what): under the page in front, not over it")
+        }
+        ctx.expect(leaving == nil || PageActivation.last === leaving.map { $0 as AnyObject }, "\(what): the page in front is still the active one")
+      }
+
+      try await ctx.step("a single swipe to a Chromium page") {
+        try await start(on: a, "single")
+        try await swipe(-1)
+        expectWarm(b, side: false, "single")
+        try await settle(on: b, "single")
+      }
+      try await ctx.step("a single swipe to a WebKit page") {
+        try await swipe(-1)
+        expectWarm(k, side: false, "WebKit")
+        try await settle(on: k, "WebKit")
+      }
+      try await ctx.step("a swipe that settles back where it began warms nothing") {
+        try await start(on: a, "back")
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
+        for amount in [-0.1, -0.2, -0.3, -0.25, -0.15, -0.08] as [CGFloat] {
+          row.debugSwipe(token, amount: amount)
+          await ctx.sleep(0.03)
+        }
+        await ctx.sleep(0.15)
+        row.debugSwipe(token, amount: -0.08, ended: true)
+        ctx.expect(app.swipeWarmTabs.isEmpty, "back: nothing went under the page")
+        try await settle(on: a, "back")
+      }
+      try await ctx.step("a swipe caught as it settles and taken back") {
+        try await swipe(-1)
+        expectWarm(b, side: false, "caught")
+        await ctx.sleep(0.05)
+        try await swipe(1)
+        try await settle(on: a, "caught")
+      }
+      try await ctx.step("quick swipes, each caught as it settles") {
+        try await start(on: a, "quick")
+        try await swipe(-1)
+        await ctx.sleep(0.048)
+        try await swipe(-1)
+        await ctx.sleep(0.048)
+        try await swipe(-1)
+        try await settle(on: e, "quick")
+      }
+      try await ctx.step("to and from an empty workspace") {
+        try await start(on: k, "empty")
+        try await swipe(-1)
+        ctx.expect(app.swipeWarmTabs.isEmpty, "to empty: nothing went under the page")
+        try await settle(on: e, "to empty")
+        let pageInFront = app.mainBrowserContainer?.subviews.isEmpty == false
+        try await swipe(-1)
+        ctx.expect(pageInFront || app.swipeWarmTabs.isEmpty, "from empty: a page goes under a page only")
+        try await settle(on: splits[0], "from empty")
+      }
+      try await ctx.step("a split workspace to another") {
+        try await start(on: splits[0], "split")
+        try ctx.require(app.splitScreenShowsSideTab, "the split shows its side page")
+        let side = PreviewLook(app, splits[1]).splitShowsSide
+        ctx.log("split: the next workspace's split shows its side page on landing: \(side)")
+        try await swipe(-1)
+        expectWarm(splits[1], side: side, "split")
+        try await settle(on: splits[1], "split")
+      }
+    }
+
     // The chain's cover over the page card: New Page's own backdrop when it lands on a New Page, from a New Page or from a
     // page (in the palette's background it turned the backdrop a flat beige), and in the card's own rounded corners (it
     // was square).
