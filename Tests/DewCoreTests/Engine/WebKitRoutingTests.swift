@@ -2054,6 +2054,94 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(value(webKit, "sid"))
   }
 
+  /// A sign-out copied into WebKit takes its mark like any copy: its writes are deletes, and WebKit not having those
+  /// cookies afterwards is the copy done. So a sign-in in Chromium after it with no page load (a script, a request's
+  /// answer, an extension, another Mac's cookies) is the one change at the next check, and reaches WebKit: the sign-out's
+  /// own copy isn't taken for a change in WebKit, which would copy WebKit's signed-out set back over the sign-in.
+  func testASignInAfterASignOutCopiedIntoWebKitStays() async {
+    let source = await joinedOnDisk()
+    let signedIn = chromium.cookieStores[.shared]?.values.first { $0.name == "sid" }
+    XCTAssertNotNil(signedIn)
+    func chromiumSays() async {
+      page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
+    }
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
+    await chromiumSays()
+    await runtime.webKitRouting.follow.checkAll()
+    XCTAssertNil(value(webKit, "sid"), "the sign-out reached WebKit")
+    for (sid, what) in [("in-again", "a new sign-in"), (signedIn?.value ?? "in", "the same cookie as before the sign-out")] {
+      var back = signedIn ?? cookie(".example.org", "sid", sid, expires: Date().addingTimeInterval(86_400))
+      back.value = sid
+      _ = await chromium.importCookies([back], profile: .shared)
+      await chromiumSays()
+      await runtime.webKitRouting.follow.checkAll()
+      XCTAssertEqual(value(chromium, "sid"), sid, "\(what) stays in Chromium")
+      XCTAssertEqual(value(webKit, "sid"), sid, "and reaches WebKit")
+      _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
+      await chromiumSays()
+      await runtime.webKitRouting.follow.checkAll()
+      XCTAssertNil(value(webKit, "sid"), "the next sign-out reached WebKit")
+    }
+  }
+
+  /// The same the other way: another Mac's sign-out written into Chromium, copied into WebKit with no page of the site
+  /// open, then a sign-in in WebKit with no load (a script, a request's answer). WebKit's sign-in is the one change at
+  /// the next check and reaches Chromium; with the sign-out's copy taken for a change in WebKit, both stores would read as
+  /// changed and the site's last engine, Chromium, would copy its signed-out set over it.
+  func testAWebKitSignInAfterAnotherMacsSignOutCopiedIntoWebKitStays() async {
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let source = await openTab("https://example.com/")
+    let sid = { (value: String) in
+      self.cookie(".example.org", "sid", value, expires: value.isEmpty ? Date(timeIntervalSince1970: 1) : Date().addingTimeInterval(86_400))
+    }
+    _ = await chromium.importCookies([sid("in")], profile: .shared)
+    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
+    let tab = await openTab("https://example.org/")
+    await settle()
+    XCTAssertEqual(value(webKit, "sid"), "in", "joined")
+    runtime.unload(tab)
+    await settle()
+    let follow = runtime.webKitRouting.follow
+    _ = await chromium.importCookies([sid("")], profile: .shared)
+    follow.cookiesWritten([sid("")], profile: .shared, in: .chromium)
+    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
+    await follow.checkAll()
+    XCTAssertNil(value(webKit, "sid"), "the sign-out reached WebKit")
+    _ = await webKit.importCookies([sid("webkit")], profile: .shared)
+    await follow.checkAll()
+    XCTAssertEqual(value(webKit, "sid"), "webkit", "WebKit's sign-in stays")
+    XCTAssertEqual(value(chromium, "sid"), "webkit", "and reaches Chromium")
+  }
+
+  /// A copy that deletes and sets (a sign-in that swaps one cookie for another) into a WebKit store that loses it and
+  /// reads back empty isn't taken as done for its deletes: the site keeps its old mark, so once the store holds its
+  /// cookies again the next check copies Chromium's set into it, rather than taking WebKit's old set for its change and
+  /// copying it back over Chromium's.
+  func testASwapCopiedIntoAWebKitStoreThatLosesItIsntTakenAsDone() async {
+    let source = await joinedOnDisk()
+    func chromiumSays() async {
+      page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
+    }
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1)),
+                                      cookie(".example.org", "token", "new", expires: Date().addingTimeInterval(86_400))],
+                                     profile: .shared)
+    await chromiumSays()
+    webKit.importCookiesHold = { [webKit] in
+      webKit?.coldCookieStores[.shared] = .init(dropsWrites: true, readiedByEngine: false)
+      webKit?.importCookiesHold = nil
+    }
+    await runtime.webKitRouting.follow.checkAll()
+    XCTAssertEqual(value(webKit, "sid"), "in", "the store lost the copy")
+    webKit.coldCookieStores[.shared] = nil
+    await runtime.webKitRouting.follow.checkAll()
+    XCTAssertNil(value(chromium, "sid"), "Chromium's sign-in stays as it is")
+    XCTAssertEqual(value(chromium, "token"), "new")
+    XCTAssertNil(value(webKit, "sid"), "and reaches WebKit")
+    XCTAssertEqual(value(webKit, "token"), "new")
+  }
+
   /// A page an engine switch left, frozen, comes back with what the other engine's page changed of its site's cookies
   /// meanwhile: a sign-in in the WebKit page reaches the Chromium page Back brings back before it loads again, and a
   /// change in that Chromium page reaches the WebKit page Forward brings back before it loads again.
