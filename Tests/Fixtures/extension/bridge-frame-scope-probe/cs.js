@@ -11,6 +11,7 @@ if (window !== top) {
     if (d.dewScopeRanIn) marks.dewScopeRan = JSON.stringify(JSON.parse(marks.dewScopeRan).concat([d.dewScopeRanIn]));
     if (d.dewScopeOutline) marks.dewScopeOutline = d.dewScopeOutline + ' ' + d.from;
     if (d.dewScopeLeave) for (const f of document.querySelectorAll('iframe')) f.contentWindow.postMessage({ dewGoTo: d.dewScopeLeave }, '*');
+    if (d.dewMainWorldAsk) chrome.runtime.sendMessage({ mainWorld: true }).then((r) => { marks.dewMainWorld = JSON.stringify(r); });
     if (d.dewScopeAsk) chrome.runtime.sendMessage({ ask: true }).then((r) => { marks.dewScopeAnswer = JSON.stringify(r); },
       (err) => { marks.dewScopeAnswer = JSON.stringify({ error: String(err) }); });
   });

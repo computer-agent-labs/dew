@@ -1633,9 +1633,12 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
               }
             }
             for source in sources where !refusedHere {
-              value = try await page.webView.callAsyncJavaScript(guardScript + "return await (0, eval)(source);",
-                                                                 arguments: ["source": source].merging(guardArguments) { a, _ in a },
-                                                                 in: target.info, contentWorld: world)
+              // In the page's own world the page's policy counts, and many refuse eval: never eval there.
+              value = mainWorld
+                ? try await Self.runInPageWorld(source, origin: checkedOrigin ?? "", in: target.info, of: page.webView)
+                : try await page.webView.callAsyncJavaScript(guardScript + "return await (0, eval)(source);",
+                                                             arguments: ["source": source].merging(guardArguments) { a, _ in a },
+                                                             in: target.info, contentWorld: world)
               if value as? String == Self.refused { refusedHere = true }
             }
             if refusedHere {
@@ -1933,6 +1936,38 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     """
   /// After the shim: the token of the bridge in this document.
   static let bridgeToken = "\nreturn globalThis.__dewBridge ? globalThis.__dewBridge.frame : null;"
+
+  struct PageScriptError: Error, CustomStringConvertible { let description: String }
+
+  /// `source` in the page's own world, never through eval (a page's policy can refuse it there), as WebKit's own
+  /// extensions run theirs. An expression (every `func` is one: "(function)(arguments)") is a function's body, after
+  /// the origin check, its promise awaited. Anything else, which the parentheses make a syntax error before any of it
+  /// runs, is a program, so its declarations are global; one that ends in a promise, or in anything else that can't
+  /// come back, answers nothing.
+  private static func runInPageWorld(_ source: String, origin: String, in frame: WKFrameInfo?, of webView: WKWebView) async throws -> Any? {
+    if source.hasPrefix("(") {
+      var expression = source.trimmingCharacters(in: .whitespacesAndNewlines)
+      if expression.hasSuffix(";") { expression.removeLast() }
+      // What it throws is caught there, so a SyntaxError here is only ever the parser's.
+      let body = pageWorldGuard + "try { return { value: await (\n\(expression)\n) }; } catch (e) { return { error: String(e) }; }"
+      do {
+        let answer = try await webView.callAsyncJavaScript(body, arguments: ["__dewOrigin": origin], in: frame, contentWorld: .page)
+        guard let answer = answer as? [String: Any] else { return answer }
+        if let error = answer["error"] as? String { throw PageScriptError(description: error) }
+        return answer["value"]
+      } catch let error as NSError where (error.userInfo["WKJavaScriptExceptionMessage"] as? String)?.hasPrefix("SyntaxError") == true {}
+    }
+    // The check goes first, so a file's own "use strict" is said again ahead of it.
+    let strict = source.range(of: #"^\s*(["'])use strict\1"#, options: .regularExpression) == nil ? "" : "'use strict'; "
+    do {
+      return try await webView.evaluateJavaScript("\(strict)if (location.origin !== \(jsonString(origin))) throw '\(refused)';\n\(source)",
+                                                  in: frame, contentWorld: .page)
+    } catch let error as NSError where error.userInfo["WKJavaScriptExceptionMessage"] as? String == refused {
+      return refused
+    } catch let error as WKError where error.code == .javaScriptResultTypeIsUnsupported {
+      return nil
+    }
+  }
 
   /// The style elements cascade as Chrome's inserted CSS does: ahead of the page's own style (the page wins a tie, and
   /// its !important wins), and at user level in the first cascade layer (any page rule wins, unless only ours is

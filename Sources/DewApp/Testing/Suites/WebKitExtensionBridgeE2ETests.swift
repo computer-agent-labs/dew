@@ -1090,6 +1090,39 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         }
       }
 
+      s.test("page-world script an extension injects runs on a WebKit page whose policy refuses eval: a file, one that ends in a promise, then a function with arguments, in the top frame and a subframe",
+             timeout: 60, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-frame-scope-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let (_, opened) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/main-world-csp.html", query: ["n": "main-world"])
+        let webView = try ctx.unwrap(opened as? WebKitBrowserHandle, "a WebKit page").webView
+        // Not `ctx.js`: it goes through the page's eval, which this page refuses.
+        @MainActor func mark(_ name: String) async throws -> String {
+          try await webView.evaluateJavaScript("document.documentElement.dataset.\(name) || ''", in: nil, contentWorld: .page) as? String ?? ""
+        }
+        try await ctx.waitUntil("the content script", timeout: 20) { try await mark("dewScopeProbe") == "yes" }
+        ctx.expectEqual(try await mark("eval"), "refused", "the page's policy refuses eval")
+        var answer = "null"
+        try await ctx.waitUntil("the worker's answer", timeout: 30, poll: 0.25) {
+          if answer == "null" {
+            _ = try await webView.evaluateJavaScript("delete document.documentElement.dataset.dewMainWorld; window.postMessage({ dewMainWorldAsk: true }, '*'); 0",
+                                                     in: nil, contentWorld: .page)
+          }
+          answer = try await mark("dewMainWorld")
+          return !answer.isEmpty && answer != "null"
+        }
+        ctx.log("page-world script under a strict policy: \(answer)")
+        ctx.expectEqual(answer, #"[null,"function ran",null,"function ran"]"#,
+                        "the files and the function ran in the top frame and the subframe, and the file that ends in a promise answered nothing")
+      }
+
       s.test("tab calls on a WebKit page's stand-in act on the page: navigate, back, reload, front, mute, duplicate, a refused discard, and remove; the tab is complete, and follows the page's History API address for tabs.get and a script",
              timeout: 180, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

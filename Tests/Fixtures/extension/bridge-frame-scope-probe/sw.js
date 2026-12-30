@@ -3,6 +3,23 @@ let frame = null;
 const ran = () => { top.postMessage({ dewScopeRanIn: location.origin }, '*'); return location.origin; };
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m && m.frame) { frame = { tabId: sender.tab.id, frameId: sender.frameId }; return; }
+  if (m && m.mainWorld) {
+    // Null until this tab's subframe has spoken.
+    if (!frame || frame.tabId !== sender.tab.id) { reply(null); return; }
+    (async () => {
+      const out = [];
+      for (const frameId of [0, frame.frameId]) {
+        const target = { tabId: frame.tabId, frameIds: [frameId] };
+        await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['main-world.js'] });
+        const [p] = await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['main-world-promise.js'] });
+        out.push(p.result ?? null);
+        const [r] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: (name) => window.dewMainWorld?.(name), args: ['dew-main-world'] });
+        out.push(r.result ?? null);
+      }
+      return out;
+    })().then(reply, (e) => reply('error: ' + e.message));
+    return true;
+  }
   if (!(m && m.ask)) return;
   (async () => {
     const out = { frameId: frame && frame.frameId };
