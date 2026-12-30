@@ -481,8 +481,8 @@ public final class WebKitCookieFollow {
 
   /// The app quits or the account's profiles close: one last check of the sites loaded this run, then WebKit's stores
   /// of their profiles are written to disk (WebKit writes a change a few seconds later, which a quit can cut short). Each
-  /// part gives up at `budget`, so a quit never waits longer on it. It levels this Mac's two stores only: live sync
-  /// sends nothing at quit, and the next launch's first cookie check finds the level stores.
+  /// part gives up at `budget`, so a quit never waits longer on it. It levels this Mac's two stores only: cookie sync's
+  /// last check comes after it (`LiveSyncService.cookiesAtQuit`), and sends what it leveled.
   public func finish(within budget: Duration = .milliseconds(1500)) async {
     await CookieTurns.run(within: budget) { [weak self] in await self?.checkAll() }
     if let routing = runtime.engine.routing, routing.webKit != nil {

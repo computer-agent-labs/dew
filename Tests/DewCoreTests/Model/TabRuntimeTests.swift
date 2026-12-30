@@ -1,3 +1,4 @@
+import GRDB
 import Observation
 import XCTest
 @testable import DewCore
@@ -3547,6 +3548,38 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(runtime.browser(for: tabs[2]))
     XCTAssertEqual(runtime.lastClosedWindowRelease.kept, [.keepLoaded: 1])
     XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty, "done: a kept page isn't looked at again")
+  }
+
+  /// The quit silences every page playing sound, in the engine; quiet pages aren't touched, and none comes back muted
+  /// from the saved session.
+  func testTheQuitMutesPlayingPagesAndTheSavedSessionComesBackUnmuted() async throws {
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    let music = openTab("https://music.test/audio"), quiet = openTab("https://quiet.test/")
+    for _ in 0..<50 where !music.liveState.isPlayingAudio { await nextTurn() }
+    XCTAssertTrue(music.liveState.isPlayingAudio)
+    store.flushSynchronously()
+    await store.waitForWrites()
+    let database: AppDatabase = db
+    let rows = { try await database.writer.read { try Row.fetchAll($0, sql: "SELECT * FROM tab ORDER BY id").map(\.description) } }
+    let before = try await rows()
+
+    runtime.muteForQuit()
+    XCTAssertTrue(mock(music).state.isMuted, "the playing page, muted in the engine")
+    XCTAssertFalse(mock(quiet).state.isMuted)
+    store.flushSynchronously()
+    await store.waitForWrites()
+
+    let after = try await rows()
+    XCTAssertEqual(after, before, "the saved pages, as before")
+    let loaded = try SessionStore.loadLibrary(from: db)
+    let nextActions = BrowserActions(library: loaded, preferences: actions.preferences, effects: RecordingEffects())
+    let next = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: loaded, actions: nextActions,
+                          preferences: actions.preferences, history: HistoryStore(database: db))
+    let again = try XCTUnwrap(loaded.allTabs.first { $0.id == music.id })
+    XCTAssertFalse(again.liveState.isMuted)
+    next.ensureBrowser(for: again)
+    XCTAssertEqual(next.browser(for: again)?.state.isMuted, false, "the next launch plays it")
   }
 
   func testClosedWindowKeepsWhatTheUserSeesOrWouldLoseNotItsSound() async {

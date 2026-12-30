@@ -231,7 +231,7 @@ The account has one set per profile and site, whichever engine it came from. Not
 on a Mac by sync.
 
 - **Up.** Each cookie check (one as the checks start, after a launch's first sync or when Cookies sync turns on, then
-  one every 5 minutes; none at quit) reads Chromium's store, and WebKit's while the WebKit engine runs (below). A site WebKit's
+  one every 5 minutes, and one at quit) reads Chromium's store, and WebKit's while the WebKit engine runs (below). A site WebKit's
   store has had keeps a mark (`LiveCookieJars`, local only): a hash of each cookie of
   each engine's set as last read or written, and the engine whose set is this Mac's (the lead). Each hash is an HMAC
   of the whole cookie (name, domain, path, value, expiry and attributes) with a random key of this Mac's
@@ -249,10 +249,22 @@ on a Mac by sync.
   sign-in does. Hashes, not a comparison with the account's set: WebKit never reads back exactly what was written (no
   "unspecified" SameSite, no priority), so two stores of one site would otherwise each look changed against the other's
   set, and go up in turn forever.
-- **A change just before a quit.** Nothing reads the cookies at quit: a sign-out, or a sign-in, followed by a quit
-  before the next 5-minute check reaches the other Macs only after Dew is next opened on that Mac, at its first check,
-  in either engine (WebKit's store is opened for it when it may hold something unsent: below). The same after a crash
-  or a force quit.
+- **A change just before a quit.** The quit reads the cookies once more (`LiveSyncService.cookiesAtQuit`), after the
+  follow's last check (below), so a sign-out it copied between the engines counts, and before the engine shuts down.
+  What changed goes up then, before the engine shuts down, so nothing of it runs once the engine is gone; no other
+  cookie check starts or notes anything from then on. The read and the upload have 1 s in all
+  (`AppDelegate.quitCookieLimit`); at the limit the one under way is canceled, and quitting never waits longer. A read
+  cut off notes nothing. An upload cut off, or with no connection, leaves the changes pending, each with the time it was
+  made, saved with the quit's last state: the next launch's first sync sends them. A set the server took before the
+  cut-off comes back refused as based on an older set, and so does one over another Mac's newer change, which stays:
+  neither goes in twice nor wins over a later change. The quit's read takes WebKit's store only if this run opened it
+  (a WebKit page): it never starts WebKit for this. It doesn't run with Cookies sync off, while sync waits (a join, the
+  account's key, a reset, an update), before the launch's first sync, or at an update's restart, whose next launch
+  sends the change a moment later. Its sync sends and takes in, and applies nothing to the engine or the windows: the
+  other Macs' cookies, pages and settings it takes in are applied at the next launch (their history visits and history
+  clears go into this Mac's history, as at any sync). A crash or a force quit has no quit check: a change after the last check goes up at the
+  next launch's first check, in either engine (WebKit's store is opened for it when it may hold something unsent:
+  below).
 - **Where marks are kept** (`LiveCookieMarks`, the one type that reads and writes them): the account's settings
   (`AccountCookieMarks`), the marks, whether a read kept them and the key in one setting, written whole, beside the
   marks that keep a site's two stores level (below). They describe this Mac's stores, not the account's rows, so they
@@ -425,7 +437,7 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
 - **When.** Before a page's request, as above; every 5 minutes for the sites loaded this run; before live sync reads
   the stores; and at quit (or an account switch), bounded at 1.5 s, followed by a write of WebKit's stores to disk
   (WebKit's private `_flushCookiesToDiskWithCompletionHandler:`, bounded at 1 s, skipped where WebKit lacks it).
-  The check at quit levels the two stores on this Mac only: nothing goes up to the account at quit (live sync, above).
+  The check at quit levels the two stores on this Mac; live sync's quit check after it sends what it leveled (above).
   A joined site's load in one engine checks it when the other may have changed it since: a page of the site committed
   there (a tab, or Dew's own Google sign-in window), or Dew wrote its cookies there from outside a page (another Mac's
   set from live sync, an import: `RoutingEngine.onCookiesWritten`); for WebKit also a change its store reported while a

@@ -320,6 +320,33 @@ final class LiveSyncWebKitCookiesTests: XCTestCase {
     XCTAssertFalse(a.cookieNote?.isSet(.shared) ?? true, "read again with nothing unsent: cleared")
   }
 
+  /// A WebKit page signs out just before the quit: the quit's check reads WebKit's store, open this run, and the
+  /// sign-out reaches the other Mac then. A store not open (a run with no WebKit page) the quit's check leaves shut,
+  /// even with its note set: the next launch's first check opens it.
+  func testAtQuitAWebKitSignOutGoesUpAndAStoreThisRunNeverOpenedStaysShut() async throws {
+    try await signedInInWebKit()
+    a.clock += 20
+    aWebKit.cookies[.shared] = [:]
+    a.live.quitSleep = QuitLimit().sleep
+    let sending = await a.live.cookiesAtQuit(within: .seconds(1))
+    try await XCTUnwrap(sending).value
+    XCTAssertNil(sent("shop.example", "session"), "the sign-out went up at the quit")
+    b.clock = a.clock + 20
+    try await b.round()
+    XCTAssertNil(b.cookieStore.value("session"), "the other Mac is signed out")
+
+    // As in a run that never opened it (here the same run, whose quit stopped the periodic checks).
+    aWebKit.set("session", "a-again", domain: ".shop.example")
+    aWebKit.closed = true
+    a.clock += 20
+    a.cookieNote?.note(.shared)
+    a.live.quitSleep = QuitLimit().sleep
+    let unopened = await a.live.cookiesAtQuit(within: .seconds(1))
+    XCTAssertNil(unopened, "nothing read to send")
+    XCTAssertTrue(aWebKit.closed, "not opened at the quit")
+    XCTAssertNil(sent("shop.example", "session"))
+  }
+
   /// With no note, a launch's checks never open WebKit's store: no engine, no process.
   func testWithNoNoteTheChecksNeverOpenWebKitsStore() async throws {
     try await signedInInWebKit()

@@ -1195,7 +1195,7 @@ public final class LiveSyncService: LiveSyncTap {
       syncTask = task
       await task.value
       syncTask = nil
-    } while runAgain && isActive
+    } while runAgain && isActive && !quitTimeUp
     // What went up or failed picks the poll's wait again.
     repickPoll()
   }
@@ -1282,7 +1282,7 @@ public final class LiveSyncService: LiveSyncTap {
         // The doorbell stopped sync while this round's last request was on its way: the reason stays.
         keepPauseReason()
         // Whether encryption is on or offered: once a launch after catching up, then once a day.
-        if caughtUp, encryptionAsked.map({ now().timeIntervalSince($0) >= 86_400 }) ?? true {
+        if caughtUp, !quitting, encryptionAsked.map({ now().timeIntervalSince($0) >= 86_400 }) ?? true {
           encryptionAsked = now()
           await refreshEncryption()
         }
@@ -1308,6 +1308,9 @@ public final class LiveSyncService: LiveSyncTap {
       // Mac's clock, and nothing else is read.
       keyRequests.tick(account: accountID.uuidString, key: sealsRecords ? historyKey : nil)
     }
+    // The app quits (`cookiesAtQuit`): what went up is all. The other Macs' changes it took in are applied at the next
+    // launch, not into an engine shutting down.
+    guard !quitting else { writeState(); return }
     if same() { await applyUnapplied() }
     if same() {
       noteExtensionsJoined()
@@ -1710,7 +1713,7 @@ public final class LiveSyncService: LiveSyncTap {
     if caughtUp { carryCookiesIfDue() }
     // The server's rows are in: favorites and remaps under their keys from before move now, from them, and go up next.
     // They're applied first, while a delete of Junk drawer's workspace still leaves the pages this Mac moved into it.
-    if caughtUp, !movesReady {
+    if caughtUp, !movesReady, !quitting {
       await applyUnapplied()
       guard same() else { return }
       movesReady = true
@@ -3309,9 +3312,9 @@ public final class LiveSyncService: LiveSyncTap {
   /// Runs before each cookie check reads the stores: the app levels the sites whose cookies follow them between engines.
   @ObservationIgnored public var beforeCookieCheck: (@MainActor () async -> Void)?
 
-  /// The cookies are read as the checks start (after a launch's first sync, or when Cookies sync turns on) and every
-  /// `cookieInterval` (`checkCookies`): what changed is pending. Nothing reads them at quit, so a change made after the
-  /// last check goes up at the next launch's first check.
+  /// The cookies are read as the checks start (after a launch's first sync, or when Cookies sync turns on), every
+  /// `cookieInterval` (`checkCookies`), and once more at quit (`cookiesAtQuit`): what changed is pending. A change the
+  /// quit's check couldn't send in time goes up at the next launch's first sync.
   private func startCookieChecks() {
     cookieTask?.cancel()
     cookieTask = nil
@@ -3322,6 +3325,75 @@ public final class LiveSyncService: LiveSyncTap {
         await self?.checkCookies()
         do { try await Task.sleep(for: interval) } catch { return }
       }
+    }
+  }
+
+  /// The app is quitting (`cookiesAtQuit`): a sync sends and takes in, and applies nothing to the engine or the windows
+  /// (other Macs' history visits and clears still go into the history, as `take` writes them); no cookie check but the
+  /// quit's own starts or notes anything.
+  @ObservationIgnored private var quitting = false
+  /// The quit's cookie check, under way or done (tests drain it).
+  @ObservationIgnored private(set) var quitCheck: Task<Void, Never>?
+  /// The quit's time for its cookies ran out: the sync under way is canceled, and none follows.
+  @ObservationIgnored private var quitTimeUp = false
+  /// Sleeps out the quit's time for its cookies (tests end it when they choose).
+  @ObservationIgnored public var quitSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+
+  /// The app quits: one more cookie check, and what it finds sent, so a sign-out just before the quit reaches the other
+  /// Macs now, not at this Mac's next launch. Only while the checks run (signed in, Cookies sync on, the launch's first
+  /// sync done) and sync isn't waiting (a join, the account's key, an update, a reset). Returns once the stores are read,
+  /// with the upload, which the app waits for before the engine shuts down; nil when there's nothing to send. The read
+  /// and the upload have `limit` in all: at the limit the one under way is canceled. A read canceled notes nothing; an
+  /// upload canceled leaves what it was sending pending, with the time each change was made, saved with the quit's last
+  /// state, and the next launch's first sync sends it: a set the server took meanwhile comes back refused as based on an
+  /// older one, and so does one over another Mac's newer change, which stays.
+  public func cookiesAtQuit(within limit: Duration) async -> Task<Void, Never>? {
+    guard isActive, !isStopped, !updateRequired, syncsCookies, cookies != nil, initialSyncDone, account.token != nil, let ledger,
+          ledger.state.epoch != nil, !ledger.state.joining, !ledger.state.baseUnread, ledger.state.afterReset == nil, !needsHistoryKey,
+          !awaitsJoinAnswer else { return nil }
+    quitting = true
+    cookieTask?.cancel()
+    cookieTask = nil
+    let timeUp = Task { @MainActor [quitSleep] in await quitSleep(limit) }
+    let check = Task { @MainActor [weak self] () -> Void in await self?.checkCookies(atQuit: true) }
+    quitCheck = check
+    guard await Self.first(check, before: timeUp) else {
+      QuitMarks.mark("quit.cookieCheckCut")
+      check.cancel()
+      quitTimeUp = true
+      return nil
+    }
+    let cookiesPrefix = LiveSyncRecords.cookies + "/"
+    guard isActive, self.ledger === ledger, ledger.state.pending.keys.contains(where: { $0.hasPrefix(cookiesPrefix) }) else {
+      timeUp.cancel()
+      return nil
+    }
+    let upload = Task { @MainActor [weak self] in
+      await self?.syncNow()
+      // A sync already under way sends it in another pass.
+      await self?.waitUntilSettled()
+    }
+    return Task { @MainActor [weak self] in
+      guard await Self.first(upload, before: timeUp) else {
+        QuitMarks.mark("quit.cookieUploadCut")
+        self?.quitTimeUp = true
+        self?.runAgain = false
+        self?.syncTask?.cancel()
+        return
+      }
+      QuitMarks.mark("quit.cookieUploadEnd")
+      timeUp.cancel()
+    }
+  }
+
+  /// Whether `work` ended before `timeUp` did (which ends it waiting, not `work`).
+  private static func first(_ work: Task<Void, Never>, before timeUp: Task<Void, Never>) async -> Bool {
+    final class Once { var resumed = false }
+    let once = Once()
+    return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+      @MainActor func end(_ inTime: Bool) { if !once.resumed { once.resumed = true; done.resume(returning: inTime) } }
+      Task { @MainActor in await work.value; end(true) }
+      Task { @MainActor in await timeUp.value; end(false) }
     }
   }
 
@@ -3339,8 +3411,11 @@ public final class LiveSyncService: LiveSyncTap {
     guard !keys.isEmpty else { return }
     clears += 1
     for k in keys { clearedHere[k] = clears }
-    if syncsCookies { Task { [weak self] in await self?.checkCookies() } }
+    if syncsCookies { clearCheck = Task { [weak self] in await self?.checkCookies() } }
   }
+
+  /// The check the last clear started (tests drain it).
+  @ObservationIgnored private(set) var clearCheck: Task<Void, Never>?
 
   /// The profile part (`LiveCookies.profileKey`) of a cookie record key (`cookies/<profile>/<site>`).
   private static func cookieProfileKey(_ k: String) -> String? {
@@ -3367,11 +3442,14 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
-  /// Reads the cookies and notes how they differ from the server's.
-  public func checkCookies() async {
-    guard isActive, syncsCookies, cookies != nil, ledger?.state.baseUnread == false else { return }
+  /// Reads the cookies and notes how they differ from the server's. `atQuit` (`cookiesAtQuit`): the follow has just
+  /// leveled its sites, and WebKit's store is read only if this run opened it. Canceled, it notes nothing. Once the quit's
+  /// check has begun, no other starts or notes anything (`quitting`): one under way, a clear's say, may read an engine
+  /// shutting down, which looks like every site signed out; the quit's own read notes the clear (`markCleared`).
+  public func checkCookies(atQuit: Bool = false) async {
+    guard isActive, syncsCookies, cookies != nil, ledger?.state.baseUnread == false, !quitting || atQuit else { return }
     // Each site whose cookies follow it into WebKit is level in both stores first (`WebKitCookieFollow`).
-    await beforeCookieCheck?()
+    if !atQuit { await beforeCookieCheck?() }
     guard isActive, syncsCookies, let cookies, let ledger, !ledger.state.baseUnread else { return }
     let seen = ledger.state.base
     // Another Mac's sets written after the check begins: left out, applied by its end or not, as the read may be from
@@ -3391,7 +3469,7 @@ public final class LiveSyncService: LiveSyncTap {
     // in in the account has no mark and nothing in Chromium (a whole sign-out there, which could be WebKit's set). So a
     // sign-out in WebKit just before a quit goes up at the next launch's first check, without waiting for a WebKit page.
     // At most once a run (WebKit's store is open after it); other launches never make the WebKit engine.
-    if !read.unread.isEmpty {
+    if !read.unread.isEmpty, !atQuit {
       var opening = Set(library.profiles.filter { cookies.note?.isSet($0.engineProfile) == true }.map(LiveCookies.profileKey)).intersection(read.unread)
       for (k, _) in ledger.state.base {
         guard let key = LiveRecordKey(string: k), k.hasPrefix(LiveSyncRecords.cookies + "/"), read.records[key] == nil, !read.held.contains(key),
@@ -3407,7 +3485,8 @@ public final class LiveSyncService: LiveSyncTap {
     let applyingAtRead = cookieApplying
     // The person cleared website data during this read: it may be from before the clear, and would take back the empty
     // sets the clear's own check notes (that check, which follows every clear, reads it whole).
-    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
+    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore, !Task.isCancelled,
+          !quitting || atQuit else { return }
     // A site the server has cookies for and this Mac has none: an empty set, unless the profile itself is unreadable
     // or waiting to be applied from the account (`isAwayProfile`).
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
@@ -3454,7 +3533,8 @@ public final class LiveSyncService: LiveSyncTap {
       let engines = await flush.value
       if !engines.isEmpty { notOnDisk[profileKey] = engines }
     }
-    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
+    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore, !Task.isCancelled,
+          !quitting || atQuit else { return }
     // Another Mac's sets written or applied while the check flushed and worked out its sets: left out too.
     let applyingNow = applying.union(cookieApplying).union(cookieWrittenAt.filter { $0.value > writesBefore }.keys)
     let leftOut = { (k: String) in

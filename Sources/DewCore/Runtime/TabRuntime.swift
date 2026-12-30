@@ -581,6 +581,12 @@ public final class TabRuntime {
   public var tabIDsWithBrowsers: [UUID] { Array(browsers.keys) }
   /// The popups' and Peeks' pages (no tab of their own).
   var popupBrowsers: [any BrowserHandle] { Array(popupHandles.values) }
+  /// The quit: every page playing sound goes quiet (pages, pop-ups, pages on their way out), in either engine. A page's
+  /// mute is never saved, so none comes back muted at the next launch.
+  public func muteForQuit() {
+    for handle in Array(browsers.values) + popupHandles.values + retiringBrowsers.values
+    where handle.state.isAudible && !handle.state.isMuted { handle.setAudioMuted(true) }
+  }
   /// A tab's browser by its id.
   public func browser(forTabID id: UUID) -> (any BrowserHandle)? { browsers[id] }
   /// Every live page: the tabs', and the pop-ups' and Peeks'.

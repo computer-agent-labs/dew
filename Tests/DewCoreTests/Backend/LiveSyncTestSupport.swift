@@ -816,9 +816,12 @@ final class FakeCookieStore: LiveCookieStore {
   var closed = false
   /// Run at each read, before it answers (something that happens while a check reads).
   var duringRead: (() -> Void)?
+  /// Awaited at each read before it reads the store (a read held up until the test lets it go).
+  var beforeRead: (() async -> Void)?
 
   func allCookies(profile: ProfileKind) async -> [CookieRecord] {
     closed = false
+    await beforeRead?()
     duringRead?()
     return (cookies[profile] ?? [:]).values.filter { !$0.isExpired(at: Date()) }.sorted { $0.name < $1.name }
   }
@@ -1107,4 +1110,94 @@ extension XCTestCase {
 func untilDone(_ done: () -> Bool, _ what: String = "", file: StaticString = #filePath, line: UInt = #line) async {
   for _ in 0..<100_000 where !done() { await Task.yield() }
   if !done() { XCTFail("never: \(what)", file: file, line: line) }
+}
+
+/// The quit's time for its cookies (`LiveSyncService.quitSleep`): it runs out when the test says, or when canceled.
+@MainActor
+final class QuitLimit {
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private var over = false
+
+  func sleep(_: Duration) async {
+    await withTaskCancellationHandler {
+      await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+        if over { c.resume() } else { waiting.append(c) }
+      }
+    } onCancel: {
+      Task { @MainActor in self.end() }
+    }
+  }
+
+  func end() {
+    over = true
+    let ended = waiting
+    waiting = []
+    for c in ended { c.resume() }
+  }
+}
+
+/// Something a fake reaches, awaited by the test (`wait`) without a timer.
+@MainActor
+final class Reached {
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private(set) var reached = false
+
+  func mark() {
+    reached = true
+    let resumed = waiting
+    waiting = []
+    for c in resumed { c.resume() }
+  }
+
+  func wait() async {
+    guard !reached else { return }
+    await withCheckedContinuation { waiting.append($0) }
+  }
+}
+
+/// Holds whatever passes until the test opens it, cancellation or not (a store's read held mid-way).
+@MainActor
+final class Gate {
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private var isOpen = false
+  /// Something is held at the gate.
+  let reached = Reached()
+
+  func pass() async {
+    reached.mark()
+    guard !isOpen else { return }
+    await withCheckedContinuation { waiting.append($0) }
+  }
+
+  func open() {
+    isOpen = true
+    let held = waiting
+    waiting = []
+    for c in held { c.resume() }
+  }
+
+  /// The next read of `store` is held here; later ones aren't.
+  func holdNextRead(of store: FakeCookieStore) {
+    store.beforeRead = { [weak store] in
+      store?.beforeRead = nil
+      await self.pass()
+    }
+  }
+}
+
+/// Whether `task` ends while the main actor gives everything else queued its turn, up to `turns` times: work that must
+/// end makes the test fail, not hang, when it doesn't. No timer.
+@MainActor
+func ends(_ task: Task<Void, Never>, turns: Int = 100_000) async -> Bool {
+  var done = false
+  Task { @MainActor in
+    await task.value
+    done = true
+  }
+  var left = turns
+  while !done, left > 0 {
+    await Task.yield()
+    left -= 1
+  }
+  return done
 }

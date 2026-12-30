@@ -45,6 +45,9 @@
 #                   page's cookie goes up, and another's sign-out there just before the quit), then
 #                   sync-webkit-cookies-relaunched (no WebKit page yet: the first cookie check opens WebKit's store and
 #                   sends the sign-out)
+#                   sync-cookies-at-quit = two launches on one profile: sync-cookies-at-quit-seed (a WebKit page and a
+#                   Chromium page sign out just before a real quit), then sync-cookies-at-quit-check (both sign-outs
+#                   reached the mock at the quit, before the second launch began)
 #                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
 #                   microphone Never kept in a separate-cookies workspace's profile only), then media-merge-verify
 #                   (that workspace's page shown: the Never is the site's row)
@@ -235,6 +238,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASES=("security-warning-lookalike-seed:1" "lookalike-hint-check:0")
       PHASE_EXTRA=(lookalike-hint-check "--host-resolver-rules='x,MAP google.com 127.0.0.1,MAP google.com.dew-warm-up.net 127.0.0.1,MAP goolge.com 127.0.0.1,MAP login-google.com 127.0.0.1,y'") ;;
     sync-webkit-cookies-relaunch) PHASES=("sync-webkit-cookies-seed:1" "sync-webkit-cookies-relaunched:0") ;;   # DewSyncSuites
+    sync-cookies-at-quit) PHASES=("sync-cookies-at-quit-seed:1" "sync-cookies-at-quit-check:0") ;;   # DewSyncSuites
     app-icon-relaunch) PHASES=("app-icon-pick:1" "app-icon-kept:0") ;;   # AppIconE2ESuites
     app-icon-relaunch-accounts)   # the same with account data, as for its users
       PHASES=("app-icon-pick:1" "app-icon-kept:0")

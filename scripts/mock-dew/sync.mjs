@@ -1,7 +1,8 @@
 // Mock Dew sync: live sync's records. See index.mjs.
 //
 // Test controls (under /mock-api):
-//   GET  /__mock/records?email=E       live sync's records: {epoch, seq, pushes, records: [row…]}
+//   GET  /__mock/records?email=E       live sync's records: {epoch, seq, pushes, records: [row…]}, each row with when the
+//                                      mock last wrote it (`writtenAt`, ms; only here, not in the app's pages)
 //   POST /__mock/records               {email, deviceId?, changes, format?}: push as another Mac would, on the account's
 //                                      format unless `format` is given (→ the push's answer)
 //                                      Or {email, preset: "baseline"|"large"|"heavy", options?} or {email, dump}: a Mac
@@ -160,7 +161,7 @@ export function createSyncRoutes(ctx) {
       .sort((a, b) => b.seenAt - a.seenAt).map((d) => ({lastSynced: d.seenAt}));
     return {on, sealed: l.sealed === true, offer: stage !== 'manual', nudge: stage === 'nudge' && !on && olderMacs.length === 0, olderMacs};
   };
-  const rowView = (row) => ({...row, deleted: row.deletedAt !== undefined});
+  const rowView = ({writtenAt, ...row}) => ({...row, deleted: row.deletedAt !== undefined});
 
   // Returns 'stale' for a cookie set based on an older one than the mock's.
   function liveMerge(user, device, change) {
@@ -177,7 +178,7 @@ export function createSyncRoutes(ctx) {
         times = {...times, ...Object.fromEntries(left.map((f) => [f, newest]))};
       }
       l.seq += 1;
-      const next = {collection: change.collection, id: change.id, seq: l.seq, device, fields, times};
+      const next = {collection: change.collection, id: change.id, seq: l.seq, device, fields, times, writtenAt: Date.now()};
       if (deletedAt !== undefined) next.deletedAt = deletedAt;
       l.rows.set(key, next);
     };
@@ -499,7 +500,7 @@ export function createSyncRoutes(ctx) {
       if (!user) return sendJSON(res, 404, {error: 'no such user'});
       if (m === 'GET') {
         const l = live(user);
-        return sendJSON(res, 200, {epoch: l.epoch, seq: l.seq, format: l.format || 0, pushes: l.pushes, records: [...l.rows.values()].sort((a, b) => a.seq - b.seq).map(rowView)});
+        return sendJSON(res, 200, {epoch: l.epoch, seq: l.seq, format: l.format || 0, pushes: l.pushes, records: [...l.rows.values()].sort((a, b) => a.seq - b.seq).map((row) => ({...rowView(row), writtenAt: row.writtenAt}))});
       }
       if (m === 'POST') {
         const b = body();

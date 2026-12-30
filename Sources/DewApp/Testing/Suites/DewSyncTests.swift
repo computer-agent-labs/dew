@@ -1225,6 +1225,75 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expectEqual(try await t.sentTime(), afterSignOut, "read with a WebKit page loaded: nothing changed, nothing goes up")
       }
     },
+    // Two launches on one profile: `scripts/run-e2e.sh sync-cookies-at-quit`. The first ends in a real quit.
+    E2ESuite("sync-cookies-at-quit-seed", explicitOnly: true) { s in
+      s.summary = "Sign-outs just before a quit, launch 1 (mock server): a WebKit page and a Chromium page each sign out of their site, with no cookie check after, and Dew quits for real (its quit's last cookie check sends them)"
+      s.test("a WebKit page and a Chromium page sign out just before the quit", timeout: 180,
+             requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let t = try await WebKitCookieSync(ctx, email: DewSyncSuites.atQuitEmail, phase: .seed)
+        let value = "v\(Int.random(in: 100_000...999_999))"
+        let week = "604800"
+        let (_, webKit) = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/cookie/set",
+                                                               query: ["name": DewSyncSuites.atQuitWebKitCookie, "value": value, "maxAge": week])
+        ctx.expectEqual(webKit.pageEngine, .webkit, "the fixture site opens in a WebKit page")
+        // The fixtures' other port on `localhost`: another site to cookies (127.0.0.1's ports are all one), in Chromium.
+        let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
+        var other = try ctx.unwrap(URLComponents(url: fixtures.url("/cookie/set", ["name": DewSyncSuites.atQuitChromiumCookie, "value": value,
+                                                                                    "maxAge": week], alt: true),
+                                                 resolvingAgainstBaseURL: false), "the other site's address")
+        other.host = "localhost"
+        let otherURL = try ctx.unwrap(other.url, "the other site's address")
+        let tree = try await ctx.workspace(t.d, "Cookies at quit", tree: [("page", [])], urls: [otherURL])
+        try await ctx.clickRow(t.d, t.w, tree["page"])
+        let chromium = try await ctx.readyBrowser(t.d, t.w, tree["page"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(chromium.pageEngine, .chromium, "the other site opens in a Chromium page")
+        let otherSite = try ctx.unwrap(WebsiteDataCatalog.site(ofCookieDomain: "localhost"), "the other site")
+        ctx.expect(otherSite != t.key.id.split(separator: "/").last.map(String.init), "two sites to cookies")
+        try await ctx.waitUntil("the other site's cookie is in Chromium", timeout: 10) {
+          (await t.app.engine.allCookies(profile: .shared, in: .chromium) ?? []).contains { $0.name == DewSyncSuites.atQuitChromiumCookie }
+        }
+        await t.live.checkCookies()
+        try await t.round()
+        ctx.expectEqual(try await t.sentValue(DewSyncSuites.atQuitWebKitCookie), value, "the account is signed in to the WebKit page's site")
+        ctx.expectEqual(try await t.sentValue(DewSyncSuites.atQuitChromiumCookie, site: otherSite), value,
+                        "and to the Chromium page's")
+        // Both sign out, just before the quit: no cookie check after it.
+        _ = try await WebKitRoutingE2ESuites.js(webKit, "document.cookie = '\(DewSyncSuites.atQuitWebKitCookie)=x; path=/; max-age=0'; true")
+        _ = try await WebKitRoutingE2ESuites.js(chromium, "document.cookie = '\(DewSyncSuites.atQuitChromiumCookie)=x; path=/; max-age=0'; true")
+        try await ctx.waitUntil("both stores signed out", timeout: 10) {
+          let w = (await t.app.engine.allCookies(profile: .shared, in: .webkit) ?? []).contains { $0.name == DewSyncSuites.atQuitWebKitCookie }
+          let c = (await t.app.engine.allCookies(profile: .shared, in: .chromium) ?? []).contains { $0.name == DewSyncSuites.atQuitChromiumCookie }
+          return !w && !c
+        }
+        ctx.expectEqual(try await t.sentValue(DewSyncSuites.atQuitWebKitCookie), value, "not sent before the quit")
+        ctx.expectEqual(try await t.sentValue(DewSyncSuites.atQuitChromiumCookie, site: otherSite), value, "not sent before the quit")
+        try ctx.persistExpected(["sync-at-quit-other-site": otherSite])
+        // The app's own quit (`applicationShouldTerminate`), as ⌘Q's, without needing the app in front.
+        ctx.runner.requestRealQuit(.terminate)
+      }
+    },
+    E2ESuite("sync-cookies-at-quit-check", explicitOnly: true) { s in
+      s.summary = "Sign-outs just before a quit, launch 2 (mock server): launch 1's two sign-outs reached the account at its quit, before this launch began"
+      s.test("the sign-outs made just before the quit reached the account at the quit", timeout: 120,
+             requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let saved = ctx.persistedExpected()
+        let otherSite = try ctx.unwrap(saved["sync-at-quit-other-site"], "launch 1's other site (did sync-cookies-at-quit-seed run on this profile?)")
+        let started = try ctx.unwrap(E2EProcess.startTime(), "this launch's start") * 1000
+        // Read before anything of this launch's: its own first sync would send them too.
+        let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(DewSyncSuites.atQuitEmail)")["records"].array ?? []
+        let t = try await WebKitCookieSync(ctx, email: DewSyncSuites.atQuitEmail, phase: .relaunched)
+        for (site, name) in [(t.key.id.split(separator: "/").last.map(String.init) ?? "", DewSyncSuites.atQuitWebKitCookie),
+                             (otherSite, DewSyncSuites.atQuitChromiumCookie)] {
+          let id = LiveCookies.key(profileKey: "personal", site: site).id
+          let row = try ctx.unwrap(records.first { $0["collection"].string == LiveSyncRecords.cookies && $0["id"].string == id }, "the account's set of \(site)")
+          let names = (row["fields"][LiveCookies.field].array ?? []).compactMap { $0["name"].string }
+          ctx.expect(!names.contains(name), "the sign-out in \(name == DewSyncSuites.atQuitWebKitCookie ? "WebKit" : "Chromium") reached the account")
+          let written = try ctx.unwrap(row["writtenAt"].double, "when the mock wrote it")
+          ctx.expect(written < started, "at the quit, before this launch began",
+                     String(format: "written %.0f ms before this launch", started - written))
+        }
+      }
+    },
     E2ESuite("sync-cookie-signout", explicitOnly: true) { s in
       s.summary = "Signing out with cookie sync on (run-e2e.sh launches it with --account-data): a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account gets none of them through 6 minutes of cookie checks (mock server)"
       s.test("a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account signed in here gets none of them",
@@ -1813,6 +1882,10 @@ final class DewSyncSuites: E2ESuiteProvider {
     }
   }
 
+  /// The `sync-cookies-at-quit` launches' account, and the cookies its WebKit and Chromium pages sign out of.
+  static let atQuitEmail = "sync-at-quit@example.com"
+  static let atQuitWebKitCookie = "t5_webkit_quit_w"
+  static let atQuitChromiumCookie = "t5_webkit_quit_c"
   /// The `sync-webkit-cookies-relaunch` launches' account.
   static let webKitRelaunchEmail = "sync-webkit-relaunch@example.com"
   /// Its two sites signed in in Chromium alone, and each one's cookie.

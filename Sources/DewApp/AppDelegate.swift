@@ -2285,6 +2285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A page brought forward as Chromium closes it doesn't switch the workspace the session saves last
     // (DEW_QUIT_FOCUS_OLD=1: it does, as before).
     if ProcessInfo.processInfo.environment["DEW_QUIT_FOCUS_OLD"] != "1" { appState?.runtime.quitting = true }
+    // No sound once the quit begins, though the engine shuts down after the windows leave the screen and cookies sync.
+    appState?.runtime.muteForQuit()
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
@@ -2350,9 +2352,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let cookieFollow = appState?.runtime.webKitRouting.follow
+    // An update's restart skips the cookies' last check: the new Dew's first sync, a moment later, sends what changed.
+    let liveSync = DewWire.updatingUntil(profile: options.resolvedUserDataDirectory) == nil ? services?.liveSync : nil
     Task { @MainActor [weak self] in
       // The sites whose cookies follow them into WebKit: a last check, and WebKit's stores written to disk (bounded).
       await cookieFollow?.finish()
+      // Then cookie sync's last check, after the follow's (a sign-out it copied between the engines counts), and what it
+      // found sent, within the same limit, both before the engine shuts down: nothing of it runs once the engine is gone,
+      // and from there the quit goes on as it would without it.
+      QuitMarks.mark("quit.cookieCheckStart")
+      let cookiesSent = await liveSync?.cookiesAtQuit(within: Self.quitCookieLimit)
+      QuitMarks.mark("quit.cookieCheckDone")
+      if let cookiesSent {
+        await cookiesSent.value
+        QuitMarks.mark("quit.cookiesSent")
+      }
       QuitMarks.mark("engine.awaitStart")
       await engine.shutdown()
       QuitMarks.mark("engine.awaitDone")
@@ -2400,6 +2414,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
   private var quitKept: QuitKept?
   static let quitDeadline: TimeInterval = 10
+  /// The quit's last cookie check and its upload, in all (`LiveSyncService.cookiesAtQuit`): what doesn't make it goes up
+  /// at the next launch.
+  static let quitCookieLimit: Duration = .seconds(1)
   /// This launch took down an update's restart mark (`startCommandLineControl`).
   private static var updatingMarkCleared = false
   static let quitLog = Logger(subsystem: "com.dewbrowser.macos", category: "quit")
