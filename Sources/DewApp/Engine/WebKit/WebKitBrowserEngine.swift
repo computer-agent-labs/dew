@@ -780,21 +780,24 @@ final class WebKitBrowserEngine: BrowserEngine {
   /// What `observeCookieChanges` was given, and each persistent store's observer (a store keeps its observers weakly),
   /// with the store it watches: a folder store is the same object all run, across account switches; an identifier
   /// store opened again may be a new one, which gets its own.
-  private var cookieChanged: (@MainActor (ProfileKind) -> Void)?
+  private var cookieChanged: (@MainActor (ProfileKind, PageCookieWord?) -> Void)?
   private var cookieObservers: [UUID: (store: WeakStore, relay: CookieChangeRelay)] = [:]
 
-  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) {
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind, PageCookieWord?) -> Void) {
     cookieChanged = changed
     for (id, store) in stores { if let profile = storeProfiles[id] { observe(store, profile: profile) } }
   }
 
   private func observe(_ store: WKWebsiteDataStore, profile: ProfileKind) {
     guard cookieChanged != nil, let id = storeIdentifier(for: profile), cookieObservers[id]?.store.store !== store else { return }
-    let relay = CookieChangeRelay { [weak self] in self?.cookieChanged?(profile) }
+    let relay = CookieChangeRelay { [weak self] in self?.cookieChanged?(profile, nil) }
     if let old = cookieObservers[id], let watched = old.store.store { watched.httpCookieStore.remove(old.relay) }
     cookieObservers[id] = (WeakStore(store: store), relay)
     store.httpCookieStore.add(relay)
   }
+
+  /// A page's word that one of its cookies may have changed (`WebKitPageCookies`).
+  func pageMayHaveChangedCookies(_ word: PageCookieWord, profile: ProfileKind) { cookieChanged?(profile, word) }
 
   func allCookies(profile: ProfileKind) async -> [CookieRecord] {
     guard let store = existingStore(for: profile) else { return [] }
@@ -827,6 +830,30 @@ final class WebKitBrowserEngine: BrowserEngine {
     return await Task.detached(priority: .userInitiated) {
       cookies.filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }.map(CookieRecord.init(httpCookie:))
     }.value
+  }
+
+  /// One read per address, about 1 ms each however many cookies the store has: public API from macOS 27, before it
+  /// WebKit's private `_getCookiesForURL:completionHandler:` (nil where WebKit lacks it). A cookie that several of the
+  /// addresses get comes once for each. Converted off the main thread.
+  func cookies(profile: ProfileKind, for urls: Set<URL>) async -> [CookieRecord]? {
+    guard let store = existingStore(for: profile) else { return nil }
+    await readyCookies(of: store, profile: profile)
+    let cookies = store.httpCookieStore
+    var found: [HTTPCookie] = []
+    for url in urls {
+      if #available(macOS 27.0, *) {
+        found += await cookies.cookies(for: url)
+      } else {
+        let selector = NSSelectorFromString("_getCookiesForURL:completionHandler:")
+        guard cookies.responds(to: selector) else { return nil }
+        found += await withCheckedContinuation { (read: CheckedContinuation<[HTTPCookie], Never>) in
+          let completion: @convention(block) ([HTTPCookie]) -> Void = { read.resume(returning: $0) }
+          _ = cookies.perform(selector, with: url, with: completion)
+        }
+      }
+    }
+    let read = found
+    return await Task.detached(priority: .userInitiated) { read.map(CookieRecord.init(httpCookie:)) }.value
   }
 
   /// Starts readying `profile`'s store for cookies now (`readyCookies(of:profile:)`), for a caller that will read or

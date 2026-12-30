@@ -1634,6 +1634,181 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(chromiumLoads, 1, "the Chromium page loaded once")
       }
 
+      // The other way: a WebKit page's change reaches the site's open Chromium page. macOS 27's store reports each; before
+      // it, the page says it asked for something and Dew looks (`WebKitPageCookies`). Needs no engine patch.
+      s.test("a site's cookies follow it to its open Chromium page: a WebKit page's script cookie, sign-in and sign-out, with no load, reach Chromium's store within seconds",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let routing = try ctx.unwrap(app.runtime.engine.routing, "routing")
+        let site = try ctx.unwrap(try ctx.fixture("/").host.map(SiteMatching.site(of:)), "the fixture's site")
+        let follow = app.runtime.webKitRouting.follow
+        follow.forget(site: site, profile: .shared)
+        ctx.onCleanup { follow.forget(site: site, profile: .shared) }
+        let value = "r\(Int.random(in: 100_000...999_999))"
+        // Another site, in WebKit alone, that keeps changing its cookies: a report of WebKit's names no site.
+        var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/drm/plain.html", ["n": "busy"]), resolvingAgainstBaseURL: false), "url")
+        other.host = "localhost"
+        DRMRouteMatcher.e2eHosts.insert("localhost:\(try ctx.unwrap(other.port, "fixture port"))")
+        let tree = try await ctx.workspace(d, "WebKit reports", tree: [("live", []), ("chromium", []), ("busy", [])],
+                                           urls: [try ctx.fixture("/drm/plain.html", ["n": "report", "r": value]),
+                                                  try ctx.fixture("/tab", ["n": "report-\(value)"]),
+                                                  try ctx.unwrap(other.url, "the busy page")])
+        try await ctx.clickRow(d, w, tree["live"])
+        let k = try await ctx.readyBrowser(d, w, tree["live"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+        let row = PagePreference(host: try ctx.unwrap(try ctx.fixture("/").host(), "fixture host"))
+        row.engine = .chromium
+        app.library.addPagePreference(row)
+        ctx.onCleanup { app.library.removePagePreference(row) }
+        try await ctx.clickRow(d, w, tree["chromium"])
+        let c = try await ctx.readyBrowser(d, w, tree["chromium"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
+        // Loads that change no cookie are no change, whatever they ask for (before macOS 27, where a page's word has Dew
+        // look): the first look at an origin has nothing to compare with, so it's the later loads that count.
+        app.library.removePagePreference(row)  // else the WebKit page's load goes to Chromium
+        var quiet = 0
+        for i in 0..<3 {
+          let url = try ctx.fixture("/theme", ["n": "quiet-\(i)-\(value)"]), before = routing.webKitCookieReports
+          k.load(url)
+          try await ctx.waitUntil("the WebKit page loaded again", timeout: 10) { k.state.documentURL == url && !k.state.isLoading }
+          await ctx.sleep(1.5)
+          if i > 0 { quiet += routing.webKitCookieReports - before }
+        }
+        ctx.expectEqual(quiet, 0, "reports of loads that changed no cookie")
+        app.library.addPagePreference(row)
+        @MainActor func reaches(_ what: String, _ name: String, _ wanted: String?, _ script: String) async throws {
+          await ctx.sleep(1)  // the last change's work ended: this one's is its own
+          let before = follow.reports.count
+          let t0 = ContinuousClock.now
+          _ = try await Self.js(k, script)
+          try await ctx.waitUntil("\(what) reached Chromium's store", timeout: 8) {
+            (await routing.allCookies(profile: .shared, in: .chromium) ?? []).first { $0.name == name }?.value == wanted
+          }
+          let ms = Double((ContinuousClock.now - t0) / .microseconds(1)) / 1000
+          ctx.metric("webkit-follow.report-to-chromium-\(what.replacingOccurrences(of: " ", with: "-"))", ms, unit: "ms")
+          try? await ctx.waitUntil("\(what): the check's report", timeout: 3) { follow.reports.dropFirst(before).contains { $0.kind == .notice } }
+          let kinds = follow.reports.dropFirst(before).map(\.kind)
+          ctx.expect(kinds.contains(.notice) && !kinds.contains(.check), "\(what): brought by the report's check",
+                     kinds.map(\.rawValue).joined(separator: ","))
+          ctx.log("\(what): in Chromium's store after \(String(format: "%.0f", ms)) ms (\(kinds.map(\.rawValue).joined(separator: ",")))")
+        }
+        // Hidden behind the Chromium page, then shown: WebKit answers a store's reads more slowly with its page hidden.
+        // Five changes, as many as a site's checks take at once in a minute (`CookieCheckSpacing`).
+        func signIn(_ v: String) -> String { "fetch('/cookie/set?name=dewsid&value=\(v)&maxAge=600&httpOnly=1'); 1" }
+        try await reaches("hidden script cookie", "dewnote", value, "document.cookie = 'dewnote=\(value); Max-Age=600; Path=/'; 1")
+        try await reaches("hidden sign-in", "dewsid", value, signIn(value))
+        // With the busy site going, this one's checks wait up to 10 s (nothing looks changed): only the look, which must see
+        // HttpOnly cookies, brings the sign-out and the sign-in at once.
+        try await ctx.clickRow(d, w, tree["busy"])
+        let busy = try await ctx.readyBrowser(d, w, tree["busy"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(busy.pageEngine, .webkit, "busy.pageEngine")
+        let (checksBefore, toldBefore) = (follow.reports.count, routing.webKitCookieReports)
+        _ = try await Self.js(busy, """
+          (async () => { for (let i = 0; !window.__stop; i++) {
+            await fetch('/cookie/set?name=busy&value=' + i + '&maxAge=600&httpOnly=1'); await fetch('/api/delay?ms=400') } })(); 1
+          """)
+        await ctx.sleep(6)
+        let (checks, told) = (follow.reports.count - checksBefore, routing.webKitCookieReports - toldBefore)
+        ctx.log("the busy site alone, 6 s: \(told) reports, \(checks) checks")
+        // Before macOS 27 its pages' words name it, and nothing acts on a site open in WebKit alone.
+        let heard = if #available(macOS 27, *) { told >= 6 } else { true }
+        ctx.expect(heard && checks <= 3, "the busy site's reports start few checks of this one", "\(told) reports, \(checks) checks")
+        @MainActor func reachesAtOnce(_ what: String, _ wanted: String?, _ script: String) async throws {
+          let t0 = ContinuousClock.now
+          try await reaches(what, "dewsid", wanted, script)
+          let s = Double((ContinuousClock.now - t0) / .milliseconds(1)) / 1000
+          ctx.expect(s < 4, "\(what): seen by the look, not by a check that waits", String(format: "%.1f s, with 1 to 2 s of settling", s))
+        }
+        try await reachesAtOnce("sign-out beside a busy site", nil, "fetch('/cookie/set?name=dewsid&value=gone&maxAge=0&httpOnly=1'); 1")
+        try await ctx.clickRow(d, w, tree["live"])
+        await ctx.sleep(1)
+        try await reachesAtOnce("shown sign-in beside a busy site", value + "s", signIn(value + "s"))
+        _ = try await Self.js(busy, "window.__stop = true; 1")
+        try await reaches("shown frame's script cookie", "dewframe", value, """
+          (() => { const f = document.createElement('iframe'); f.src = '/tab?n=frame-\(value)';
+            f.onload = () => { f.contentDocument.cookie = 'dewframe=\(value); Max-Age=600; Path=/' }; document.body.append(f) })(); 1
+          """)
+        // The last copy into Chromium comes back as Chromium's own notice (patch 0119), and a check for what no look sees may
+        // still be waiting: two checks at most, and they write nothing.
+        let count = follow.reports.count
+        await ctx.sleep(3)
+        let after = follow.reports.dropFirst(count)
+        ctx.expect(after.count <= 2 && after.allSatisfy { $0.written == 0 }, "the changes stopped: so did the checks",
+                   "\(after.count) more, writing \(after.map(\.written))")
+        let chromiumLoads = try await Self.requestCount(ctx, "/tab", "n=report-\(value)")
+        ctx.expectEqual(chromiumLoads, 1, "the Chromium page loaded once: no load carried the changes")
+      }
+
+      // The page is another site's by the time anything can be looked at.
+      s.test("a site's cookies follow it to its open Chromium page as the WebKit page leaves for another site: a sign-out that redirects there, and one by fetch just before",
+             timeout: 90, requires: web) { ctx in
+        let (k, home, away, value, inChromium) = try await Self.leavingPage(ctx)
+        let gone = "/cookie/set?name=dewsid&value=gone&maxAge=0&httpOnly=1"
+        var to = URLComponents()
+        to.queryItems = [URLQueryItem(name: "to", value: away.absoluteString)]
+        let redirect = "location.href = '\(gone)&\(to.percentEncodedQuery ?? "")'; 1"
+        // Its timing is in by the time it leaves, and the listener's first word waits for its answer.
+        let fetched = "fetch('\(gone)').then(r => r.text()).then(() => setTimeout(() => { location.href = '\(away.absoluteString)' }, 60)); 1"
+        for (what, script) in [("redirected sign-out", redirect), ("sign-out just before", fetched)] {
+          k.load(home)
+          try await ctx.waitUntil("the WebKit page is home", timeout: 10) { k.state.documentURL == home && !k.state.isLoading }
+          _ = try await Self.js(k, "fetch('/cookie/set?name=dewsid&value=\(value)&maxAge=600&httpOnly=1'); 1")
+          try await ctx.waitUntil("the sign-in reached Chromium's store", timeout: 8) { await inChromium() == value }
+          await ctx.sleep(1)
+          let t0 = ContinuousClock.now
+          _ = try await Self.js(k, script)
+          try await ctx.waitUntil("\(what): the page is the other site's", timeout: 8) { k.state.documentURL == away && !k.state.isLoading }
+          try? await ctx.waitUntil("\(what) reached Chromium's store", timeout: 8) { await inChromium() == nil }
+          let ms = Double((ContinuousClock.now - t0) / .microseconds(1)) / 1000, left = await inChromium()
+          ctx.expect(left == nil, "\(what): reached Chromium's store with no load of its site")
+          ctx.metric("webkit-follow.left-to-chromium-\(what.replacingOccurrences(of: " ", with: "-"))", ms, unit: "ms")
+          ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+        }
+      }
+
+      s.test("a site's cookies follow it to its open Chromium page from a WebKit page left early: a sign-in after Back to it, and a sign-out it leaves for while still loading",
+             timeout: 90, requires: web) { ctx in
+        let (k, home, away, value, inChromium) = try await Self.leavingPage(ctx)
+        let signIn = "fetch('/cookie/set?name=dewsid&value=\(value)&maxAge=600&httpOnly=1'); 1"
+        @MainActor func reaches(_ what: String, _ wanted: String?, _ script: String) async throws {
+          let t0 = ContinuousClock.now
+          _ = try await Self.js(k, script)
+          try? await ctx.waitUntil("\(what) reached Chromium's store", timeout: 8) { await inChromium() == wanted }
+          let ms = Double((ContinuousClock.now - t0) / .microseconds(1)) / 1000, has = await inChromium()
+          ctx.expect(has == wanted, "\(what): reached Chromium's store")
+          ctx.metric("webkit-follow.left-early-to-chromium-\(what.replacingOccurrences(of: " ", with: "-"))", ms, unit: "ms")
+        }
+        // The listener's first word waits for its answer as the page goes to the back-forward cache.
+        let kept = try ctx.fixture("/cacheable/drm/plain.html", ["r": value])
+        k.load(kept)
+        try await ctx.waitUntil("the page is there", timeout: 10) { k.state.documentURL == kept && !k.state.isLoading }
+        await ctx.sleep(1)
+        _ = try await Self.js(k, """
+          addEventListener('pageshow', e => { window.__kept = e.persisted });
+          fetch('/api/delay?ms=0').then(r => r.text()).then(() => setTimeout(() => { location.href = '\(away.absoluteString)' }, 60)); 1
+          """)
+        try await ctx.waitUntil("the page is the other site's", timeout: 8) { k.state.documentURL == away && !k.state.isLoading }
+        k.goBack()
+        try await ctx.waitUntil("the page is back", timeout: 8) { k.state.documentURL == kept && !k.state.isLoading }
+        let restored = try await Self.js(k, "window.__kept === true") as? Bool
+        ctx.expectEqual(restored, true, "it came from the back-forward cache")
+        await ctx.sleep(1.5)  // past the looks its loads started
+        try await reaches("sign-in after Back", value, signIn)
+
+        k.load(home)
+        try await ctx.waitUntil("the WebKit page is home", timeout: 10) { k.state.documentURL == home && !k.state.isLoading }
+        let loading = try ctx.fixture("/slow-body", ["ms": "6000", "chunks": "12", "r": value])
+        k.load(loading)
+        try await ctx.waitUntil("the page is loading", timeout: 10) { k.state.documentURL == loading && k.state.isLoading }
+        await ctx.sleep(0.5)
+        var to = URLComponents()
+        to.queryItems = [URLQueryItem(name: "to", value: away.absoluteString)]
+        try await reaches("sign-out while loading", nil,
+                          "location.href = '/cookie/set?name=dewsid&value=gone&maxAge=0&httpOnly=1&ms=800&\(to.percentEncodedQuery ?? "")'; 1")
+        try await ctx.waitUntil("the page is the other site's", timeout: 8) { k.state.documentURL == away }
+        ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+      }
+
       s.test("a site's cookies follow it back to Chromium: a cookie a WebKit page set comes with the Chromium page's first request when the page goes to Chromium",
              timeout: 90, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
@@ -4034,6 +4209,40 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   @MainActor static func requestCount(_ ctx: E2EContext, _ path: String, _ token: String) async throws -> Int {
     let (log, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": path]))
     return ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains(token) == true }.count
+  }
+
+  /// A joined site open in both engines, its WebKit page hidden and free to load other pages: that page, its address, the
+  /// same page on another site, a value of this run's, and the sign-in cookie Chromium has.
+  @MainActor static func leavingPage(_ ctx: E2EContext) async throws
+    -> (any BrowserHandle, home: URL, away: URL, value: String, inChromium: @MainActor () async -> String?) {
+    let (app, d, w) = try await Self.setUp(ctx, on: true)
+    let routing = try ctx.unwrap(app.runtime.engine.routing, "routing")
+    let site = try ctx.unwrap(try ctx.fixture("/").host.map(SiteMatching.site(of:)), "the fixture's site")
+    let follow = app.runtime.webKitRouting.follow
+    follow.forget(site: site, profile: .shared)
+    ctx.onCleanup { follow.forget(site: site, profile: .shared) }
+    let value = "l\(Int.random(in: 100_000...999_999))", home = try ctx.fixture("/drm/plain.html", ["n": "leaves", "r": value])
+    var other = try ctx.unwrap(URLComponents(url: home, resolvingAgainstBaseURL: false), "url")
+    other.host = "localhost"
+    DRMRouteMatcher.e2eHosts.insert("localhost:\(try ctx.unwrap(other.port, "fixture port"))")
+    let away = try ctx.unwrap(other.url, "the other site's page")
+    let tree = try await ctx.workspace(d, "WebKit leaves", tree: [("live", []), ("chromium", [])],
+                                       urls: [home, try ctx.fixture("/tab", ["n": "leaves-\(value)"])])
+    try await ctx.clickRow(d, w, tree["live"])
+    let k = try await ctx.readyBrowser(d, w, tree["live"], fixtureReady: false, timeout: 30)
+    ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+    let row = PagePreference(host: try ctx.unwrap(home.host(), "fixture host"))
+    row.engine = .chromium
+    app.library.addPagePreference(row)
+    ctx.onCleanup { app.library.removePagePreference(row) }
+    try await ctx.clickRow(d, w, tree["chromium"])
+    let c = try await ctx.readyBrowser(d, w, tree["chromium"], fixtureReady: false, timeout: 30)
+    ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
+    app.library.removePagePreference(row)  // else the WebKit page's loads go to Chromium
+    @MainActor func inChromium() async -> String? {
+      (await routing.allCookies(profile: .shared, in: .chromium) ?? []).first { $0.name == "dewsid" }?.value
+    }
+    return (k, home, away, value, inChromium)
   }
 
   @MainActor static func js(_ b: any BrowserHandle, _ expression: String) async throws -> Any? {

@@ -3499,10 +3499,10 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
-  /// Chromium said a cookie of a profile changed (a page's script or request, an extension, a sign-out with no load): a
+  /// An engine said a cookie of a profile changed (a page's script or request, an extension, a sign-out with no load): a
   /// cookie check runs `cookieChangeDelay` after this notice, or `cookieChangeSpacing` after the last check began,
   /// whichever is later, so the change goes up then rather than at the next `cookieInterval`. Notices meanwhile wait for
-  /// that same check, which reads what they changed. Another Mac's set written into Chromium comes back as one too: its
+  /// that same check, which reads what they changed. Another Mac's set written into a store comes back as one too: its
   /// check finds the set the server has, and sends nothing. From the quit's check on (`cookiesAtQuit`), none starts.
   public func cookiesChanged() {
     guard isActive, syncsCookies, cookies != nil, cookieChangeCheck == nil, !quitting else { return }

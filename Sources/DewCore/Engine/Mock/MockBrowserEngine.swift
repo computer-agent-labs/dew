@@ -175,7 +175,7 @@ public final class MockBrowserEngine: BrowserEngine {
       if let set = cookieSetAfterImport?(cookie) { cookieStores[profile, default: [:]][set.key] = set }
       if let afterEachImportedCookie { await afterEachImportedCookie() }
     }
-    if stored > 0, let cookieChanged { Task { @MainActor in cookieChanged(profile) } }
+    if stored > 0, let cookieChanged { Task { @MainActor in cookieChanged(profile, nil) } }
     if reportsCookieChanges { tellCookieWatch(profile: profile, changed: changed) }
     return stored
   }
@@ -234,7 +234,7 @@ public final class MockBrowserEngine: BrowserEngine {
     let read = Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
     if let set = cookieSetAfterRead?(allCookiesReads) {
       cookieStores[profile, default: [:]][set.key] = set
-      if let cookieChanged { Task { @MainActor in cookieChanged(profile) } }
+      if let cookieChanged { Task { @MainActor in cookieChanged(profile, nil) } }
     }
     return read
   }
@@ -243,6 +243,22 @@ public final class MockBrowserEngine: BrowserEngine {
   public func readCookies(profile: ProfileKind) async -> [CookieRecord]? {
     let cookies = await allCookies(profile: profile)
     return cookieReadsFail ? nil : cookies
+  }
+  /// The one-address read (`cookies(profile:for:)`) fails, and what's awaited between its read and its answer.
+  public private(set) var cookieLooks: [Set<URL>] = []
+  public var cookieLooksFail = false
+  public var cookieLookHold: (@MainActor () async -> Void)?
+  /// By host and path, address by address, as WebKit's: a cookie two of them get comes twice.
+  public func cookies(profile: ProfileKind, for urls: Set<URL>) async -> [CookieRecord]? {
+    cookieLooks.append(urls)
+    let read = urls.flatMap { url in
+      let host = url.host() ?? "", path = url.path.isEmpty ? "/" : url.path
+      return (cookieStores[profile] ?? [:]).values.filter { cookie in
+        (host == cookie.domain || (cookie.domain.hasPrefix(".") && ("." + host).hasSuffix(cookie.domain))) && path.hasPrefix(cookie.path)
+      }
+    }
+    if let cookieLookHold { await cookieLookHold() }
+    return cookieLooksFail ? nil : read
   }
   public func flushCookies(profile: ProfileKind) async { _ = await flushCookiesConfirmed(profile: profile) }
   /// How a cookie flush answers: written to disk, failed (nothing written), never answering, or no flush to call (a
@@ -277,8 +293,8 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   /// What `observeCookieChanges` was given: `importCookies` and `cookieSetAfterRead` report each write after it, as WebKit
   /// does; `pageSetCookieUnreported` reports nothing (macOS 26 makes no report for a page's own cookie).
-  public private(set) var cookieChanged: (@MainActor (ProfileKind) -> Void)?
-  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { cookieChanged = changed }
+  public private(set) var cookieChanged: (@MainActor (ProfileKind, PageCookieWord?) -> Void)?
+  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind, PageCookieWord?) -> Void) { cookieChanged = changed }
   /// A cookie a page set that the store doesn't report (as macOS 26's WebKit makes no report for a response cookie).
   public func pageSetCookieUnreported(_ cookie: CookieRecord, profile: ProfileKind) {
     cookieStores[profile, default: [:]][cookie.key] = cookie

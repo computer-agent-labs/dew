@@ -1977,16 +1977,12 @@ final class WebKitRoutingTests: XCTestCase {
 
   /// A check under way as the follow stops (the quit's last one past its time, a load's or a notice's) ends without
   /// asking Chromium about the joined sites again, and a stopped follow's `checkAll` (live sync's check before it reads
-  /// the stores) reads nothing: nothing of the follow runs against an engine shutting down.
+  /// the stores) reads nothing, nor does a report of WebKit's or a page's word: nothing of the follow runs against an
+  /// engine shutting down.
   func testACheckUnderWayAsTheFollowStopsDoesntWatchAgain() async {
     chromium.reportsCookieChanges = true
-    let row = PagePreference(host: "example.org")
-    row.engine = .webkit
-    library.addPagePreference(row)
     let later = Date().addingTimeInterval(86_400)
-    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later)], profile: .shared)
-    _ = await openTab("https://example.org/")
-    await settleFollow()
+    _ = await openInBothEngines([cookie(".example.org", "sid", "a", expires: later)])
     XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org"], "joined and watched")
     let follow = runtime.webKitRouting.follow
     _ = await webKit.importCookies([cookie(".example.org", "sid", "w", expires: later)], profile: .shared)
@@ -2004,6 +2000,13 @@ final class WebKitRoutingTests: XCTestCase {
     let reads = chromium.allCookiesReads
     await follow.checkAll()
     XCTAssertEqual(chromium.allCookiesReads, reads, "a stopped follow's checkAll reads nothing")
+    let looks = webKit.cookieLooks.count
+    webKitPageSets(cookie(".example.org", "sid", "late", expires: later))
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.count, looks, "nor does a report of WebKit's")
+    webKitPageSays()
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.count, looks, "nor a page's word")
   }
 
   /// A site's notice checks are spaced once 5 checks in a minute found it changed: then one every 10 s until fewer than 5
@@ -2269,6 +2272,425 @@ final class WebKitRoutingTests: XCTestCase {
     chromium.cookieReadsFail = false
     await follow.checkAll()
     XCTAssertEqual(value(webKit, "sid"), "b", "the next read levels them")
+  }
+
+  // MARK: WebKit's reports
+
+  /// example.org joined, with a page open in each engine, and what WebKit's reports wait for in the test's hands: a
+  /// report's gather ends at `letGo`.
+  private func openInBothEngines(_ cookies: [CookieRecord]) async -> (webKit: BrowserTab, chromium: BrowserTab) {
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    _ = await chromium.importCookies(cookies, profile: .shared)
+    runtime.webKitRouting.follow.gatherSleep = { _ in }
+    runtime.webKitRouting.follow.lookSleep = { _ in }
+    let first = await openTab("https://example.org/"), second = await openTab("https://example.org/two")
+    runtime.webKitRouting.tryIn(second, .chromium)  // this page alone: the site's Engine stays WebKit
+    await settle()
+    await settleFollow()
+    XCTAssertEqual(page(first).pageEngine, .webkit)
+    XCTAssertEqual(page(second).pageEngine, .chromium)
+    return (first, second)
+  }
+
+  /// A page's cookie in WebKit, reported as WebKit does (which profile's store, nothing else).
+  private func webKitPageSets(_ cookie: CookieRecord) {
+    webKit.pageSetCookie(cookie, profile: .shared)
+    webKit.cookieChanged?(.shared, nil)
+  }
+
+  /// A sign-in and a sign-out a server answers a WebKit page with (HttpOnly: no script sees them) each reach the store of
+  /// the site's open Chromium page with no load. Reports gather: a burst is one check. A site that hasn't joined stays
+  /// as it is, and with no joined site open in both engines nothing reads either store.
+  func testAWebKitChangeWithNoLoadReachesTheSitesOpenChromiumPage() async {
+    let later = Date().addingTimeInterval(86_400), gone = Date(timeIntervalSince1970: 1)
+    func session(_ value: String, _ expires: Date, _ domain: String = ".example.org") -> CookieRecord {
+      CookieRecord(domain: domain, name: domain == ".example.org" ? "sid" : "other", path: "/", value: value, isSecure: true,
+                   isHTTPOnly: true, sameSite: .lax, expiresDate: expires, partitionKey: nil)
+    }
+    let tabs = await openInBothEngines([cookie(".example.org", "theme", "dark", expires: later)])
+    let follow = runtime.webKitRouting.follow
+    let gather = LoadGate()
+    follow.gatherSleep = { _ in await gather.wait() }
+    let before = follow.reports.count
+    webKitPageSets(session("half", later))
+    webKitPageSets(session("signed-in", later))
+    webKitPageSets(session("v", later, ".example.net"))
+    await drainWork()
+    XCTAssertEqual(follow.reports.count, before, "the burst is gathered")
+    gather.open()
+    follow.gatherSleep = { _ in }
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "sid"), "signed-in", "the open Chromium page's store has the sign-in, with no load")
+    XCTAssertEqual(follow.reports.dropFirst(before).map(\.kind), [.notice], "one check")
+    XCTAssertNil(value(chromium, "other"), "a site that hasn't joined stays WebKit's")
+    webKitPageSets(session("", gone))
+    await settleFollow()
+    XCTAssertNil(value(chromium, "sid"), "the sign-out too")
+    XCTAssertEqual(value(chromium, "theme"), "dark")
+
+    var reads = 0
+    chromium.allCookiesHold = { reads += 1 }
+    webKit.allCookiesHold = { reads += 1 }
+    for (open, tab) in [("Chromium", tabs.webKit), ("neither", tabs.chromium)] {
+      runtime.unload(tab)
+      await settleFollow()
+      reads = 0
+      webKitPageSets(session("again", later))
+      await settleFollow()
+      XCTAssertEqual(reads, 0, "the site open in \(open) alone: another WebKit page's change reads nothing")
+    }
+    XCTAssertTrue(follow.needsWork(for: URL(string: "https://example.org/three")!, profile: .shared, in: .chromium), "its next load there checks")
+  }
+
+  /// Before macOS 27 a page's word stands in for the store's report, which never comes.
+  private func webKitPageSays(_ origins: [String] = [], loads: [String] = [], page: String = "https://example.org/") {
+    webKit.cookieChanged?(.shared, PageCookieWord(page: URL(string: page)!, loads: loads.map { URL(string: $0)! },
+                                                  origins: origins))
+  }
+
+  /// A page's word is looked into only where something acts on it: its site open in Chromium, or live sync. A look that
+  /// sees the same cookies starts nothing, and one that sees a change is a report of the store's.
+  func testAPagesWordIsLookedIntoOnlyWhileSomethingActsOnItAndIsAReportOnlyWhenCookiesChanged() async {
+    let later = Date().addingTimeInterval(86_400)
+    let tabs = await openInBothEngines([cookie(".example.org", "sid", "a", expires: later)])
+    let routing = runtime.engine.routing!, follow = runtime.webKitRouting.follow
+    webKitPageSays()
+    await settleFollow()
+    var (looks, reports, checks) = (webKit.cookieLooks.count, routing.webKitCookieReports, follow.reports.count)
+    webKitPageSays(["https://example.org"])
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.last?.contains { $0.path.isEmpty }, false, "the page's address gets all its bare origin does")
+    for loads in [["https://example.org/a"], ["https://example.org/a", "https://example.org/b"]] { webKitPageSays(loads: loads); await settleFollow() }
+    XCTAssertEqual(webKit.cookieLooks.count, looks + 3, "a small read each")
+    XCTAssertEqual(routing.webKitCookieReports, reports, "nothing changed: a cookie several addresses get is one cookie")
+    XCTAssertEqual(follow.reports.count, checks)
+    webKit.pageSetCookieUnreported(cookie(".example.org", "sid", "signed-in", expires: later), profile: .shared)
+    webKitPageSays()
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "sid"), "signed-in", "the open Chromium page's store has it, with no load")
+    XCTAssertEqual(routing.webKitCookieReports, reports + 1)
+
+    runtime.unload(tabs.chromium)
+    await settleFollow()
+    (looks, reports, checks) = (webKit.cookieLooks.count, routing.webKitCookieReports, follow.reports.count)
+    webKit.pageSetCookieUnreported(cookie(".example.org", "sid", "b", expires: later), profile: .shared)
+    webKitPageSays()
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.count, looks, "the site is open in WebKit alone, and nothing syncs")
+    follow.syncedProfiles = [.shared]
+    webKitPageSays()
+    await settleFollow()
+    XCTAssertEqual(routing.webKitCookieReports, reports + 1, "live sync hears it")
+    XCTAssertEqual(follow.reports.count, checks, "and no page in Chromium needs it now")
+  }
+
+  /// A sign-in through another subdomain, whose cookie that subdomain alone gets, is seen through the origins a page
+  /// names and the addresses its load went through. An origin of another site is ignored, whatever the page says, and
+  /// takes no place from the site's own. A load that ends on another site has the site it came through looked at too.
+  func testAPagesWordCoversTheSitesOtherSubdomainsAndNoOtherSite() async {
+    let later = Date().addingTimeInterval(86_400)
+    _ = await openInBothEngines([cookie(".example.org", "sid", "a", expires: later)])
+    let origins = ["https://login.example.org", "https://sso.example.org"]
+    webKitPageSays(origins)
+    await settleFollow()
+    let looks = webKit.cookieLooks.count
+    webKit.pageSetCookieUnreported(cookie("login.example.org", "session", "in", expires: later), profile: .shared)
+    webKit.pageSetCookieUnreported(cookie("example.net", "other", "in", expires: later), profile: .shared)
+    webKitPageSays(["https://example.net", "https://example.org.example.net", "file:///etc", "nonsense", ""])
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.dropFirst(looks).flatMap { $0 }.compactMap { $0.host() }, ["example.org"], "its own host alone")
+    XCTAssertNil(value(chromium, "session"), "nobody named that subdomain")
+    webKitPageSays(origins)
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "session"), "in", "a request's")
+    let (before, reads) = (webKit.cookieLooks.count, webKit.allCookiesReads)
+    webKitPageSays((0...PageCookieWord.cap).map { "https://h\($0).example.net" } + ["https://login.example.org"])
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.dropFirst(before).flatMap { $0 }.compactMap { $0.host() }.sorted(), ["example.org", "login.example.org"])
+    XCTAssertEqual(webKit.allCookiesReads, reads, "no read of the whole store, by a look or a check")
+    webKit.pageSetCookieUnreported(cookie("sso.example.org", "step", "done", expires: later), profile: .shared)
+    webKitPageSays(loads: ["https://sso.example.org/return?to=home", "https://example.org/"])
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "step"), "done", "a redirect's")
+    webKit.pageSetCookieUnreported(cookie(".example.org", "sid", "out", expires: later), profile: .shared)
+    webKitPageSays(["https://h1.example.org"], loads: ["https://example.org/logout", "https://idp.example.net/done"], page: "https://idp.example.net/done")
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "sid"), "out", "a sign-out that ended on another site")
+    XCTAssertEqual(webKit.cookieLooks.last.map { Set($0.compactMap { $0.host() }) }, ["example.org"], "its own look, without what the other site's page named")
+    XCTAssertNil(value(chromium, "other"))
+  }
+
+  /// A word past the cap has its first origins looked at, never the whole store; words that come while a look reads share
+  /// one more; and a look that doesn't answer isn't joined by another.
+  func testAWordPastTheCapABurstOfWordsAndAStoreThatDoesntAnswerKeepTheLooksFew() async {
+    let later = Date().addingTimeInterval(86_400)
+    _ = await openInBothEngines([cookie(".example.org", "sid", "a", expires: later)])
+    let many = (0...2 * PageCookieWord.cap).map { "https://h\($0).example.org" }
+    webKitPageSays(many)
+    await settleFollow()
+    let (looks, reads) = (webKit.cookieLooks.count, webKit.allCookiesReads)
+    webKitPageSays(many)
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.count, looks + 1 + PageCookieWord.cap, "the page's and the first ones")
+    XCTAssertEqual(webKit.allCookiesReads, reads)
+
+    webKitPageSays()
+    await settleFollow()
+    let before = webKit.cookieLooks.count, answer = LoadGate()
+    webKit.cookieLookHold = { await answer.wait() }
+    webKitPageSays()
+    await drainUntil("the look reads") { webKit.cookieLooks.count == before + 1 }
+    for _ in 1...5 { webKitPageSays() }
+    webKit.pageSetCookieUnreported(cookie(".example.org", "sid", "late", expires: later), profile: .shared)
+    webKit.cookieLookHold = nil
+    answer.open()
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.count, before + 2)
+    XCTAssertEqual(value(chromium, "sid"), "late")
+
+    let never = LoadGate()
+    webKit.cookieLookHold = { await never.wait() }
+    runtime.webKitRouting.follow.lookWait = .zero
+    for _ in 1...6 { webKitPageSays(); await settleFollow() }
+    XCTAssertEqual(webKit.cookieLooks.count, before + 3, "one read out, however many words")
+    never.open()
+  }
+
+  /// A page that loads from ever new subdomains of its site has their looks forgotten in time, not kept while it's open.
+  func testLooksOfEverNewSubdomainsAreForgotten() async {
+    _ = await openInBothEngines([cookie(".example.org", "sid", "a", expires: Date().addingTimeInterval(86_400))])
+    let routing = runtime.engine.routing!, gate = LoadGate()
+    runtime.webKitRouting.follow.spacingSleep = { _ in await gate.wait() }
+    func says(_ names: [String]) async -> Int {
+      let before = routing.webKitCookieReports
+      webKitPageSays(names.map { "https://\($0).example.org" })
+      await settleFollow()
+      return routing.webKitCookieReports - before
+    }
+    _ = await says(["first"])
+    var reports = await says(["first"])
+    XCTAssertEqual(reports, 0, "remembered")
+    for turn in 0..<10 { _ = await says((0..<PageCookieWord.cap).map { "n\(turn)-\($0)" }) }
+    reports = await says(["first"])
+    XCTAssertEqual(reports, 1, "nothing to compare with any more")
+  }
+
+  /// A look's report names its site, so it marks that one alone as last changed in WebKit: the cookies of another site
+  /// open in both engines still lead from Chromium, where its page loaded last.
+  func testAPagesWordMarksItsOwnSiteAlone() async {
+    let later = Date().addingTimeInterval(86_400)
+    let row = PagePreference(host: "example.net")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    _ = await openInBothEngines([cookie(".example.org", "sid", "0", expires: later), cookie(".example.net", "sid2", "0", expires: later)])
+    _ = await openTab("https://example.net/")
+    let inChromium = await openTab("https://example.net/two")
+    runtime.webKitRouting.tryIn(inChromium, .chromium)
+    await settle()
+    await settleFollow()
+    let follow = runtime.webKitRouting.follow
+    XCTAssertEqual(follow.lead(site: "example.net", profile: .shared), .chromium)
+    webKit.pageSetCookieUnreported(cookie(".example.org", "sid", "1", expires: later), profile: .shared)
+    webKitPageSays()
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "sid"), "1")
+    XCTAssertEqual(follow.lead(site: "example.org", profile: .shared), .webkit)
+    XCTAssertEqual(follow.lead(site: "example.net", profile: .shared), .chromium)
+  }
+
+  /// A page that changes a cookie with every word has its checks spaced as a busy page's reports are. Its looks are
+  /// spaced too, once a second after the first five, and the words that come meanwhile share one.
+  func testABusyPagesWordsAreSpacedOut() async {
+    let later = Date().addingTimeInterval(86_400)
+    _ = await openInBothEngines([cookie(".example.org", "sid", "0", expires: later)])
+    let follow = runtime.webKitRouting.follow
+    var sleeps: [Duration] = [], lookSleeps: [Duration] = []
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    let gate = LoadGate(), look = LoadGate()
+    follow.now = { clock }
+    follow.spacingSleep = { sleeps.append($0); await gate.wait() }
+    follow.lookSleep = { lookSleeps.append($0) }
+    for i in 1...7 {
+      webKit.pageSetCookieUnreported(cookie(".example.org", "sid", "\(i)", expires: later), profile: .shared)
+      webKitPageSays()
+      await settleFollow()
+    }
+    XCTAssertEqual(value(chromium, "sid"), "5", "five at once, then spaced")
+    XCTAssertEqual(sleeps.count, 1, "one check waits for the rest")
+    XCTAssertEqual(lookSleeps, [.seconds(1), .seconds(1)])
+    follow.lookSleep = { _ in await look.wait() }
+    let looks = webKit.cookieLooks.count
+    for _ in 1...5 { webKitPageSays(); await drainWork() }
+    XCTAssertEqual(webKit.cookieLooks.count, looks)
+    look.open()
+    await settleFollow()
+    XCTAssertEqual(webKit.cookieLooks.count, looks + 1)
+    clock.addTimeInterval(10)
+    gate.open()
+    await drainUntil("the waiting check ran") { value(chromium, "sid") == "7" }
+    await settleFollow()
+  }
+
+  /// Dew's own writes come back as reports from both engines, and a page of the site in each keeps changing cookies: each
+  /// change is copied at most once, both changed at once is left as it is, and once the pages stop, so does the work.
+  func testPagesInBothEnginesChangingCookiesDontBounceSetsBackAndForth() async {
+    chromium.reportsCookieChanges = true
+    let later = Date().addingTimeInterval(86_400)
+    _ = await openInBothEngines([cookie(".example.org", "sid", "0", expires: later)])
+    let follow = runtime.webKitRouting.follow
+    func writes() -> Int { chromium.importCookiesCalls + webKit.importCookiesCalls }
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    follow.now = { clock }  // slow enough that no check is spaced out
+    var before = writes()
+    for turn in 1...4 {
+      clock.addTimeInterval(30)
+      webKitPageSets(cookie(".example.org", "w", "\(turn)", expires: later))
+      await settleFollow()
+      XCTAssertEqual(value(chromium, "w"), "\(turn)")
+      chromium.pageSetCookie(cookie(".example.org", "c", "\(turn)", expires: later), profile: .shared)
+      await settleFollow()
+      XCTAssertEqual(value(webKit, "c"), "\(turn)")
+    }
+    XCTAssertEqual(writes() - before, 8, "eight changes, eight copies")
+    before = writes()
+    for turn in 1...4 {
+      clock.addTimeInterval(30)
+      webKit.pageSetCookie(cookie(".example.org", "w", "webkit-\(turn)", expires: later), profile: .shared)
+      chromium.pageSetCookie(cookie(".example.org", "w", "chromium-\(turn)", expires: later), profile: .shared)
+      webKit.cookieChanged?(.shared, nil)
+      await settleFollow()
+    }
+    XCTAssertEqual(writes(), before, "both changed while both have the site open: neither is overwritten")
+    let checks = follow.reports.count
+    await settleFollow()
+    XCTAssertEqual(follow.reports.count, checks, "the pages stopped: so did the checks")
+  }
+
+  /// A WebKit page that keeps changing cookies has its site's checks spaced as a Chromium page's are. A report names no
+  /// site, so another joined site open in both engines is looked at with it: one that looks the same is checked once,
+  /// then waits, and its sign-in still goes at once, in a check that leaves the busy site out.
+  func testABusyWebKitPagesChecksAreSpacedOutAndAnotherSitesSignInIsNot() async {
+    let later = Date().addingTimeInterval(86_400)
+    let row = PagePreference(host: "example.net")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    _ = await openInBothEngines([cookie(".example.org", "sid", "0", expires: later), cookie(".example.net", "sid2", "0", expires: later)])
+    _ = await openTab("https://example.net/")
+    let inChromium = await openTab("https://example.net/two")
+    runtime.webKitRouting.tryIn(inChromium, .chromium)
+    await settle()
+    await settleFollow()
+    XCTAssertEqual(page(inChromium).pageEngine, .chromium)
+    let follow = runtime.webKitRouting.follow
+    var clock = Date(timeIntervalSince1970: 1_000_000), sleeps: [Duration] = []
+    let gate = LoadGate()
+    follow.now = { clock }
+    follow.spacingSleep = { sleeps.append($0); await gate.wait() }
+    let before = follow.reports.count
+    for i in 1...7 {
+      webKitPageSets(cookie(".example.org", "sid", "\(i)", expires: later))
+      await settleFollow()
+      clock.addTimeInterval(1)
+    }
+    XCTAssertEqual(value(chromium, "sid"), "5", "five at once, then spaced")
+    XCTAssertEqual(follow.reports.dropFirst(before).map(\.sites), [2, 2, 1, 1, 1],
+                   "the other site: with nothing to compare with yet, once when it looks the same, then not again")
+    XCTAssertEqual(sleeps, [.seconds(9), .seconds(9)], "one trailing check for each: the other site's, then the busy one's")
+    webKitPageSets(cookie(".example.net", "sid2", "signed-in", expires: later))
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "sid2"), "signed-in", "another site's change goes at once")
+    XCTAssertEqual(value(chromium, "sid"), "5", "and leaves the busy site out")
+    clock.addTimeInterval(7)
+    gate.open()
+    await drainUntil("the trailing check ran") { value(chromium, "sid") == "7" }
+    await settleFollow()
+  }
+
+  /// A look sees what the site's open pages can send. A cookie it can't see (another path's) comes with the first check
+  /// at once, then with one every 10 s; a change that's seen goes ahead of that wait, one made while a look reads
+  /// included; and a look that fails or never answers counts as a change.
+  func testACookieNoOpenPageSeesWaitsAndOneThatIsSeenGoesAtOnce() async {
+    let later = Date().addingTimeInterval(86_400)
+    func elsewhere(_ value: String) -> CookieRecord {
+      CookieRecord(domain: ".example.org", name: "account", path: "/account", value: value, isSecure: true, isHTTPOnly: true,
+                   sameSite: .lax, expiresDate: later, partitionKey: nil)
+    }
+    _ = await openInBothEngines([cookie(".example.org", "sid", "0", expires: later)])
+    let follow = runtime.webKitRouting.follow
+    var clock = Date(timeIntervalSince1970: 1_000_000), sleeps: [Duration] = [], gate = LoadGate()
+    follow.now = { clock }
+    follow.spacingSleep = { [gate] in sleeps.append($0); await gate.wait() }
+    webKitPageSets(cookie(".example.org", "sid", "1", expires: later))
+    await settleFollow()
+    webKitPageSets(elsewhere("a"))
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "account"), "a", "the first time, at once")
+    webKitPageSets(elsewhere("b"))
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "account"), "a")
+    XCTAssertEqual(sleeps, [.seconds(10)], "then it waits")
+
+    webKit.cookieLookHold = { [self] in
+      webKit.cookieLookHold = nil
+      webKitPageSets(cookie(".example.org", "sid", "2", expires: later))
+    }
+    webKit.cookieChanged?(.shared, nil)
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "sid"), "2", "a change made after the look's read has a look of its own, and doesn't wait")
+    XCTAssertEqual(value(chromium, "account"), "b", "its check brings what was waiting")
+    webKitPageSets(elsewhere("c"))
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "account"), "b")
+    clock.addTimeInterval(10)
+    gate.open()
+    await drainUntil("the waiting check ran") { value(chromium, "account") == "c" }
+    await settleFollow()
+
+    clock.addTimeInterval(61)
+    gate = LoadGate()
+    follow.spacingSleep = { [gate] in sleeps.append($0); await gate.wait() }
+    webKitPageSets(elsewhere("d"))
+    await settleFollow()
+    let waits = sleeps.count
+    webKit.cookieLooksFail = true
+    webKitPageSets(elsewhere("e"))
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "account"), "e", "a look that failed")
+    webKit.cookieLooksFail = false
+    let answer = LoadGate()
+    webKit.cookieLookHold = { await answer.wait() }
+    follow.lookWait = .zero
+    webKitPageSets(elsewhere("f"))
+    await settleFollow()
+    XCTAssertEqual(value(chromium, "account"), "f", "a look that never answered")
+    XCTAssertEqual(sleeps.count, waits, "neither waited")
+    answer.open()
+  }
+
+  /// A site's first WebKit page can run before its join has its mark: what it changes then reaches the Chromium page that
+  /// was already open, once the join ends.
+  func testAWebKitChangeWhileASiteJoinsReachesItsOpenChromiumPage() async {
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later)], profile: .shared)
+    let first = await openTab("https://example.org/"), second = await openTab("https://example.org/two")
+    XCTAssertEqual(page(first).pageEngine, .chromium)
+    let follow = runtime.webKitRouting.follow
+    XCTAssertFalse(follow.isJoined(site: "example.org", profile: .shared))
+    follow.gatherSleep = { _ in }
+    let marking = LoadGate()
+    var held = false
+    follow.whileMarking = { held = true; await marking.wait() }
+    runtime.webKitRouting.tryIn(second, .webkit)
+    await drainUntil("the join takes its mark") { held }
+    webKitPageSets(cookie(".example.org", "sid", "b", expires: later))
+    await drainWork()
+    follow.whileMarking = nil
+    marking.open()
+    await settleFollow()
+    XCTAssertTrue(follow.isJoined(site: "example.org", profile: .shared))
+    XCTAssertEqual(value(chromium, "sid"), "b")
   }
 
   /// Chromium watches one list per profile (patch 0119): the follow's joined sites and live sync's every site share it.

@@ -127,7 +127,9 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.cookies(profile: profile, mayBeIn: sites)
   }
 
-  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { wrapped.observeCookieChanges(changed) }
+  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind, PageCookieWord?) -> Void) {
+    wrapped.observeCookieChanges(changed)
+  }
 
   public func knowsCookiePartitions(profile: ProfileKind) -> Bool { wrapped.knowsCookiePartitions(profile: profile) }
 

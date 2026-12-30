@@ -67,7 +67,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// The latest documents' paint checks (`showWhenPainted`): whether two frames drew, and how long the check took.
   private(set) var paintChecks: [(drew: Bool, ms: Int)] = []
   /// A main-frame load is under way and hasn't committed: a navigation action for it now is a server redirect.
-  private var provisional = false
+  private(set) var provisional = false
   /// The page's alert / confirm / prompt waiting for an answer: answered "cancel" and taken down when the page closes.
   private var dialogs: [WebKitJSDialog] = []
   /// The page's questions waiting for an answer (`WebKitPrompts.swift`): each answered no when the page closes.
@@ -96,6 +96,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   private var fieldTokens = FieldTokenBindings<WKFrameInfo>()
   /// The page's passkey requests (`WebKitPasskeyPage`).
   let passkeys: WebKitPasskeyPage
+  /// Its word that its cookies may have changed (nil where the store reports that itself, and for a private page).
+  private let cookiesHeard: WebKitPageCookies?
   /// The person clicked or typed in the page's document (`userInteracted`): only then does its beforeunload ask, as a
   /// Chromium page's (WebKit's own rule also counts Dew's scripts, which run with a user gesture). A new document starts
   /// over.
@@ -126,6 +128,15 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     controller.addScriptMessageHandler(passkeys, contentWorld: WebKitPageScripts.world, name: WebKitPasskeys.handlerName)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.iconHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.fitHandler)
+    if WebKitPageCookies.areNeeded, !profile.isIncognito {
+      let cookies = WebKitPageCookies()
+      controller.addUserScript(WKUserScript(source: WebKitPageCookies.script, injectionTime: .atDocumentStart,
+                                            forMainFrameOnly: false, in: WebKitPageScripts.world))
+      controller.addScriptMessageHandler(cookies, contentWorld: WebKitPageScripts.world, name: WebKitPageCookies.handler)
+      cookiesHeard = cookies
+    } else {
+      cookiesHeard = nil
+    }
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
@@ -135,6 +146,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     super.init()
     messages.page = self
     passkeys.page = self
+    cookiesHeard?.page = self
     passkeys.store = { [weak engine] in engine?.passkeyStore }
     container.page = self
     attach()
@@ -1601,6 +1613,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     // Its fullscreen window or Picture in Picture goes with it (WebKit's own windows, which hold the web view).
     if webView.fullscreenState != .notInFullscreen || state.isInPictureInPicture { webView.closeAllMediaPresentations(completionHandler: nil) }
     closed = true
+    cookiesHeard?.closed()
     endDrive(because: "the page closed")
     passkeys.documentEnded()
     documentEndsForPrint()
@@ -2187,6 +2200,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// `blocked`: the error to show instead of `error`'s (the insecure-site warning's).
   private func failed(_ error: Error, keepsWarning: Bool = false, as blocked: LoadError? = nil) {
     provisional = false
+    cookiesHeard?.loadEnded()
     pendingHistoryItem = nil
     let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL ?? state.url
     let loadError = blocked ?? Self.loadError(error, url: url, isPost: pendingIsPost)
@@ -2406,6 +2420,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     provisional = true
     loadGeneration &+= 1
+    cookiesHeard?.wentTo(webView.url)
     var s = state
     s.isLoading = true
     s.navigationPendingSince = s.navigationPendingSince ?? Date()
@@ -2419,6 +2434,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+    cookiesHeard?.wentTo(webView.url)
     var s = state
     s.pendingNavigationURL = webView.url
     state = s
@@ -2427,6 +2443,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     provisional = false
     documentIsPost = pendingIsPost
+    cookiesHeard?.documentChanged()
     if #available(macOS 15.4, *) { extensionHost(of: webView)?.pageNavigationEnded(self, committed: true) }
     // A new document: its stand-in loads the placeholder at its address (one extension, Chromium's).
     if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageChanged(self, newDocument: true) }
@@ -2487,6 +2504,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     set(s, [.loading, .content])
     refresh(.all)
     takePictureIfDue()
+    cookiesHeard?.loadEnded()
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }

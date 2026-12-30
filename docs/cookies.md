@@ -300,7 +300,7 @@ on a Mac by sync.
   service worker after the last page closed), and Dew's own writes report too, which only costs the next launch a read.
   A check that read the store, left nothing of the profile's cookies waiting to go up or for the next read (a site
   whose set another Mac changed during it) and found no WebKit page of it open, a popup or Peek included (an open page
-  can change its cookies unreported: macOS 26 reports none) sets `sent` to the `noted` it read before its read. Set while `noted` is ahead: a document committed during a check keeps it,
+  can change its cookies unreported or before its report comes) sets `sent` to the `noted` it read before its read. Set while `noted` is ahead: a document committed during a check keeps it,
   and a change a check found clears it only at the check after its push, so a kill in between leaves it set. Cookies
   sync off, nothing reads it (the checks don't run).
 - **A store before it has read its cookies.** On macOS 15 and 26, a WebKit store opened in a new process answers no
@@ -350,7 +350,8 @@ on a Mac by sync.
   live sync asks for every site, the follow for its joined ones, and each hears its own). Watching every site,
   Chromium names a change by its registrable domain with private registries (`shop.myshopify.com`), which can be
   narrower or wider than Dew's site (`myshopify.com`): the follow hears its own site's name. After Chromium's network
-  service goes, the watch listens again every 200 ms, then every 5 s, until it works.
+  service goes, the watch listens again every 200 ms, then every 5 s, until it works. WebKit's reports (below)
+  start the same check.
 
 ## A site's cookies between the engines
 
@@ -404,8 +405,28 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
 - **Reads.** Each store's read converts only the cookies whose domain can be one of the sites' (a suffix test before
   the exact one), and sorts them by site, with each site's hashes, off the main thread in one pass; the marks' hashes
   and their save are worked out off it too, and a mark is kept only if the site's mark didn't change meanwhile. Every check reads both stores, WebKit's while Chromium's is read; nothing is kept from an earlier
-  check's read. WebKit's change reports (`WKHTTPCookieStoreObserver`) only mark sites for a check (below): WebKit
-  doesn't report every change before macOS 27 (15 and 26 report no cookie a page sets, by script or response).
+  check's read. WebKit's reports only start or mark checks (below), and say a store changed, never that it didn't.
+- **WebKit's reports.** On macOS 27 WebKit's store reports every change of a page's (`WKHTTPCookieStoreObserver`): by a
+  response, a script, a redirect or a service worker, HttpOnly or not, set or deleted. On macOS 15 and 26 a
+  profile's store stops reporting for the rest of the run at the first read of its cookies, by Dew or by a page's
+  script, and an observer added again hears nothing, so there Dew hears the pages themselves (`WebKitPageCookies`). A listener
+  for request timings, in every frame, in Dew's own world, says once that the page asked for something, and Dew answers
+  when the load is over (after 5 s at most), or after 250 ms on a loaded page; only then does the listener name the
+  origins of the page's site it asked. So nothing is sent for each request, and a load isn't slowed. Dew's answer says
+  which site that is, and from then on a request to another site is passed over, so an ad's frame that keeps asking its
+  own servers says nothing more. A script's cookie
+  (the Cookie Store API's `change` event) and a load of the page, with the addresses it was redirected through, are
+  told the same way, a load with its page's own word where that came first (one look for both). Such a word doesn't say
+  that a cookie changed: Dew reads what WebKit would send each of those origins, a small read each (a cookie that
+  several addresses get counts once), and goes on only when it differs from the last look
+  (`WebKitCookieFollow.webKitPageSaid`), and only while Cookies sync is on or the site, joined, is open in Chromium.
+  A site whose pages keep asking is looked at once a second at most, after five looks at once, so a change there can take
+  a second longer; no look starts while the site's last read hasn't answered. The names come from inside the page's
+  process, so Dew drops each that isn't of the page's own site, and takes 8 of the rest. They stay in memory, never
+  logged or saved; a private window's pages have no listener. Not heard there: a request with no whole answer (cut off,
+  stopped, refused by CORS), a worker's, a script's cookie on a plain http page (no Cookie Store API), a cookie for one
+  subdomain alone past those 8 (or any named while over 16 addresses already wait for a look), the hosts a request was redirected through between its first and its last, and a page
+  run without Dew (developer mode), whose scripts all stay out. The checks at loads and every 5 minutes bring those.
 - **Which way.** Each joined site keeps a mark (`WebKitCookieJars.Mark`): a hash of each store's set as last made
   level (never a cookie), and the engine of its latest load. The hash is of each store's set as the check first read
   it, with what the store has after the check's writes for the cookies it wrote alone: a cookie another page sets
@@ -476,6 +497,17 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
   Chromium page changing a cookie every second with a WebKit page of the site open: about 11 checks in 75 s, about 9% of
   one core against 4% without the notices, and about 87 KB/s written by WebKit's networking process (each write into
   WebKit's store rewrites it).
+  WebKit's reports work the same way in the other direction, with or without the patch: gathered over 250 ms, they start
+  a check of the joined sites open in both engines, so an open Chromium page has a WebKit page's sign-in or sign-out
+  with no load. A report names a profile, not a site, so with no such site nothing is read, whatever other WebKit pages
+  change. With one, Dew looks first: it asks WebKit for the cookies of the addresses its open WebKit pages have (one read
+  an address, about 1 ms whatever the store holds) and compares them with the last look's. A site that looks changed is
+  checked at once. One that looks the same is checked at once the first time, then every 10 s at most while reports keep
+  coming, for a cookie those pages can't see (another path's, another subdomain's); a change that's seen goes ahead of
+  that wait. The look only says when a check runs, never what it does, and one that fails or takes over 0.5 s counts as
+  a change. It reads by public API from macOS 27, before it by WebKit's private `_getCookiesForURL:completionHandler:`
+  (without it, every report starts a check). One check runs at a time in a profile, and a site's spacing is one, for both
+  engines' changes.
   Without the patch, a change an extension makes (`chrome.cookies.set`) reaches WebKit at the 5-minute check or the
   site's next Chromium load.
 - **Session cookies.** Chromium keeps them across launches (`persist_session_cookies`); WebKit loses them at quit. At a

@@ -98,7 +98,8 @@ public extension BrowserEngine {
   func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
     await allCookies(profile: profile).filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }
   }
-  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) {}
+  func cookies(profile: ProfileKind, for urls: Set<URL>) async -> [CookieRecord]? { nil }
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind, PageCookieWord?) -> Void) {}
   func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {
     pageEngine == .chromium ? await allCookies(profile: profile) : nil
   }

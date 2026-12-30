@@ -183,13 +183,20 @@ public final class WebKitRouting {
     return id == "com.dewbrowser" || id.hasPrefix("com.dewbrowser.") || id == Bundle.main.bundleIdentifier?.lowercased()
   }
 
+  /// WebKit said its store of a profile changed: live sync's check (`LiveSyncService.cookiesChanged`).
+  public var onCookiesReported: (@MainActor (ProfileKind) -> Void)?
+
   init(runtime: TabRuntime, defaults: UserDefaults = .standard) {
     self.runtime = runtime
     self.defaults = defaults
     failures = WebKitPlaybackFailures(defaults: defaults)
     // A change WebKit's store reports is noted too: one can come with no WebKit page open (a late response, a
     // keepalive request or a service worker after the last page closed), after a check cleared the note.
-    runtime.engine.routing?.onWebKitCookiesReported = { [weak self] in self?.syncNote.note($0) }
+    runtime.engine.routing?.onWebKitCookiesReported = { [weak self] profile, site in
+      self?.syncNote.note(profile)
+      self?.follow.webKitReported(profile: profile, site: site)
+      self?.onCookiesReported?(profile)
+    }
   }
 
   /// The switch is on and the engine makes WebKit pages.

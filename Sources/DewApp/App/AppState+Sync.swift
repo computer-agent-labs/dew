@@ -49,14 +49,19 @@ extension AppState {
     // periodic check.
     if let routing = engine.routing {
       let watched = WatchedCookieProfiles()
-      live.watchCookieProfiles = { [weak routing, weak live] profiles in
+      live.watchCookieProfiles = { [weak self, weak routing, weak live] profiles in
         guard let routing else { return }
         let wanted = Set(profiles)
         for profile in watched.profiles.subtracting(wanted) { routing.unwatchChromiumCookies(.sync, profile: profile) }
         watched.profiles = wanted
+        self?.runtime.webKitRouting.follow.syncedProfiles = wanted
         for profile in wanted {
           routing.watchChromiumCookies(.sync, profile: profile, sites: nil) { [weak live] _ in live?.cookiesChanged() }
         }
+      }
+      // WebKit's changes the same way.
+      runtime.webKitRouting.onCookiesReported = { [weak live] profile in
+        if watched.profiles.contains(profile) { live?.cookiesChanged() }
       }
     }
     // End-to-end encrypted history: sealed by this Mac only with

@@ -2025,10 +2025,14 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// as `allCookies` has them: a superset of those sites' cookies, for a caller that filters them exactly. An engine
   /// that converts its cookies on read converts only these.
   func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord]
+  /// The profile's cookies that requests for `urls` can carry (never a site's whole set: another path's and another
+  /// subdomain's are missing), read without the rest of the store; nil when the engine has no such read (WebKit's has).
+  func cookies(profile: ProfileKind, for urls: Set<URL>) async -> [CookieRecord]?
   /// Calls `changed` with a profile whose cookie store reported a change (an engine whose store reports them: WebKit's
-  /// `WKHTTPCookieStoreObserver`). A report can come late or not at all (macOS 26 makes none for a page's response
-  /// cookie), so it only ever says a read may be out of date, never that one isn't.
-  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void)
+  /// `WKHTTPCookieStoreObserver`). A report can come late or not at all, so it only ever says a read may be out of date,
+  /// never that one isn't. Before macOS 27 WebKit's store reports none of a page's changes: there a page's word comes
+  /// with it, which says only that one of its cookies may have changed (`PageCookieWord`).
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind, PageCookieWord?) -> Void)
   /// `allCookies` tells this profile's partitioned cookies (Chromium patch 0119, profiles on disk): each has its
   /// `partitionKey`, "" for an opaque one. False: a partitioned cookie may come without it, as a plain one.
   func knowsCookiePartitions(profile: ProfileKind) -> Bool
@@ -2163,6 +2167,24 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// Pumps Chromium's UI thread for up to `budgetMs` until the open account's async profile context has initialized
   /// so cold-launch early browser creation executes immediately instead of queuing behind shell initialization.
   @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool
+}
+
+/// A WebKit page's word, before macOS 27, that one of its cookies may have changed (`BrowserEngine.observeCookieChanges`):
+/// it asked for something or loaded, or a script changed one. In memory only: its hosts are never logged or saved.
+public struct PageCookieWord: Sendable {
+  /// The page's own address.
+  public var page: URL
+  /// Where its loads went, redirects included, as WebKit told Dew.
+  public var loads: [URL]
+  /// The origins its requests went to, as named from inside the page's process, so not to be trusted: `cap` of them
+  /// at most, and only the page's own site's, count.
+  public var origins: [String]
+  public static let cap = 8
+  public init(page: URL, loads: [URL] = [], origins: [String] = []) {
+    self.page = page
+    self.loads = loads
+    self.origins = origins
+  }
 }
 
 /// Which sites' cookies changed (`BrowserEngine.watchCookieChanges`).
