@@ -386,9 +386,11 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
   mark is copied into the other (`mirror`: what it lacks or keeps otherwise is written, what only it has is deleted).
   Both changed: the engine whose protected (HttpOnly) cookies changed leads, whatever pages are open: the one whose set
   of them changed (a cookie added or gone: a sign-in or a sign-out from the site's server), else the one whose values
-  of them changed, a renewed expiry alone not counting. The mark keeps a hash of each for this. With both or neither,
-  the engine that alone has a page of the site open leads, else the site's latest load's (this run's latest document,
-  else the mark's); with pages in both, nothing is written until one closes. Each store is read again just before its writes (WebKit's not when the check's
+  of them changed, a renewed expiry alone not counting. The mark keeps a hash of each for this. So a protected cookie
+  gained or lost on one side beats a sign-in on the other that only gave a protected cookie a new value, even with only
+  the sign-in's page open. When both stores' sets of protected cookies changed, or neither's did and both or neither
+  changed their values, the engine that alone has a page of the site open leads, else the site's latest load's (this
+  run's latest document, else the mark's); with pages in both, nothing is written until one closes. Each store is read again just before its writes (WebKit's not when the check's
   own read of it was its last wait and nothing waited since, so a new read would be taken at the same point): a cookie a
   page set since the first read stays, and the site keeps its old mark for the next check. This holds on macOS 26 too,
   where WebKit reports no change: it rests on when the read was taken, not on change reports.

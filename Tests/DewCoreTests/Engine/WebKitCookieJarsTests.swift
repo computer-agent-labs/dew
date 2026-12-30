@@ -62,6 +62,8 @@ final class WebKitCookieJarsTests: XCTestCase {
        [.webkit], nil, .copy(from: .chromium), "a protected cookie whose expiry alone was renewed isn't a change"),
       (signedIn, [anon, tracker, cookie("bot", "x", httpOnly: true)], [.webkit], nil, .copy(from: .webkit),
        "both sets of protected cookies changed: the rule above"),
+      ([cookie("sid", "user", httpOnly: true), tracker], [anon, tracker, cookie("bot", "x", httpOnly: true)], [.chromium], nil,
+       .copy(from: .webkit), "a known limit: a protected cookie gained on one side beats a sign-in that only changed a value, open page or not"),
       (signedIn, [anon, tracker, cookie("bot", "x", httpOnly: true)], [.chromium, .webkit], nil, .wait(lead: .webkit),
        "and its wait"),
       ([anon, cookie("_ga", "3")], tracked, [.chromium], nil, .copy(from: .chromium), "neither's protected cookies: the rule above"),

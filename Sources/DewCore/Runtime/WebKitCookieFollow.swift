@@ -56,6 +56,8 @@ public final class WebKitCookieFollow {
   /// How long a page's load waits for its site's cookies at most: past it, the load goes as things are, and the copy
   /// goes on unwaited (a store that doesn't answer).
   public var loadWait: Duration = .seconds(3)
+  /// Sleeps out `loadWait` (tests end it at a point of their choosing).
+  var loadWaitSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
   /// How long a check waits for a store it wrote to confirm the writes are on disk before it saves their marks (unconfirmed
   /// past it: no mark taken).
   var flushWait: Duration = .seconds(1)
@@ -285,7 +287,7 @@ public final class WebKitCookieFollow {
     // Bounded: a store that never answers doesn't hold the page for ever.
     final class Ended { var value = false }
     let ended = Ended()
-    await CookieTurns.run(within: loadWait) {
+    await CookieTurns.run(within: loadWait, sleep: loadWaitSleep) {
       if let stale { await stale.value }
       await start(waiting: true).wait()
       ended.value = true

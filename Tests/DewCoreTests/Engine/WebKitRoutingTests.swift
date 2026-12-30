@@ -3336,10 +3336,17 @@ final class WebKitRoutingTests: XCTestCase {
     follow.documentCommitted(url, profile: .shared, engine: .chromium)
     runtime.unload(tab)
     let marks = defaults.data(forKey: WebKitCookieFollow.marksKey)
-    follow.loadWait = .milliseconds(20)
-    let held = LoadGate()
-    webKit.importCookiesHold = { await held.wait() }
-    await follow.ready(for: url, profile: .shared, in: .webkit)
+    // The load's wait runs out while the copy's write into WebKit is held.
+    let held = LoadGate(), writing = LoadGate(), waitOver = LoadGate()
+    follow.loadWaitSleep = { _ in await waitOver.wait() }
+    webKit.importCookiesHold = {
+      writing.open()
+      await held.wait()
+    }
+    let loading = Task { await follow.ready(for: url, profile: .shared, in: .webkit) }
+    await writing.wait()
+    waitOver.open()
+    await loading.value
     // The page's request went; its answer signs it in anew in WebKit before the held copy writes.
     follow.documentCommitted(url, profile: .shared, engine: .webkit)
     webKit.pageSetCookieUnreported(c("sid", "webkit-new"), profile: .shared)
