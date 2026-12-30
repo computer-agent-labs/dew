@@ -1,0 +1,47 @@
+<!doctype html>
+<html data-fixture="extension-matrix.every-frame">
+<head><meta charset="utf-8"><title>A page with frames of several kinds</title>
+<script src="/__config.js"></script></head>
+<body>
+<h1>Frames of several kinds</h1>
+<!-- Its own site's; another site's (localhost) with a frame of this site inside; one at a third address ([::1]) with a
+     blank one inside, which has that address's origin; three sandboxed ones, which have no origin of their own: one of
+     this site, one at the third address and a blank one; one the page writes itself (which takes the page's address);
+     a blob of the page's; and a blank one. -->
+<iframe id="same"></iframe>
+<iframe id="other"></iframe>
+<iframe id="denied"></iframe>
+<iframe id="sandboxed" sandbox="allow-scripts"></iframe>
+<iframe id="sandboxed-denied" sandbox="allow-scripts"></iframe>
+<iframe id="sandboxed-blank" sandbox="allow-scripts"></iframe>
+<iframe id="written"></iframe>
+<iframe id="blob"></iframe>
+<iframe id="blank"></iframe>
+<script>
+const marks = document.documentElement.dataset;
+marks.befRan = '[]';
+marks.befLoaded = '[]';
+const add = (key, value) => { marks[key] = JSON.stringify(JSON.parse(marks[key]).concat([value])); };
+addEventListener('message', (e) => {
+  if (e.data && e.data.befRan) add('befRan', e.data.befRan);
+  if (e.data && e.data.befLoaded) add('befLoaded', e.data.befLoaded);
+});
+const child = '/extension-matrix/every-frame-child.html?k=';
+const local = location.protocol + '//127.0.0.1:' + location.port;
+const other = local.replace('127.0.0.1', 'localhost');
+const third = FIXTURE.origin.replace('127.0.0.1', '[::1]');
+// Sends the frame `id` to the address the extension has no access to.
+window.sendAway = (id) => { document.getElementById(id).src = third + child + 'away-' + id; };
+document.getElementById('same').src = child + 'same';
+document.getElementById('other').src = other + child + 'other&inner=' + encodeURIComponent(local + child + 'inner');
+document.getElementById('denied').src = third + child + 'denied&inner=about:blank';
+document.getElementById('sandboxed').src = child + 'sandboxed';
+document.getElementById('sandboxed-denied').src = third + child + 'sandboxed-denied';
+document.getElementById('blob').src = URL.createObjectURL(new Blob(
+  ["<!doctype html><body><p>blob</p><script>addEventListener('load', () => top.postMessage({ befLoaded: 'blob' }, '*'))<\/script></body>"], { type: 'text/html' }));
+const written = document.getElementById('written').contentDocument;
+written.open(); written.write('<!doctype html><body><p>written</p></body>'); written.close();
+window.__ready = true;
+</script>
+</body>
+</html>

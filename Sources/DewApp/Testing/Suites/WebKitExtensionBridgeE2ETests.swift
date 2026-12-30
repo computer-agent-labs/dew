@@ -937,6 +937,159 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.expect(!keptOutlineAfter.contains("rgb(9, 8, 7)"), "\"removed\" not reaching Dew: CSS sent to the frame never reached the other site's document", keptOutlineAfter)
       }
 
+      s.test("an extension with no content scripts runs script and CSS in every frame of a WebKit page it has access to, as on a Chromium page: its site's, another site's and one inside that, in its world and the page's, a sandboxed one of its site included, each under one id; never in a frame it has no access to, a blank sandboxed one, or one that went elsewhere after Dew listed it",
+             timeout: 180, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-every-frame-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        ctx.onCleanup { WebKitExtensionBridge.testAfterFrameListing = nil }
+        await extensions.refresh()
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
+
+        /// The fixture with each of its frames loaded.
+        @MainActor func open(_ name: String, chromium: Bool = false) async throws -> any BrowserHandle {
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/every-frame.html", query: ["n": name], alt: chromium)
+          ctx.expectEqual(page.pageEngine, chromium ? .chromium : .webkit, "\(name): the page's engine")
+          for frame in ["same", "other", "inner", "denied", "sandboxed", "sandboxed-denied", "blob"] { try await loaded(page, frame) }
+          return page
+        }
+        @MainActor func loaded(_ page: any BrowserHandle, _ frame: String) async throws {
+          try await ctx.waitForJS(page, "JSON.parse(document.documentElement.dataset.befLoaded).includes('\(frame)')", timeout: 20)
+        }
+        /// The extension's click, with what to do; its answer.
+        @MainActor func ask(_ page: any BrowserHandle, _ what: String) async throws -> JSONValue {
+          _ = try await ctx.js(page, "(delete document.documentElement.dataset.befAnswer, document.documentElement.dataset.befRan = '[]', document.documentElement.dataset.befAsk = \(WebKitExtensionBridge.jsonString(what)), true)")
+          system.togglePopup(id)
+          let raw = try await ctx.waitForJS(page, "document.documentElement.dataset.befAnswer || ''", timeout: 20).string ?? ""
+          return (try? JSONSerialization.jsonObject(with: Data(raw.utf8))).map { JSONValue(any: $0) } ?? .null
+        }
+        @MainActor func names(_ answer: JSONValue) -> [String] { (answer["frames"].array ?? []).compactMap { $0["name"].string }.sorted() }
+        @MainActor func ids(_ answer: JSONValue) -> [String: Int] {
+          Dictionary((answer["frames"].array ?? []).compactMap { f in f["name"].string.flatMap { n in f["frameId"].double.map { (n, Int($0)) } } },
+                     uniquingKeysWith: { a, _ in a })
+        }
+        /// Every frame a script ran in by the page's own word, answered or not.
+        @MainActor func ran(_ page: any BrowserHandle) async -> String {
+          await ctx.sleep(0.3)  // a frame's word to the top page, which nothing waits for
+          return (try? await ctx.js(page, "document.documentElement.dataset.befRan"))?.string ?? "-"
+        }
+        @MainActor func outlines(_ answer: JSONValue) -> [String: Bool] {
+          Dictionary((answer["frames"].array ?? []).compactMap { f in f["name"].string.map { ($0, f["outline"].string == "rgb(4, 5, 6)") } },
+                     uniquingKeysWith: { a, _ in a })
+        }
+        let main = #"{"op":"script","world":"MAIN"}"#, isolated = #"{"op":"script","world":"ISOLATED"}"#
+        let reached = ["blob", "inner", "other", "same", "sandboxed", "top", "written"]
+
+        // What Chromium does with the same page.
+        let chromium = try await open("chromium", chromium: true)
+        for (world, what) in [("MAIN", main), ("ISOLATED", isolated)] {
+          let answer = try await ask(chromium, what)
+          ctx.log("EVERY-FRAME|Chromium|\(world)|\(answer.brief(1500))")
+          ctx.expect(Set(reached).isSubset(of: names(answer)) && !names(answer).contains { $0.contains("denied") }, "Chromium, \(world): the frames with access", "\(names(answer))")
+        }
+
+        let page = try await open("webkit")
+        let inMain = try await ask(page, main)
+        var said = await ran(page)
+        ctx.log("EVERY-FRAME|WebKit|MAIN|\(inMain.brief(1500))|ran \(said)")
+        ctx.expectEqual(names(inMain), reached, "the page's world: every frame with access, none other")
+        ctx.expect(!said.contains("denied") && !said.contains("about:blank"), "the page's world: nothing ran without access or in a blank frame", said)
+        let first = ids(inMain)
+        ctx.expectEqual(first["top"], 0, "the top frame is 0")
+        ctx.expectEqual(Set(first.values).count, first.count, "each frame has an id of its own")
+
+        let inOwn = try await ask(page, isolated)
+        said = await ran(page)
+        ctx.log("EVERY-FRAME|WebKit|ISOLATED|\(inOwn.brief(1500))|ran \(said)")
+        ctx.expectEqual(names(inOwn), (reached + ["about:blank"]).sorted(), "the extension's world: every frame with access, the page's blank one included, not the sandboxed one or the one inside the frame without access")
+        ctx.expect(!said.contains("denied"), "the extension's world: nothing ran without access", said)
+        ctx.expectEqual(said.components(separatedBy: "about:blank").count - 1, 1, "nothing ran in the blank frame whose origin it has no access to, or in the sandboxed one")
+        for (name, frame) in first { ctx.expectEqual(ids(inOwn)[name], frame, "\(name): the same id once the extension's world is there") }
+        for frame in inOwn["frames"].array ?? [] {
+          let name = frame["name"].string ?? "-"
+          ctx.expectEqual(frame["sender"]["frameId"].double, frame["frameId"].double, "\(name): its message to the worker comes from the same id")
+          if name != "top" { ctx.expectEqual(frame["sender"]["documentId"].string, frame["documentId"].string, "\(name): and the same document") }
+        }
+        // A frame inside another names it as its parent, by the id it was given before it had said anything.
+        let listed = try await ask(page, #"{"op":"frames"}"#)["frames"].array ?? []
+        let parents = Dictionary(listed.compactMap { f in f["frameId"].double.flatMap { i in f["parentFrameId"].double.map { (Int(i), Int($0)) } } }, uniquingKeysWith: { a, _ in a })
+        for (name, parent) in [("same", 0), ("other", 0), ("sandboxed", 0), ("inner", first["other"] ?? -2)] {
+          ctx.expectEqual(first[name].flatMap { parents[$0] }, parent, "\(name): its parent's id")
+        }
+        if let inner = first["inner"] {
+          let one = try await ask(page, #"{"op":"script","world":"ISOLATED","frameIds":[\#(inner)]}"#)
+          ctx.expectEqual(names(one), ["inner"], "by its id: that frame alone")
+        }
+        if let document = inOwn["frames"].array?.first(where: { $0["name"].string == "inner" })?["documentId"].string {
+          let one = try await ask(page, #"{"op":"script","world":"ISOLATED","documentIds":["\#(document)"]}"#)
+          ctx.expectEqual(names(one), ["inner"], "by its document's id: that frame alone")
+        }
+        // CSS too: in and out of the same frames.
+        _ = try await ask(page, #"{"op":"insertCSS"}"#)
+        let styled = outlines(try await ask(page, isolated))
+        ctx.expect(reached.allSatisfy { styled[$0] == true }, "insertCSS in every frame", "\(styled)")
+        _ = try await ask(page, #"{"op":"removeCSS"}"#)
+        let plain = outlines(try await ask(page, isolated))
+        ctx.expect(reached.allSatisfy { plain[$0] == false }, "removeCSS in every frame", "\(plain)")
+
+        // By the id a page-world call gave, where the extension has said nothing yet; and CSS in frames it never spoke from.
+        let fresh = try await open("fresh")
+        _ = try await ask(fresh, #"{"op":"insertCSS"}"#)
+        let freshMain = try await ask(fresh, main)
+        ctx.expect(reached.allSatisfy { outlines(freshMain)[$0] == true }, "insertCSS in frames the extension never spoke from", "\(outlines(freshMain))")
+        if let other = ids(freshMain)["other"] {
+          let one = try await ask(fresh, #"{"op":"script","world":"MAIN","frameIds":[\#(other)]}"#)
+          ctx.expectEqual(names(one), ["other"], "by the id a call in the page's world gave")
+        }
+
+        // A frame that goes elsewhere between the listing and the script: nothing runs there, in either world.
+        // A sandboxed one included, on a page the extension hasn't spoken from for its own world (there it's checked by
+        // its address, not yet by a token).
+        for (world, what, frame, anew) in [("MAIN", main, "same", false), ("ISOLATED", isolated, "other", false),
+                                           ("MAIN", main, "sandboxed", false), ("ISOLATED", isolated, "sandboxed", true)] {
+          let at = anew ? try await open("again") : fresh
+          WebKitExtensionBridge.testAfterFrameListing = { listed in
+            guard listed === at else { return }
+            WebKitExtensionBridge.testAfterFrameListing = nil
+            _ = try? await ctx.js(at, "(sendAway('\(frame)'), true)")
+            _ = try? await ctx.waitForJS(at, "JSON.parse(document.documentElement.dataset.befLoaded).includes('away-\(frame)')", timeout: 20)
+          }
+          let answer = try await ask(at, what)
+          said = await ran(at)
+          let went = (try? await ctx.js(at, "JSON.parse(document.documentElement.dataset.befLoaded).includes('away-\(frame)')"))?.truthy ?? false
+          ctx.log("EVERY-FRAME|\(frame) sent away after the listing|\(world)|\(answer.brief(1500))|ran \(said)")
+          ctx.expect(went, "\(world): the frame was sent away after the listing")
+          ctx.expect(!said.contains("away") && !names(answer).contains { $0.contains("away") }, "\(world): nothing ran where the frame went", said)
+          ctx.expect(names(answer).contains("top"), "\(world): the rest still ran", "\(names(answer))")
+        }
+
+        // Frames another extension's content scripts named first: this one's script still reaches them, under the same ids.
+        let second = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(second) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the second probe in WebKit", timeout: 15) { host.statuses.first { $0.id == second }?.loaded == true }
+        let shared = try await open("shared")
+        try await ctx.waitForJS(shared, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+        // The other's document ids are never this one's to see.
+        let besideMain = try await ask(shared, main)
+        ctx.expectEqual(names(besideMain), reached, "the page's world, frames another extension named first")
+        for frame in besideMain["frames"].array ?? [] where frame["name"].string != "top" {
+          ctx.expect(frame["documentId"].string == nil, "\(frame["name"].string ?? "-"): no document id where only another extension has spoken")
+        }
+        let beside = try await ask(shared, isolated)
+        ctx.log("EVERY-FRAME|beside another extension's content scripts|\(beside.brief(1500))")
+        ctx.expect(Set(reached).isSubset(of: names(beside)), "frames another extension named first", "\(names(beside))")
+        for frame in beside["frames"].array ?? [] {
+          ctx.expectEqual(frame["sender"]["frameId"].double, frame["frameId"].double, "\(frame["name"].string ?? "-"): one id beside another extension")
+        }
+      }
+
       s.test("tab calls on a WebKit page's stand-in act on the page: navigate, back, reload, front, mute, duplicate, a refused discard, and remove; the tab is complete, and follows the page's History API address for tabs.get and a script",
              timeout: 180, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

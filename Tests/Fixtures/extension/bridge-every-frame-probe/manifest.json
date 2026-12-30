@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Bridge Every Frame Probe",
+  "version": "1.0",
+  "description": "E2E: no content scripts; a click runs what the page asks (script in every frame in either world, script by frame or document id, CSS in every frame, the frames webNavigation lists) and leaves the answer on the page. Access to 127.0.0.1 and localhost, so a frame at [::1] is one it has no access to.",
+  "permissions": ["scripting", "webNavigation"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": {"service_worker": "sw.js"},
+  "action": {"default_title": "Every frame probe"}
+}

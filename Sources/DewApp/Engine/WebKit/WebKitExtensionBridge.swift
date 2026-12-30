@@ -1211,12 +1211,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       let frameID: Int
       if info.isMainFrame {
         frameID = 0
-      } else if let known = standIn.frameIDs[key] {
-        frameID = known
       } else {
-        frameID = standIn.nextFrameID
-        standIn.nextFrameID += 1
-        standIn.frameIDs[key] = frameID
+        frameID = self.frameID(standIn, key)
       }
       frame = Frame(token: token, frameID: frameID, webKitFrame: info.isMainFrame ? AnyHashable(0) : key, info: info, url: url,
                     origin: origin, parentTop: body["parentTop"] as? Bool == true)
@@ -1510,58 +1506,77 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let allFrames = event["allFrames"] as? Bool == true
     let frameIDs = Set((event["frameIds"] as? [NSNumber] ?? []).map(\.intValue))
     let documentIDs = Set((event["documentIds"] as? [String] ?? []).map { $0.uppercased() })
-    // The WebKit frames the bridge knows (those where a content script of an extension it serves said hello; WebKit
-    // tells of no others), once each, under the caller's own token there when it has one.
-    var known: [Int: Frame] = [:]
-    for frame in standIn.frames.values {
-      if let seen = known[frame.frameID], seen.extensions.contains(extensionID) || !frame.extensions.contains(extensionID) { continue }
-      known[frame.frameID] = frame
-    }
-    let entry = { (frame: Frame) -> (id: Int, token: String?, info: WKFrameInfo?, origin: String?) in
-      (frame.frameID, frame.token, frame.frameID == 0 ? nil : frame.info, frame.frameID == 0 ? nil : frame.origin)
-    }
-    // The frames it's for: the top frame by default, all with `allFrames`, or those named.
-    var targets: [(id: Int, token: String?, info: WKFrameInfo?, origin: String?)] = []
+    // The frames it's for: the top frame by default, all with `allFrames`, or those named. The top frame goes at once.
+    // The rest come from WebKit's list of the page's frames, asked for now and used once the top frame is done: the
+    // extension's next call to the top frame can't run before this one, and a frame its script makes there isn't in it.
+    let known = knownFrames(standIn, extensionID)
+    var targets: [InjectionTarget] = []
+    var listing: Task<[ListedFrame]?, Never>?
     if !documentIDs.isEmpty {
-      targets = known.values.filter { documentIDs.contains($0.token.uppercased()) }.map(entry)
+      targets = known.values.filter { $0.token.map { documentIDs.contains($0.uppercased()) } ?? false }
     } else if allFrames {
-      targets = [(0, known[0]?.token, nil, nil)] + known.values.filter { $0.frameID != 0 }.sorted { $0.frameID < $1.frameID }.map(entry)
+      targets = [known[0] ?? .top]
+      listing = Self.listFrames(page.webView)
+      if listing == nil { targets += known.values.filter { $0.id != 0 }.sorted { $0.id < $1.id } }
     } else {
       let ids = frameIDs.isEmpty ? [0] : frameIDs
-      targets = ids.sorted().compactMap { id in id == 0 ? (0, known[0]?.token, nil, nil) : known[id].map(entry) }
+      targets = ids.sorted().compactMap { id in id == 0 ? known[0] ?? .top : known[id] }
+      // An id given for a frame no extension's script has spoken from yet (a call in the page's world gave it).
+      let given = Set(standIn.frameIDs.values)
+      if ids.contains(where: { $0 != 0 && known[$0] == nil && given.contains($0) }) { listing = Self.listFrames(page.webView) }
     }
-    guard !targets.isEmpty else {
+    guard !targets.isEmpty || listing != nil else {
       DewExtensionBridge.answerInjection(request, frames: nil, error: "No frame with that id in the tab.")
       return
     }
     // Each subframe it runs in must be one the extension may access (the top frame was checked by Chromium).
-    targets = targets.filter { target in
-      guard target.id != 0, let url = target.info?.request.url else { return true }
-      return DewExtensionBridge.canAccess(inBrowser: standIn.browserID, extension: extensionID, url: url)
-    }
-    guard !targets.isEmpty else {
+    let mayAccess = { (target: InjectionTarget) in target.id == 0 || Self.canAccess(standIn, extensionID, target) }
+    let found = targets.count
+    targets = targets.filter(mayAccess)
+    guard !targets.isEmpty || listing != nil else {
       DewExtensionBridge.answerInjection(request, frames: nil, error: "Cannot access contents of the page.")
       return
+    }
+    let queue = InjectionQueue(targets, found: found)
+    if let listing {
+      queue.more = { [weak self, weak standIn, weak page] in
+        let listed = await listing.value
+        if TestLaunch.isE2E(), let page, let hold = Self.testAfterFrameListing { await hold(page) }
+        // The list is of the document that was checked; one the page has left since has nothing more to run in.
+        guard let self, let standIn, let page, standIn.documentGeneration == generation else { return (0, []) }
+        var subframes = self.subframes(standIn, extensionID, listed).filter { allFrames || (frameIDs.contains($0.id) && known[$0.id] == nil) }
+        let webView = page.webView
+        let asked = subframes.indices.filter { !Self.hasWebAddress(subframes[$0]) }.map { at in
+          let info = subframes[at].info
+          return (at, Task { @MainActor in
+            (try? await webView.callAsyncJavaScript("return self.origin;", arguments: [:], in: info, contentWorld: WebKitPageScripts.world)) as? String
+          })
+        }
+        for (at, own) in asked { subframes[at].origin = await own.value }
+        return (subframes.count, subframes.filter(mayAccess))
+      }
     }
     let world: WKContentWorld = mainWorld ? .page : Self.world(extensionID)
     let cssSources = kind == "removeCSS" && sources.isEmpty
       ? files.compactMap { file in self.cloneFolders[extensionID].flatMap { try? String(contentsOf: $0.appending(path: file), encoding: .utf8) } }
       : sources
-    Task { @MainActor in
+    // The page isn't kept while WebKit lists its frames: closed by then, there's nothing left to run in.
+    Task { @MainActor [weak page] in
       var results: [[String: Any]] = []
-      for target in targets {
+      while let target = await queue.next() {
+        guard let page else { break }
         var result: [String: Any] = ["frameId": target.id]
         if let token = target.token { result["documentId"] = token }
         // Access was checked for the document a subframe's content script said hello from, and for the top frame's address
         // when the request came; WebKit runs script in whatever document the frame holds when it runs. So the script
         // itself first checks, before anything else runs, that it's still that document: in a subframe in the extension's
-        // world, Dew's bridge there with that document's token (never put there here first); in the page's world, and in
-        // the top frame (whose bridge, if any, Dew may put there below), the origin that was checked. Unconfirmed, nothing
-        // runs (`Self.refused`).
-        let byOrigin = mainWorld || target.id == 0
+        // world, Dew's bridge there with that document's token; in the page's world, in the top frame (whose bridge, if
+        // any, Dew may put there below), and in a subframe where the extension has no bridge yet, the origin that was
+        // checked. Unconfirmed, nothing runs (`Self.refused`).
+        let byOrigin = mainWorld || target.id == 0 || !target.bridged
         let checkedOrigin = target.id == 0 ? topOrigin : target.origin
-        let guardArguments: [String: Any] = byOrigin ? ["__dewOrigin": checkedOrigin ?? ""] : ["__dewToken": target.token ?? ""]
-        let guardScript = byOrigin ? Self.pageWorldGuard : Self.extensionWorldGuard
+        var guardArguments: [String: Any] = byOrigin ? ["__dewOrigin": checkedOrigin ?? ""] : ["__dewToken": target.token ?? ""]
+        var guardScript = !byOrigin ? Self.extensionWorldGuard : target.id == 0 || mainWorld ? Self.pageWorldGuard : Self.ownWorldGuard
         if byOrigin ? (checkedOrigin ?? "null") == "null" : target.token == nil {
           result["error"] = Self.refusedError
           results.append(result)
@@ -1600,15 +1615,22 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
             // popup injects its script on a click). In a world WebKit never set up (the page was open before the
             // extension loaded), the shim stands on what WebKit's namespace would have given it; never in the page's
             // own world.
-            // A subframe already has its bridge (its document's token is checked): the shim goes only into the top frame,
-            // and only into the document that was checked.
+            // The shim goes only into the document that was checked. A subframe that takes it is known by its token from
+            // then on, for this call's own scripts too.
             var refusedHere = false
-            if !mainWorld, target.id == 0 {
+            if !mainWorld, target.id == 0 || !target.bridged {
               let namespace = self.namespaceStandIn(extensionID, private: page.profile.isIncognito)
-              let shimmed = try? await page.webView.callAsyncJavaScript(guardScript + WebKitExtensionShim.source,
+              let shimmed = try? await page.webView.callAsyncJavaScript(guardScript + WebKitExtensionShim.source + Self.bridgeToken,
                                                                        arguments: (namespace.map { ["__dewNamespace": $0] } ?? [:]).merging(guardArguments) { a, _ in a },
                                                                        in: target.info, contentWorld: world)
               refusedHere = shimmed as? String == Self.refused
+              if !refusedHere, let token = shimmed as? String {
+                result["documentId"] = token
+                if target.id != 0 {
+                  guardArguments = ["__dewToken": token]
+                  guardScript = Self.extensionWorldGuard
+                }
+              }
             }
             for source in sources where !refusedHere {
               value = try await page.webView.callAsyncJavaScript(guardScript + "return await (0, eval)(source);",
@@ -1627,8 +1649,144 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
         results.append(result)
       }
-      DewExtensionBridge.answerInjection(request, frames: results, error: nil)
+      if results.isEmpty {
+        let error = queue.found == 0 ? "No frame with that id in the tab." : "Cannot access contents of the page."
+        DewExtensionBridge.answerInjection(request, frames: nil, error: error)
+      } else {
+        DewExtensionBridge.answerInjection(request, frames: results, error: nil)
+      }
     }
+  }
+
+  // MARK: The frames an injection goes into
+
+  /// A frame an extension's script or CSS is for.
+  private struct InjectionTarget {
+    let id: Int
+    /// Its document, where the calling extension's script has said hello there: Dew's bridge is then in the extension's
+    /// world, under that token. Another extension's token is never given to it.
+    var token: String?
+    var bridged = false
+    /// nil for the top frame.
+    var info: WKFrameInfo?
+    var origin: String?
+    static let top = InjectionTarget(id: 0)
+  }
+
+  /// The frames of one injection in the order it goes into them, and what's found of the rest once those are done.
+  @MainActor private final class InjectionQueue {
+    private var targets: ArraySlice<InjectionTarget>
+    /// How many frames it was for, those the extension may not access included.
+    private(set) var found: Int
+    var more: (@MainActor () async -> (found: Int, targets: [InjectionTarget]))?
+
+    init(_ targets: [InjectionTarget], found: Int) {
+      self.targets = targets[...]
+      self.found = found
+    }
+
+    func next() async -> InjectionTarget? {
+      if targets.isEmpty, let more {
+        self.more = nil
+        let rest = await more()
+        found += rest.found
+        targets = rest.targets[...]
+      }
+      return targets.popFirst()
+    }
+  }
+
+  /// A frame of a page as WebKit lists it, made and read on the main thread.
+  private struct ListedFrame: @unchecked Sendable { let info: WKFrameInfo; let key: AnyHashable }
+
+  /// WebKit's frame tree (`_frames:`, SPI, the same on macOS 15, 26 and 27; no public call names a page's frames), asked
+  /// for at once: the subframes, each after the one it's in. nil without the call, or where its frames have no handle to
+  /// tell them apart by; its answer nil when WebKit gave no tree.
+  private static func listFrames(_ webView: WKWebView) -> Task<[ListedFrame]?, Never>? {
+    let selector = NSSelectorFromString("_frames:")
+    guard webView.responds(to: selector), WKFrameInfo.instancesRespond(to: NSSelectorFromString("_handle")) else { return nil }
+    typealias Frames = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSObject?) -> Void) -> Void
+    let (answers, answer) = AsyncStream.makeStream(of: FrameTree.self)
+    unsafeBitCast(webView.method(for: selector), to: Frames.self)(webView, selector) {
+      answer.yield(FrameTree(root: $0))
+      answer.finish()
+    }
+    return Task { @MainActor in
+      var listed: [ListedFrame] = []
+      @MainActor func add(_ node: NSObject) {
+        guard node.responds(to: NSSelectorFromString("childFrames")), let children = node.value(forKey: "childFrames") as? [NSObject] else { return }
+        for child in children {
+          guard child.responds(to: NSSelectorFromString("info")), let info = child.value(forKey: "info") as? WKFrameInfo else { continue }
+          if let key = handle(info) { listed.append(ListedFrame(info: info, key: key)) }
+          add(child)
+        }
+      }
+      var tree: FrameTree?
+      for await given in answers { tree = given }
+      guard let root = tree?.root else { return nil }
+      add(root)
+      return listed
+    }
+  }
+
+  /// WebKit's answer to `_frames:`, made and read on the main thread; it only passes through a stream.
+  private struct FrameTree: @unchecked Sendable { let root: NSObject? }
+
+  /// The frames extensions' scripts have said hello from, by id, each under `extensionID`'s own token, if it has one.
+  private func knownFrames(_ standIn: StandIn, _ extensionID: String) -> [Int: InjectionTarget] {
+    var known: [Int: InjectionTarget] = [:]
+    for frame in standIn.frames.values {
+      let bridged = frame.extensions.contains(extensionID)
+      if let seen = known[frame.frameID], seen.bridged || !bridged { continue }
+      known[frame.frameID] = InjectionTarget(id: frame.frameID, token: bridged ? frame.token : nil, bridged: bridged, info: frame.frameID == 0 ? nil : frame.info,
+                                             origin: frame.frameID == 0 ? nil : Self.checkedOrigin(frame.info))
+    }
+    return known
+  }
+
+  /// The page's subframes as WebKit `listed` them, each with the id extensions know it by: one no extension's script has
+  /// spoken from gets the id its first hello will find (`register`). Those known, when WebKit gave no list.
+  private func subframes(_ standIn: StandIn, _ extensionID: String, _ listed: [ListedFrame]?) -> [InjectionTarget] {
+    let known = knownFrames(standIn, extensionID)
+    guard let listed else { return known.values.filter { $0.id != 0 }.sorted { $0.id < $1.id } }
+    return listed.map { frame in
+      let id = frameID(standIn, frame.key)
+      return InjectionTarget(id: id, token: known[id]?.token, bridged: known[id]?.bridged ?? false, info: frame.info,
+                             origin: Self.checkedOrigin(frame.info))
+    }
+  }
+
+  /// The origin the script checks for in a subframe: a server's page's by its address, as its access is, since WebKit can
+  /// give a sandboxed one none of its own (macOS 15); any other as WebKit has it.
+  private static func checkedOrigin(_ info: WKFrameInfo) -> String {
+    guard let url = info.request.url, ["http", "https"].contains(url.scheme?.lowercased()) else { return origin(info.securityOrigin) }
+    return origin(of: url)
+  }
+
+  /// The id of the page's subframe `key`: the one it has, or the next.
+  private func frameID(_ standIn: StandIn, _ key: AnyHashable) -> Int {
+    if let known = standIn.frameIDs[key] { return known }
+    defer { standIn.nextFrameID += 1 }
+    standIn.frameIDs[key] = standIn.nextFrameID
+    return standIn.nextFrameID
+  }
+
+  /// Whether the subframe `target` holds a page from a server or a file. That one is checked by its address, sandboxed or
+  /// not, as in Chrome. Any other (a blank frame, a blob) goes by the origin its document has, none when it's sandboxed:
+  /// WebKit's list can leave that out (macOS 26, a blank frame) or give the address's in its place, so it's asked for in
+  /// Dew's own world, where the page can't answer for it.
+  private static func hasWebAddress(_ target: InjectionTarget) -> Bool {
+    ["http", "https", "file"].contains(target.info?.request.url?.scheme?.lowercased())
+  }
+
+  /// Whether `extensionID` may access the subframe `target`: by its address, or by its origin when that isn't one a
+  /// server or a file gave (a frame the page wrote itself), as the engine checks a content script's frame. One with
+  /// neither is left to the check in the script, which refuses it.
+  private static func canAccess(_ standIn: StandIn, _ extensionID: String, _ target: InjectionTarget) -> Bool {
+    var url = target.info?.request.url
+    if !hasWebAddress(target), let origin = target.origin, origin != "null" { url = URL(string: origin) }
+    guard let url, !url.absoluteString.isEmpty else { return true }
+    return DewExtensionBridge.canAccess(inBrowser: standIn.browserID, extension: extensionID, url: url)
   }
 
   // MARK: Inserted CSS
@@ -1747,6 +1905,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     heldConnects = nil
     for held in held { event(held) }
   }
+  /// For an E2E step: runs once a page's frames are listed for an extension's script or CSS, before it goes into them, so
+  /// a frame can go elsewhere in between. Ignored outside E2E.
+  static var testAfterFrameListing: (@MainActor (WebKitBrowserHandle) async -> Void)?
   static var keepsRemovedFrames: Bool { testKeepRemovedFrames && TestLaunch.isE2E() }
 
   /// What a guarded injection answers when its frame no longer holds the document that was checked (nothing else ran).
@@ -1764,6 +1925,14 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     if (location.origin !== __dewOrigin) return '\(refused)';
 
     """
+  /// The same in an extension's own world: a server's page by its address's origin, which a sandboxed one keeps there
+  /// alone; any other document by its own (a blank frame's `location` has none), which the page can't touch in this world.
+  static let ownWorldGuard = """
+    if ((location.protocol === 'http:' || location.protocol === 'https:' ? location : self).origin !== __dewOrigin) return '\(refused)';
+
+    """
+  /// After the shim: the token of the bridge in this document.
+  static let bridgeToken = "\nreturn globalThis.__dewBridge ? globalThis.__dewBridge.frame : null;"
 
   /// The style elements cascade as Chrome's inserted CSS does: ahead of the page's own style (the page wins a tie, and
   /// its !important wins), and at user level in the first cascade layer (any page rule wins, unless only ours is
@@ -1917,9 +2086,13 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   }
 
   static func frameKey(_ info: WKFrameInfo, token: String) -> AnyHashable {
+    handle(info) ?? AnyHashable(token)
+  }
+
+  private static func handle(_ info: WKFrameInfo) -> AnyHashable? {
     let selector = NSSelectorFromString("_handle")
-    if info.responds(to: selector), let handle = info.perform(selector)?.takeUnretainedValue() as? NSObject { return AnyHashable(handle) }
-    return AnyHashable(token)
+    guard info.responds(to: selector), let handle = info.perform(selector)?.takeUnretainedValue() as? NSObject else { return nil }
+    return AnyHashable(handle)
   }
 
   /// A profile folder's path as compared (`StandIn.profileFolder` against a storage change's).
