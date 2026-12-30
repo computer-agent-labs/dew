@@ -603,7 +603,7 @@ final class KeyboardMonitor {
 
   // MARK: Keys typed while the command bar opens
 
-  /// A key handed to the page that opens the command bar if the page passes on it (⌘T in Modern, ⌘L: layer-behind
+  /// A key handed to the page that opens the command bar if the page passes on it (⌘L: layer-behind
   /// shortcuts, the page has them first), with the keys typed since, oldest first.
   private var awaitingPage: (timestamp: TimeInterval, windowNumber: Int, held: [NSEvent])?
   private let awaitingPageTimeout = DelayedAction()

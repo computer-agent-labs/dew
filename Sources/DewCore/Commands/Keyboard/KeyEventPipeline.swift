@@ -427,9 +427,10 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 13. Chrome's reserved shortcuts (Classic: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T's quick search, next / previous page) run before the page,
-    // which never gets them: also while one of its fields is typed in, whatever the "If shortcuts conflict…"
-    // preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's own fields and modals keep them.
+    // 13. Chrome's reserved shortcuts (⌘T, ⌘W, ⌘N, ⇧⌘N, ⇧⌘W, ⇧⌘T, next / previous page; Modern's are
+    // `DefaultShortcuts.modernReserved`) run before the page, which never gets them: also while one of its fields is typed
+    // in, whatever the "If shortcuts conflict…" preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's
+    // own fields and modals keep them.
     if let dispatch = reservedDispatch(event, keys: keys, snapshot: snapshot) {
       return dispatch
     }
@@ -765,10 +766,13 @@ public final class KeyEventPipeline {
   // MARK: - Chrome's reserved shortcuts (step 13)
 
   private func reservedDispatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
-    guard let id = reservedCommand(event, keys: keys, snapshot: snapshot) else { return nil }
+    guard let match = reservedMatch(event, keys: keys, snapshot: snapshot) else { return nil }
     // A held ⌘T / ⌘N / ⌘⇧N opens one page or workspace: Chrome drops its repeats.
-    if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(id)) {
-      env.run(id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat)
+    if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(match.id)) {
+      // Modern's ⇧⌘N is a classic alias of ⇧W: still a chance to teach it, as in the main dispatch.
+      env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat,
+              via: env.classicAliasCommand(for: match.shortcut) == nil ? .key : .classicKey)
+      env.classicShortcutNudgeIfNeeded(for: match.shortcut)
     }
     return consumed(event)
   }
@@ -777,6 +781,11 @@ public final class KeyEventPipeline {
   /// mapping to look in when it isn't the snapshot's (the New Page's own field, whose search is a modal: step 9a'+).
   func reservedCommand(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot,
                        state: ShortcutMappingState? = nil) -> CommandID? {
+    reservedMatch(event, keys: keys, snapshot: snapshot, state: state)?.id
+  }
+
+  private func reservedMatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot,
+                             state: ShortcutMappingState? = nil) -> (id: CommandID, shortcut: Shortcut)? {
     guard let state = state ?? env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
     let flags = event.relevantModifiers
     let overrideFlag = env.overrideFlag
@@ -788,13 +797,13 @@ public final class KeyEventPipeline {
     if usesKeyFastPaths {
       for tier in tiers {
         var matchedAny = false
-        var reservedID: CommandID?
+        var reserved: (id: CommandID, shortcut: Shortcut)?
         index.forEachCandidate(in: tier) { item in
           let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
           if tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
             || (checkWithoutOverride && tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flagsWithoutOverride)) {
             if item.shortcut.reserved {
-              reservedID = item.id
+              reserved = (item.id, item.shortcut)
               matchedAny = true
               return false
             }
@@ -802,7 +811,7 @@ public final class KeyEventPipeline {
           }
           return true
         }
-        if matchedAny { return reservedID }
+        if matchedAny { return reserved }
       }
       return nil
     }
@@ -813,7 +822,7 @@ public final class KeyEventPipeline {
         let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
         if tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
           || (checkWithoutOverride && tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flagsWithoutOverride)) {
-          if item.shortcut.reserved { return item.id }
+          if item.shortcut.reserved { return (item.id, item.shortcut) }
           matchedAny = true
         }
       }

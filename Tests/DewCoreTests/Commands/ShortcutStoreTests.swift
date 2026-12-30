@@ -189,7 +189,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertFalse(store.shortcuts(for: .lazySearch).contains(Shortcut("t", [.command, .shift])), "the quick search's ⌘ key is ⌘J")
     // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
-    XCTAssertTrue(store.shortcuts(for: .createPrivateWorkspace)[2].layerBehind)
+    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace).map(\.reserved), [false, false, true], "only ⇧⌘N runs before the page")
     XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("w", .shift))
     XCTAssertEqual(store.shortcuts(for: .makeSubpage), [Shortcut(.rightArrow, .option), Shortcut(">", .shift)])
   }
@@ -282,18 +282,31 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.miniWindowMapping[.doneActivePage]?.first?.reserved, true, "⌘W in a mini-window too")
   }
 
-  /// Modern keeps its order: the classic aliases it has are layer-behind, zoom runs before the page; ⌘T, the recent
-  /// pages and Chrome's ⇧⌘T, ⇧⌘] and ⇧⌘[ are reserved.
-  func testModernKeepsItsOrderButNewPageIsReserved() {
-    let (store, _) = makeStore()
+  /// Modern keeps its order: the classic aliases it has are layer-behind, zoom runs before the page; Chrome's tab and
+  /// window keys (`modernReserved`) are reserved, also on a command remapped with its key kept, and after a restart.
+  func testModernKeepsItsOrderButChromesTabAndWindowKeysAreReserved() {
+    let (store, persistence) = makeStore()
     XCTAssertEqual(Set(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id)),
-                   [.newPage, .recentPageNext, .recentPagePrevious, .reopenClosedPage, .nextPageInActive, .previousPageInActive],
-                   "⌘T, the recent pages and Chrome's reserved tab keys run before the page")
+                   [.newPage, .doneActivePage, .newWindow, .createPrivateWorkspace, .closeWindow, .recentPageNext, .recentPagePrevious,
+                    .reopenClosedPage, .nextPageInActive, .previousPageInActive],
+                   "the recent pages and Chrome's reserved tab and window keys run before the page")
     XCTAssertEqual(store.appMapping[.newPage]?.first { $0 == Shortcut("t", .command) }?.layerBehind, false)
-    XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true)
     XCTAssertEqual(store.appMapping[.editActivePageLink]?.first { $0 == Shortcut("l", .command) }?.layerBehind, true)
-    XCTAssertEqual(store.appMapping[.doneActivePage]?.first?.layerBehind, true)
     XCTAssertEqual(store.appMapping[.zoomIn]?.first?.layerBehind, false)
+    let keys: [(CommandID, Shortcut)] = [(.doneActivePage, Shortcut("w", .command)), (.newWindow, Shortcut("n", .command)),
+                                         (.createPrivateWorkspace, Shortcut("n", [.command, .shift])), (.closeWindow, Shortcut("w", [.command, .shift]))]
+    for (index, (id, _)) in keys.enumerated() {
+      store.update(Shortcut(Character("\(index + 1)"), [.control, .option]), replacing: nil, for: id)
+    }
+    let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder)
+    for (name, store) in [("remapped", store), ("restarted", reloaded)] {
+      for (id, key) in keys {
+        XCTAssertEqual(store.appMapping[id]?.count, (store.defaultStandardMapping[id]?.count ?? 0) + 1, "\(id), \(name)")
+        let kept = store.appMapping[id]?.first { $0 == key }
+        XCTAssertEqual(kept?.reserved, true, "\(id), \(name)")
+        XCTAssertEqual(kept?.layerBehind, false, "\(id), \(name)")
+      }
+    }
   }
 
   /// Chrome's ⇧⌘T, ⇧⌘] and ⇧⌘[ run the same commands in both styles, before the page, and are the hint where the command
@@ -338,8 +351,10 @@ final class ShortcutStoreTests: XCTestCase {
   }
 
   /// Keys new in these defaults (⌘J for the quick search in both styles; Modern's ⇧⌘T, ⇧⌘] and ⇧⌘[; ⌃U and ⇧⌃U for Free
-  /// page and Free side page in both) give way to the same key the person already put on another command: theirs runs,
-  /// no clash they never made, and the new command keeps its other keys. A key put on the quick search still takes Save page's `b`, as before.
+  /// page and Free side page in both), and Modern's ⌘W, ⌘N and ⇧⌘N, which run before the page, give way to the same key
+  /// the person already put on another command: theirs runs, no clash they never made, and the new command keeps its other
+  /// keys. So do single keys (`keysGivingWayToRemaps`) for one put on a command whose own new keys give way (Save page,
+  /// Shelves, Free page). A key put on the quick search still takes Save page's `b`, as before.
   func testNewDefaultKeysGiveWayToKeysThePersonAlreadyUses() {
     // (style, key, the command it's new on, what that command reads as)
     let rows: [(ShortcutMappingMode, Shortcut, CommandID, [Shortcut])] = [
@@ -348,6 +363,9 @@ final class ShortcutStoreTests: XCTestCase {
       (.modern, Shortcut("t", [.command, .shift]), .reopenClosedPage, []),
       (.modern, Shortcut("]", [.command, .shift]), .nextPageInActive, []),
       (.modern, Shortcut("[", [.command, .shift]), .previousPageInActive, []),
+      (.modern, Shortcut("w", .command), .doneActivePage, []),
+      (.modern, Shortcut("n", .command), .newWindow, []),
+      (.modern, Shortcut("n", [.command, .shift]), .createPrivateWorkspace, [Shortcut("w", .shift), Shortcut("w", .control)]),
       (.modern, Shortcut("u", .control), .freeMainPage, []),
       (.classic, Shortcut("u", .control), .freeMainPage, []),
       (.modern, Shortcut("u", [.shift, .control]), .freeSidePage, []),
@@ -359,13 +377,26 @@ final class ShortcutStoreTests: XCTestCase {
       let (untouched, _) = makeStore(settings)
       XCTAssertEqual(untouched.appMapping.pairs.filter { Shortcut($0.shortcut.key, $0.shortcut.modifiers) == key }.map(\.id), [command],
                      "\(mode), \(key.dewDescription): the default, on nothing else")
-      settings.remappedCommands[CommandID.reloadPage.rawValue] = [Shortcut("r", .command), key]
-      let (store, _) = makeStore(settings)
-      let row = "\(mode), \(key.dewDescription)"
-      XCTAssertEqual(store.appMapping.pairs.first { $0.shortcut == key }?.id, .reloadPage, "\(row): the person's key runs theirs")
-      XCTAssertEqual(store.shortcuts(for: command), reads, row)
-      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "\(row): \(store.conflictingShortcuts.map(\.dewDescription))")
+      let single = DefaultShortcuts.keysGivingWayToRemaps(mode).contains { $0.shortcut == key }
+      let holders: [CommandID] = single ? [.reloadPage, .savePage, .saveSidePage, .showShelves, .freeMainPage, .freeSidePage] : [.reloadPage]
+      for holder in holders {
+        settings.remappedCommands = [holder.rawValue: [Shortcut("r", [.control, .option]), key]]
+        let (store, _) = makeStore(settings)
+        let row = "\(mode), \(key.dewDescription) on \(holder)"
+        XCTAssertEqual(store.appMapping.pairs.first { $0.shortcut == key }?.id, holder, "\(row): the person's key runs theirs")
+        XCTAssertEqual(store.shortcuts(for: command), reads, row)
+        // ⌘W on Shelves, which opens over a Peek too: a clash there, with the Peek's own ⌘W, which closes it.
+        let overPeek = key == Shortcut("w", .command) && DefaultShortcuts.overPeekCommands.contains(holder)
+        XCTAssertEqual(store.conflictingShortcuts, overPeek ? [key] : [], row)
+        XCTAssertEqual(store.conflictingCommandIDs, overPeek ? [.closePeek] : [], row)
+      }
     }
+    // Not to a Peek-only key, which never matches in a window: ⌘W is still Done's there, and ⇧⌘N the incognito workspace's.
+    var peek = CommandSettings()
+    peek.remappedCommands[CommandID.keepPopupAsPage.rawValue] = [Shortcut("w", .command), Shortcut("n", [.command, .shift])]
+    let (peekOnly, _) = makeStore(peek)
+    XCTAssertEqual(peekOnly.shortcuts(for: .doneActivePage), [Shortcut("w", .command)])
+    XCTAssertTrue(peekOnly.shortcuts(for: .createPrivateWorkspace).contains(Shortcut("n", [.command, .shift])))
     // An Undo list saved while ⇧⌘T was Undo's, read in Modern: Undo keeps ⇧⌘T, and Reopen closed page gives way.
     var undo = CommandSettings()
     undo.remappedCommands[CommandID.undoLastAction.rawValue] = [Shortcut("u"), Shortcut("t", [.command, .shift])]
@@ -482,9 +513,10 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.appMapping[.lazySearch]?.first { $0 == Shortcut("j", .command) }?.layerBehind, false,
                    "the remap keeps ⌘J, Modern's too: no order of its own")
     XCTAssertEqual(Set(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id)),
-                   [.newPage, .recentPageNext, .recentPagePrevious, .reopenClosedPage, .nextPageInActive, .previousPageInActive],
-                   "Modern's own reserved keys only: New Window's ⌘N, reserved in Classic, isn't")
-    XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true, "Modern's ⇧⌘N alias")
+                   [.newPage, .doneActivePage, .newWindow, .createPrivateWorkspace, .closeWindow, .recentPageNext, .recentPagePrevious,
+                    .reopenClosedPage, .nextPageInActive, .previousPageInActive],
+                   "Modern's own reserved keys only")
+    XCTAssertEqual(store.appMapping[.zoomIn]?.first?.layerBehind, false, "page-first in Classic, not in Modern")
   }
 
   // MARK: Remapping

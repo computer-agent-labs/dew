@@ -70,7 +70,7 @@ extension UISuites {
         try await ctx.env.ensureForeground(mini)
         try await ctx.waitUntil("\(name): page shown in the mini-window", timeout: 3) { b.view.window === mini }
         // Each path is the one meant: the window itself holds the keyboard (shortcuts run at once), or the page does
-        // (layer-behind ⌘W runs once the page hands it back).
+        // (reserved ⌘W runs before it).
         if click {
           let card = b.view.convert(b.view.bounds, to: nil)
           await E2EInput.click(at: NSPoint(x: card.midX, y: card.midY), in: mini)

@@ -401,7 +401,7 @@ final class KeyEventPipelineTests: XCTestCase {
   func testTheKeysAClashCountsAreTheOnesDewRunsBeforeThePage() {
     let keys: [(Character, NSEvent.ModifierFlags)] = [("d", [.option, .shift]), ("s", .command), ("s", [.command, .shift]),
                                                       ("t", .command), ("k", [.option, .shift]), ("9", [.command, .shift]),
-                                                      ("d", [.control, .option, .shift]), ("u", .control)]
+                                                      ("d", [.control, .option, .shift]), ("u", .control), ("n", .command)]
     var taken: [String: Set<String>] = [:]
     var always: [String: Set<String>] = [:]
     for overrideKey in OverrideModifier.allCases {
@@ -662,7 +662,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   /// Modern's ⌘T runs before the page, also while it's typed in, as in Classic (Chrome's reserved new tab; typing an
-  /// address right after it must not wait for the page). ⇧⌘N still waits for the page in Modern.
+  /// address right after it must not wait for the page).
   func testModernNewPageRunsBeforeThePageAlsoWhileTyping() {
     let workspace = context.currentWorkspaceID
     for snapshot in [page, typingInPage] {
@@ -674,7 +674,6 @@ final class KeyEventPipelineTests: XCTestCase {
       XCTAssertEqual(env.modals.modal?.isLazySearch, true)
       env.modals.dismiss()
     }
-    XCTAssertEqual(pipeline.handleKeyDown(down("n", [.shift, .command]), snapshot: page), .passThrough)
   }
 
   /// ⌥⌘N inside Dew is Search from anywhere in both styles, an ordinary command: the window's own Lazy Search, closed by
@@ -745,8 +744,8 @@ final class KeyEventPipelineTests: XCTestCase {
     }
   }
 
-  /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too; ⇧⌘N in both mappings: after the
-  /// page in Modern, before it in Classic (Chrome's reserved new incognito window).
+  /// ⇧W makes an incognito workspace (its New Page, Lazy Search); ⌃W too, and Modern's ⇧⌘N, before the page as Classic's
+  /// ⇧⌘N private window (Chrome's reserved new incognito window).
   func testShiftWControlWAndShiftCommandNMakeAnIncognitoWorkspace() {
     // A random name and emoji (the preview context's is fixed).
     let incognito: (String) -> Bool = { $0.hasPrefix("createWorkspace(") && $0.hasSuffix(",private:true)") }
@@ -757,9 +756,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(press("w", .control, page).down, .consume)
     XCTAssertEqual(context.log.filter(incognito).count, 2)
     env.modals.dismiss()
-    let shiftCmdN = down("n", [.shift, .command])
-    XCTAssertEqual(pipeline.handleKeyDown(shiftCmdN, snapshot: page), .passThrough, "Modern: the page has it first")
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(shiftCmdN, snapshot: page))
+    XCTAssertEqual(pipeline.handleKeyDown(down("n", [.shift, .command]), snapshot: page), .consume, "Modern: before the page")
     XCTAssertEqual(context.log.filter(incognito).count, 3)
     env.modals.dismiss()
     env.setMappingMode(.classic)
@@ -1528,6 +1525,64 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertEqual(context.log.filter { $0 == c.ran }.count, before + 1, name)
         XCTAssertNil(env.modals.modal, "\(name): no alert")
       }
+    }
+  }
+
+  /// Modern runs ⌘W, ⌘N, ⇧⌘N and ⇧⌘W before the page, which never gets them: also while one of its fields is typed in,
+  /// under each "When shortcuts clash", in and out of Focus mode. Held, ⌘N and ⇧⌘N open one. Dew's own fields,
+  /// modals and a video's full screen keep them; ⌘L, ⌘[, ⌘] and ⌘Z stay the page's first.
+  func testModernRunsChromesTabAndWindowKeysBeforeThePage() {
+    let (workspace, tabs) = (context.currentWorkspaceID, context.tabs)
+    func reset() {
+      env.modals.dismiss()
+      context.tabs = tabs
+      context.currentWorkspaceID = workspace
+      context.primaryTabID = context.tabs.first { $0.workspaceID == workspace && !$0.isFreshNewPage }?.id
+    }
+    // (key, modifiers, what it did, a held one's repeat does it again)
+    let cases: [(key: Character, flags: NSEvent.ModifierFlags, ran: (String) -> Bool, repeats: Bool)] = [
+      ("w", .command, { $0.hasPrefix("closeTab(") }, true),
+      ("n", .command, { $0 == "openNewWindow" }, false),
+      ("n", commandShift, { $0.hasPrefix("createWorkspace(") && $0.hasSuffix(",private:true)") }, false),
+      ("w", commandShift, { $0 == "closeWindow" }, true),
+    ]
+    for preference in ShortcutModePreference.allCases {
+      env.settings.settings.shortcutPreference = preference
+      for focus in [false, true] {
+        for snapshot in [page, typingInPage] {
+          for c in cases {
+            reset()
+            context.setFocusMode(focus, curve: .fastSnap)
+            if focus { context.chrome.leftPanelShowing = false; context.chrome.topBarShowing = false }
+            let name = "\(Shortcut(c.key, ShortcutModifiers(rawValue: c.flags.rawValue)).glyphDescription), \(preference), focus \(focus), typing \(snapshot.editableFocused)"
+            let before = context.log.filter(c.ran).count
+            XCTAssertEqual(pipeline.handleKeyDown(down(c.key, c.flags), snapshot: snapshot), .consume, name)
+            XCTAssertEqual(context.log.filter(c.ran).count, before + 1, name)
+            if !c.repeats {
+              reset()
+              XCTAssertEqual(pipeline.handleKeyDown(down(c.key, c.flags, repeat: true), snapshot: snapshot), .consume, "\(name): held")
+              XCTAssertEqual(context.log.filter(c.ran).count, before + 1, "\(name): held, still one")
+            }
+            XCTAssertEqual(pipeline.handleKeyUp(up(c.key, c.flags), snapshot: snapshot), .consume, "\(name): its key-up")
+          }
+        }
+      }
+    }
+    context.setFocusMode(false, curve: .fastSnap)
+    reset()
+    context.clearLog()
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    let fullscreen = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: context.primaryTabID), responder: .webContent(.primary))
+    for c in cases {
+      XCTAssertEqual(pipeline.handleKeyDown(down(c.key, c.flags), snapshot: field), .passThrough, "\(c.key): Dew's own field")
+      if c.key == "n" { XCTAssertEqual(pipeline.handleKeyDown(down(c.key, c.flags), snapshot: fullscreen), .passThrough, "\(c.key): full screen") }
+    }
+    env.presentLazySearch()
+    for c in cases { XCTAssertEqual(pipeline.handleKeyDown(down(c.key, c.flags), snapshot: typingInPage), .passThrough, "\(c.key): a modal is up") }
+    XCTAssertFalse(context.log.contains { log in cases.contains { $0.ran(log) } }, "\(context.log)")
+    reset()
+    for key: Character in ["l", "[", "]", "z"] {
+      XCTAssertEqual(pipeline.handleKeyDown(down(key, .command), snapshot: page), .passThrough, "⌘\(key): the page first")
     }
   }
 
@@ -2723,13 +2778,6 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(context.log.contains("togglePictureInPicture(\(tab))"))
   }
 
-  func testCommandWInMainWindowMarksActivePageDone() {
-    let cmdW = down("w", .command)
-    XCTAssertEqual(pipeline.handleKeyDown(cmdW, snapshot: page), .passThrough)
-    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdW, snapshot: page))
-    XCTAssertEqual(closedTabs(), 1)
-  }
-
   func testMiniWindowUsesPopOutMapping() {
     let mini = context.tabs[2].id
     context.miniWindowTabID = mini
@@ -2754,16 +2802,14 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertNil(env.modals.modal, "not the main window's Move page")
   }
 
-  /// ⌘W did nothing in a mini-window. Its page gets the key first (layer behind, as in the main window); left
-  /// unhandled — also while a field is being typed in — ⌘W marks the mini-window's page done, not the main page.
+  /// ⌘W did nothing in a mini-window. It marks the mini-window's page done, not the main page, before that page gets the
+  /// key, as in the main window, also while one of its fields is typed in.
   func testCommandWInAMiniWindowPageMarksItsPageDone() {
     let minis = [context.tabs[2].id, context.tabs[3].id]
     for (mini, editable) in zip(minis, [false, true]) {
       context.miniWindowTabID = mini
       let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary), editableFocused: editable)
-      let cmdW = down("w", .command)
-      XCTAssertEqual(pipeline.handleKeyDown(cmdW, snapshot: snapshot), .passThrough, "the page gets ⌘W first (editable: \(editable))")
-      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdW, snapshot: snapshot), "editable: \(editable)")
+      XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: snapshot), .consume, "editable: \(editable)")
     }
     XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, minis.map { "closeTab(\($0))" })
   }
@@ -2788,7 +2834,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   /// A just-opened mini-window, or one whose header was clicked, holds the keyboard itself: no page will hand a key
-  /// back, so its layer-behind shortcuts (⌘W, ⌘R, ⌘[) run at once.
+  /// back, so its layer-behind shortcuts (⌘R, ⌘[) run at once, as ⌘W does.
   func testLayerBehindShortcutsRunAtOnceWhenTheMiniWindowHoldsTheKeyboard() {
     let mini = context.tabs[2].id
     context.miniWindowTabID = mini
@@ -2940,6 +2986,14 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: snapshot), .consume, "\(name): ⌘T")
         XCTAssertTrue(context.log.contains { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }, "\(name): a New Page")
         if env.modals.modal != nil { env.modals.dismiss() }
+        // ⌘W closes the Peek (before its page, or once a field of its page passes on it), never the page under it.
+        context.clearLog()
+        let commandW = down("w", .command)
+        if pipeline.handleKeyDown(commandW, snapshot: snapshot) == .passThrough {
+          XCTAssertTrue(pipeline.handleUnconsumedKeyDown(commandW, snapshot: snapshot), "\(name): ⌘W")
+        }
+        XCTAssertTrue(context.log.contains("handlePopup(close)"), "\(name): ⌘W closes the Peek")
+        XCTAssertEqual(closedTabs(), 0, "\(name): ⌘W")
         for flags: NSEvent.ModifierFlags in [.control, [.control, .shift]] {
           XCTAssertEqual(pipeline.handleKeyDown(controlTab(flags), snapshot: snapshot), .consume, "\(name) \(flags)")
           XCTAssertTrue(env.recentPages.isOpen, "\(name) \(flags): the recent pages switcher")

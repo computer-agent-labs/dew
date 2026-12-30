@@ -425,7 +425,8 @@ final class KeyboardLayoutTests: XCTestCase {
   }
 
   /// "Next time, try the Dew way!" compares the command's hint as the mapping has it with the key pressed: French ⌘[
-  /// (the ^ key) is Go back's own ⌘[, so no chance to teach ⌘^, the key just pressed; ⌘N is still one for W's command.
+  /// (the ^ key) is Go back's own ⌘[, so no chance to teach ⌘^, the key just pressed; ⇧⌘N, before the page, is still
+  /// one for ⇧W's command.
   /// Tips count the chances and show the hint with the key as it reads (`HintEvent.shortcutChance`).
   func testTheDewWayNudgeComparesTheShortcutNotItsLabel() throws {
     let french = try rig("com.apple.keylayout.French")

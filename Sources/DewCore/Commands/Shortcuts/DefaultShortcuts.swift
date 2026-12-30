@@ -94,7 +94,7 @@ public struct ChromeShortcut: Sendable {
 
 public enum DefaultShortcuts {
   /// The browsers' keys Dew has in both styles, on the commands that do the same jobs: Classic's are its own keys (with
-  /// Chrome's order against the page, `chrome`); Modern has them too, after the page but for `modernReserved`.
+  /// Chrome's order against the page, `chrome`); Modern has them too, after the page but for its `modernReserved`.
   public static let classic: [ClassicShortcut] = [
     // ⇧⌘N: a new incognito workspace in both mappings.
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace),
@@ -436,8 +436,8 @@ public enum DefaultShortcuts {
   public static let underlying = ShortcutMapping(underlyingPairs)
 
   /// Chrome's shortcuts (macOS) on the Dew commands that do the same job, with the order Chrome gives each against
-  /// the page. Classic mode (Modern keeps its own order, but `modernReserved`). ⌘Q, also reserved, is the pipeline's
-  /// own step.
+  /// the page. Classic mode (Modern keeps its own order, with `modernReserved` before the page). ⌘Q, also reserved, is
+  /// the pipeline's own step.
   public static let chrome: [ChromeShortcut] = [
     .init(shortcut: Shortcut("t", .command), command: .newPage, priority: .reserved),
     .init(shortcut: Shortcut("n", .command), command: .newWindow, priority: .reserved),
@@ -515,24 +515,27 @@ public enum DefaultShortcuts {
     return ordered
   }
 
-  /// Of the classic aliases Modern has, these run before the page: ⌘T for immediate typing, the recent-page switcher
-  /// (the page must not take Tab while Control is held), and ⇧⌘T, ⇧⌘] and ⇧⌘[ as Chrome and Classic reserve them.
+  /// Modern's keys that run before the page, as Chrome and Classic reserve them: ⌘T (for immediate typing), ⌘W, ⌘N, ⇧⌘N
+  /// (an incognito workspace here), ⇧⌘W, the recent-page switcher (the page must not take Tab while Control is held),
+  /// ⇧⌘T, ⇧⌘] and ⇧⌘[.
   public static let modernReserved: [(shortcut: Shortcut, command: CommandID)] = [(Shortcut("t", .command), .newPage),
+    (Shortcut("w", .command), .doneActivePage), (Shortcut("n", .command), .newWindow),
+    (Shortcut("n", [.command, .shift]), .createPrivateWorkspace), (Shortcut("w", [.command, .shift]), .closeWindow),
     (Shortcut(.tab, .control), .recentPageNext), (Shortcut(.tab, [.control, .shift]), .recentPagePrevious),
     (Shortcut("t", [.command, .shift]), .reopenClosedPage), (Shortcut("]", [.command, .shift]), .nextPageInActive),
     (Shortcut("[", [.command, .shift]), .previousPageInActive)]
 
-  /// Modern: underlying + the classic aliases, as layer-behind shortcuts (but `modernReserved`).
+  /// Modern: underlying + the classic aliases, as layer-behind shortcuts; `modernReserved` ones of either are reserved.
   public static let modern: ShortcutMapping = {
     var mapping = underlying
     for classic in DefaultShortcuts.classic {
       var shortcut = classic.shortcut
-      if modernReserved.contains(where: { $0.command == classic.command && $0.shortcut == shortcut }) {
-        shortcut.reserved = true
-      } else {
-        shortcut.layerBehind = true
-      }
+      shortcut.layerBehind = true
       mapping.append(shortcut, for: classic.command)
+    }
+    for (key, command) in modernReserved {
+      let reserved = Shortcut(key.key, key.modifiers, reserved: true)
+      mapping.set((mapping[command] ?? []).map { $0 == key ? reserved : $0 }, for: command)
     }
     return mapping
   }()
@@ -643,12 +646,14 @@ public enum DefaultShortcuts {
   /// Single default keys that came after people had remapped theirs, on commands whose other keys were already there: the
   /// key gives way as `givingWayToRemaps`' do (to the same key the person added to another command), the command's other
   /// keys stay, and keys put on the command itself still take others' places. The quick search's ⌘J in both styles;
-  /// Modern's ⇧⌘T, ⇧⌘] and ⇧⌘[, which were its teaching alert's, behind the person's keys.
+  /// Modern's ⇧⌘T, ⇧⌘] and ⇧⌘[, which were its teaching alert's, behind the person's keys, and its ⌘W and ⇧⌘N, which
+  /// waited for the page, behind them too, before they were reserved (`modernReserved`).
   public static func keysGivingWayToRemaps(_ mode: ShortcutMappingMode) -> [(command: CommandID, shortcut: Shortcut)] {
     let quickSearch: [(command: CommandID, shortcut: Shortcut)] = [(.lazySearch, quickSearchKey)]
     guard mode == .modern else { return quickSearch }
     return quickSearch + [(.reopenClosedPage, Shortcut("t", [.command, .shift])), (.nextPageInActive, Shortcut("]", [.command, .shift])),
-                          (.previousPageInActive, Shortcut("[", [.command, .shift]))]
+                          (.previousPageInActive, Shortcut("[", [.command, .shift])),
+                          (.doneActivePage, Shortcut("w", .command)), (.createPrivateWorkspace, Shortcut("n", [.command, .shift]))]
   }
 
   /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands

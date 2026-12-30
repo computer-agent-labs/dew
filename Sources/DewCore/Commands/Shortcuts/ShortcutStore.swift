@@ -574,22 +574,26 @@ public final class ShortcutStore {
     // to a key the person added to another command: a new Dew never takes a key they already use. Only keys they added,
     // not the defaults a remap keeps; and only these commands' defaults, so any other clash still shows as a conflict to
     // resolve (`conflictingShortcuts`).
-    var added = Set<Shortcut>()
+    // `addedInWindow`: what the single keys below give way to: keys put on these commands too, but not on a Peek-only one,
+    // which never match in a window.
+    var added = Set<Shortcut>(), addedInWindow = Set<Shortcut>()
     let builtIn = defaultStandardMapping
     let givingWay = DefaultShortcuts.givingWayToRemaps(mappingMode)
     // New Window gives way only for the ⌘N it took in Modern; the keys a person put on it still take the place of the
     // other new defaults' (`b` for Save page), as before it gave way.
-    for (raw, shortcuts) in remaps where !givingWay.contains(CommandID(raw)) || CommandID(raw) == .newWindow {
+    for (raw, shortcuts) in remaps {
       // Only commands this Dew has (or a person's own command): a remap synced from a newer Dew, or kept for a command
       // since removed, binds nothing here and so takes no key either.
       let id = CommandID(raw)
       guard remappableIDs.contains(id) || UserCommands.tweakID(of: id) != nil else { continue }
       let own = builtIn[id] ?? []
-      for shortcut in shortcuts where !own.contains(shortcut) { added.insert(Shortcut(shortcut.key, shortcut.modifiers)) }
+      let keys = shortcuts.filter { !own.contains($0) }.map { Shortcut($0.key, $0.modifiers) }
+      if !givingWay.contains(id) || id == .newWindow { added.formUnion(keys) }
+      if !DefaultShortcuts.popupOnly.contains(id) { addedInWindow.formUnion(keys) }
     }
     // Single new keys that give way the same way (`DefaultShortcuts.keysGivingWayToRemaps`), on commands not remapped.
     let keysGivingWay = DefaultShortcuts.keysGivingWayToRemaps(mappingMode).filter {
-      remaps[$0.command.rawValue] == nil && added.contains($0.shortcut)
+      remaps[$0.command.rawValue] == nil && addedInWindow.contains($0.shortcut)
     }
     // Reopen closed page holds ⇧⌘T unless its ⇧⌘T gave way (Modern, to a ⇧⌘T an older Undo list has: Undo keeps it).
     let reopenGaveWay = keysGivingWay.contains { $0.command == .reopenClosedPage }
