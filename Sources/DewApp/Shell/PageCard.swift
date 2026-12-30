@@ -666,10 +666,12 @@ final class PageCard: NSView {
           tab.liveState.loadError == nil,
           app.runtime.browser(for: tab) != nil else { return }
     if container.isHidden { container.isHidden = false }
+    // What the card shows from now (every caller has made `tab` the pane's page, `displayedPrimaryTab`, already: the
+    // panes' apply, a load starting in it, a navigation): the root's layout pass in this turn shows the stored page
+    // (`place` → `applyPage`), and a page stored before this one put that page back in place of `tab`, its own view
+    // already emptied in the engine, until the card's update a few frames later.
+    page = readPageInputs()
     if tab.liveState.showsPrePaintCover {
-      page.tab = tab
-      page.showsPrePaint = true
-      page.titleBar = app.palette.titleBar
       startPrePaintObservation()
       showPrePaint(tab)
     }

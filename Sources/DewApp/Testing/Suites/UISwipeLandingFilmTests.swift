@@ -365,6 +365,91 @@ extension UISuites {
                                        hiddenFor: 21))
       ctx.attachJSON(report, name: "swipe-landing-film.json", allowedWhenPrivate: true)
     }
+
+    // A click while a swipe's spring settles lands the swipe at once and shows the arriving page in the click's turn.
+    // The window's layout pass in that same turn showed the page the card had stored, the one left (already emptied),
+    // until the card's update a few frames later brought the arriving page back, out of the window meanwhile: it came
+    // back blank and drew again. Filmed onto pages hidden past 20 s (their pictures dropped, as in the film above).
+    s.test("swipe landing: a click on the page while the spring settles shows the arriving page with no blank frame",
+           timeout: 240, requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording: the swipe film can't be recorded") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      var spaces: [Workspace] = []
+      for (i, path) in ["/theme/blue.html", "/theme/green.html"].enumerated() {
+        let name = "Spring Click \(i + 1)"
+        let tree = try await ctx.workspace(d, name, tree: [(name, [])], urls: [try ctx.fixture(path)])
+        let ws = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: tree.ws)!), name)
+        await d.e2eSelectWorkspace(id: tree.ws)
+        let front = try ctx.unwrap(tree.order.first.flatMap(UUID.init(uuidString:)).flatMap(app.findTab), "\(name) page")
+        app.actions.goToTab(front)
+        _ = try await ctx.readyBrowser(d, w, front.id.uuidString, fixtureReady: false)
+        await ctx.sleep(0.6)
+        spaces.append(ws)
+      }
+      let list = app.library.visibleWorkspacesInThisWindow
+      guard let first = list.firstIndex(of: spaces[0]), list.indices.contains(first + 1), list[first + 1] === spaces[1] else {
+        try ctx.skip("the two workspaces aren't side by side")
+      }
+      let container = try ctx.unwrap(app.mainBrowserContainer, "main browser container")
+      let pageRect = container.convert(container.bounds.insetBy(dx: 12, dy: 12), to: nil)
+      let shotRect = NSRect(origin: .zero, size: w.frame.size)
+      let content = w.contentView?.bounds ?? shotRect
+
+      // Forth onto the green page, then back onto the blue one: each hidden 21 s before its swipe.
+      for (k, (from, to, direction)) in [(spaces[0], spaces[1], CGFloat(-1)), (spaces[1], spaces[0], CGFloat(1))].enumerated() {
+        let name = "click in spring \(k + 1)"
+        app.pickWorkspace(from)
+        try await ctx.waitUntil("\(name): settled on \(from.displayTitle)", timeout: 8) {
+          app.currentWorkspace === from && app.displayedPrimaryTab === from.primaryTab && app.presentationHold == nil
+            && !row.swipe.isActive && row.swipe.view?.isCovered != true && row.swipe.view?.previewsSettledForTesting == true
+        }
+        await E2EInput.hover(to: NSPoint(x: content.maxX - 60, y: content.midY), in: w)
+        await ctx.sleep(21)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 400)
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(name): first stream frame", timeout: 3) { stream.frameCount > 0 }
+        await ctx.sleep(0.1)
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): swipe began")
+        for step in 1...10 {
+          row.debugSwipe(token, amount: direction * 0.06 * CGFloat(step))
+          await ctx.sleep(0.016)
+        }
+        row.debugSwipe(token, amount: direction * 0.65, ended: true)
+        await ctx.sleep(0.12)
+        ctx.expect(row.swipe.isActive, "\(name): the spring is still settling at the click")
+        let clickedAt = ProcessInfo.processInfo.systemUptime
+        await E2EInput.click(at: NSPoint(x: pageRect.midX, y: pageRect.midY), in: w)
+        try await ctx.waitUntil("\(name): landed on \(to.displayTitle)", timeout: 8) {
+          app.currentWorkspace === to && app.displayedPrimaryTab === to.primaryTab && app.presentationHold == nil
+            && !row.swipe.isActive && row.swipe.view?.isCovered != true
+        }
+        await ctx.sleep(0.4)
+        let frames = await stream.stop().filter { $0.contentScale == 1 }
+        guard frames.count >= 10 else {
+          ctx.expect(false, "\(name): enough frames captured", "\(frames.count) frames")
+          continue
+        }
+        // A blank page: a frame after the click whose page area is like neither the page before the swipe (the first
+        // frame) nor the page landed on (the last).
+        let thumbs = frames.map { f in
+          E2EScreenSampler.crop(f.image, part: pageRect, of: shotRect).flatMap { E2EScreenSampler.thumbnail(of: $0) }
+        }
+        let blank = frames.indices.filter { i in
+          frames[i].time >= clickedAt && (E2EScreenSampler.changedFraction(thumbs[i], thumbs.first ?? nil) ?? 1) > 0.12
+            && (E2EScreenSampler.changedFraction(thumbs[i], thumbs.last ?? nil) ?? 1) > 0.12
+        }
+        let at = blank.map { String(format: "%+.0f", (frames[$0].time - clickedAt) * 1000) }
+        ctx.log("\(name): \(frames.count) frames, blank frames after the click at [\(at.joined(separator: ", "))] ms")
+        if let i = blank.first, let png = E2ECapture.pngData(frames[i].image) {
+          ctx.attach(png, name: "click-in-spring-\(k + 1)-blank.png", allowedWhenPrivate: true)
+        }
+        ctx.expect(blank.isEmpty, "\(name): the page area goes from the swipe to the arriving page with no blank frame",
+                   "\(blank.count) blank frames at [\(at.joined(separator: ", "))] ms after the click")
+      }
+    }
   }
 
   @MainActor
