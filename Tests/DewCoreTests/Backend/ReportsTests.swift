@@ -271,6 +271,27 @@ final class ReportsTests: XCTestCase {
     XCTAssertLessThanOrEqual(details.mac.model.count, 80)
     XCTAssertFalse(details.mac.model.isEmpty)
     XCTAssertTrue(details.macLine.contains("macOS \(details.mac.macOS)"))
+    XCTAssertEqual(details.versionLine, "Dew 0.0.40")
+  }
+
+  func testTheVersionRowNamesTheFixOnItsTestBuildAndTheReportKeepsTheLabel() {
+    let test: [String: Any] = ["CFBundleShortVersionString": "0.0.289", "DewReleaseLabel": "0.0.289-preview.1", "CFBundleVersion": "403.1",
+                               "SUFeedURL": "https://x"]
+    let preview = DewFix.Preview(label: "0.0.289-preview.1", version: "0.0.289", build: "403.1")
+    let tried = DewFix(token: "T", title: "Touch support", state: .waiting, mode: .tryIt, preview: preview)
+    let details = ReportDetails.current(info: test, testBuild: tried)
+    XCTAssertEqual(details.versionLine, "Dew 0.0.289, test build for Touch support")
+    XCTAssertEqual(details.app.version, "0.0.289 (0.0.289-preview.1)", "the server ties the report to the fix by this label")
+    // Another test build's fix (a newer one of the link, another link's), or none: it can't tell which.
+    var other = tried
+    other.preview?.label = "0.0.289-preview.2"
+    XCTAssertEqual(ReportDetails.versionLine(info: test, testBuild: other), "Dew 0.0.289, a test build")
+    XCTAssertEqual(ReportDetails.versionLine(info: test, testBuild: nil), "Dew 0.0.289, a test build")
+    // A way-back from it (403.1.1) and a usual build aren't test builds, though the record is still kept to go back.
+    var back = test
+    back["CFBundleVersion"] = "403.1.1"
+    back["DewReleaseLabel"] = "0.0.289.1"
+    XCTAssertEqual(ReportDetails.versionLine(info: back, testBuild: tried), "Dew 0.0.289 (0.0.289.1)")
   }
 
   func testAFullNameIsTakenOutOnlyAsAWholeNameOfTwoWordsOrMore() {

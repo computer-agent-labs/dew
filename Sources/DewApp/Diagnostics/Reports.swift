@@ -45,7 +45,7 @@ final class ReportSheet: NSView {
   private let dialog: WideDialog
   private let body = Body()
   private let bundle = ReportBundle()
-  private let details = ReportDetails.current()
+  private let details = ReportDetails.current(info: ReportSheet.info, testBuild: TestBuilds.record())
   private var crash: ReportCrashAttachment?
   private var includeCrash = false
   private var sending = false
@@ -343,7 +343,7 @@ final class ReportSheet: NSView {
     }
     header.seeAll.isEnabled = selection.count > 0
     rows.append(header)
-    rows.append(SentRow(icon: "app.badge", title: "Dew \(details.app.version)"))
+    rows.append(SentRow(icon: "app.badge", title: details.versionLine))
     rows.append(SentRow(icon: "laptopcomputer", title: details.macLine))
     if isProblem { rows += diagnosticRows() }
     if isProblem, let crash {
@@ -527,6 +527,8 @@ final class ReportSheet: NSView {
 
   /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
   static var crashDirectories: [URL] = CrashReports.directories
+  /// The app's Info.plist as the sheet reads it (E2E gives it a test build's).
+  static var info: [String: Any]? = Bundle.main.infoDictionary
 
   // MARK: Layout of the content (16 pt apart)
 

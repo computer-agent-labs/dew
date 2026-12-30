@@ -10,9 +10,9 @@ import DewCore
 extension UISuites {
   func addFixLinksTests(_ s: E2ESuite) {
     // A fix's test build: the sheet before and while trying it (Go back · Got it) and once it's ended, Settings' row
-    // trying it (Go back), after going back and after the team ended it, and About's label. Screenshots of each, light
-    // and dark.
-    s.test("fix links: a test build's sheet, Settings while trying it, after going back and once ended, and About's label", requires: [.shellDriver]) { ctx in
+    // trying it (Go back), after going back and after the team ended it, About's label, and Report a problem's version
+    // row naming the fix. Screenshots of each, light and dark.
+    s.test("fix links: a test build's sheet, Settings while trying it, after going back and once ended, About's label and the report's version", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -29,7 +29,9 @@ extension UISuites {
       AppState.canTryTestBuild = { true }
       GeneralPreferences.nightlyAvailable = { true }
       let account = try ctx.unwrap(backend.account.profile.map({ $0.userID ?? $0.email.lowercased() }), "account")
+      let reportInfo = ReportSheet.info
       ctx.onCleanup {
+        ReportSheet.info = reportInfo
         AppState.canGetFixEarly = canGetEarly
         AppState.canTryTestBuild = canTry
         backend.fixes.onTestBuild = onTestBuild
@@ -81,7 +83,7 @@ extension UISuites {
       try await sheet(fix, following: nil, "test-build-sheet-offered",
                       says: "The Dew team made a test build of this fix. It isn't released yet and may have more bugs.")
       try await sheet(fix, following: .tryIt, "test-build-sheet-trying",
-                      says: "You're trying the test build. When the fix is out on Nightly, Dew moves to it, then back to your usual updates.",
+                      says: "You're trying the test build.\nIf something's off, tell the Dew team in Help › Report a problem.",
                       buttons: ["Go back", "Got it"])
 
       // Trying it: Settings' row, and its list with Go back.
@@ -128,6 +130,20 @@ extension UISuites {
         ctx.capture(panel, "test-build-about-\(dark ? "dark" : "light")", drawn: true)
       }
       panel.close()
+
+      // Report a problem on the test build: the row that says the version names the fix this Mac tried.
+      ReportSheet.info = info
+      UserDefaults.standard.set(try JSONEncoder().encode(fix), forKey: TestBuilds.key)
+      env.run(.openFeedbackForm)
+      try await ctx.waitUntil("the report sheet", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
+      try await self.windowAtRest(ctx, "the report sheet settled", in: w)
+      @MainActor func texts(_ view: NSView) -> [String] {
+        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+      }
+      let rows = texts(try ctx.unwrap(w.contentView, "content"))
+      ctx.expect(rows.contains("Dew 0.0.289, test build for Touch support"), "the version row names the fix",
+                 rows.filter { $0.hasPrefix("Dew ") }.joined(separator: " | "))
+      await shots("test-build-report-sheet")
     }
 
     s.test("fix links: the link opens its sheet; Get it early and Follow reach the server; Settings lists the fix with Stop; What's new says it under Fixed for you; other dew:// addresses from outside open nothing",

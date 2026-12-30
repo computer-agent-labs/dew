@@ -196,7 +196,9 @@ public struct FixOffer: Equatable, Sendable {
       return
     }
     if answer.following == .tryIt, testBuild == .trying {
-      text = "You're trying the test build. When the fix is out on Nightly, Dew moves to it, then back to your usual updates."
+      // Settings' row says what happens next (`TestBuilds.words`); the sheet says where to report what goes wrong, on a
+      // line of its own.
+      text = "You're trying the test build.\nIf something's off, tell the Dew team in Help › Report a problem."
       choices = [.goBack, .gotIt]
       main = .gotIt
       return

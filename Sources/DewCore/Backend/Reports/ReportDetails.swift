@@ -6,20 +6,38 @@ import Foundation
 public struct ReportDetails: Equatable, Sendable {
   public var app: DewReport.App
   public var mac: DewReport.Mac
+  /// The version as the sheet shows it: "Dew 0.0.289 (0.0.289.1)", or on a fix link's test build the fix it's for
+  /// (`versionLine`). The report itself carries `app.version`, label and all.
+  public var versionLine: String
   /// The Mac as the sheet shows it ("Mac14,6, Apple M3 Pro, 36 GB, macOS 26.1").
   public var macLine: String { "\(mac.model), macOS \(mac.macOS)" }
 
-  public init(app: DewReport.App, mac: DewReport.Mac) { self.app = app; self.mac = mac }
+  public init(app: DewReport.App, mac: DewReport.Mac, versionLine: String? = nil) {
+    self.app = app; self.mac = mac; self.versionLine = versionLine ?? "Dew \(app.version)"
+  }
 
-  /// This app and this Mac.
-  public static func current(info: [String: Any]? = Bundle.main.infoDictionary) -> ReportDetails {
+  /// "Dew 0.0.289, test build for Touch support" on a fix link's test build (`AppVersion.isTestBuild`) whose fix this
+  /// Mac tried (`testBuild`: `TestBuilds.record`, its label the app's own); "Dew 0.0.289, a test build" when it can't
+  /// tell which; otherwise "Dew" and the version as About shows it.
+  public static func versionLine(info: [String: Any]?, testBuild: DewFix?) -> String {
+    guard AppVersion.isTestBuild(info: info), let short = AppVersion.value("CFBundleShortVersionString", in: info) else {
+      return "Dew \(AppVersion.display(info: info))"
+    }
+    guard let fix = testBuild, let label = fix.preview?.label, label == AppVersion.label(info: info),
+          let title = fix.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { return "Dew \(short), a test build" }
+    return "Dew \(short), test build for \(title)"
+  }
+
+  /// This app and this Mac (`testBuild`: the fix link's test build this Mac tried, `TestBuilds.record`).
+  public static func current(info: [String: Any]? = Bundle.main.infoDictionary, testBuild: DewFix? = nil) -> ReportDetails {
     let app = DewReport.App(version: AppVersion.display(info: info), build: AppVersion.build(info: info) ?? 0)
     var parts = [sysctlString("hw.model"), sysctlString("machdep.cpu.brand_string")].compactMap { $0 }
     let memory = ProcessInfo.processInfo.physicalMemory
     if memory > 0 { parts.append("\(Int((Double(memory) / 1_073_741_824).rounded())) GB") }
     let v = ProcessInfo.processInfo.operatingSystemVersion
     let os = v.patchVersion > 0 ? "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)" : "\(v.majorVersion).\(v.minorVersion)"
-    return ReportDetails(app: app, mac: DewReport.Mac(model: String(parts.joined(separator: ", ").prefix(80)), macOS: os))
+    return ReportDetails(app: app, mac: DewReport.Mac(model: String(parts.joined(separator: ", ").prefix(80)), macOS: os),
+                         versionLine: versionLine(info: info, testBuild: testBuild))
   }
 
   static func sysctlString(_ name: String) -> String? {
