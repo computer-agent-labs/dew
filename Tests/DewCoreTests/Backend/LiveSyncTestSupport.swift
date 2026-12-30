@@ -826,7 +826,10 @@ final class FakeCookieStore: LiveCookieStore {
     return (cookies[profile] ?? [:]).values.filter { !$0.isExpired(at: Date()) }.sorted { $0.name < $1.name }
   }
 
-  func cookiesIfOpen(profile: ProfileKind) async -> [CookieRecord]? { closed ? nil : await allCookies(profile: profile) }
+  /// Its reads fail (`cookiesIfOpen` answers nil, as Chromium's does when its read didn't answer).
+  var readFails = false
+
+  func cookiesIfOpen(profile: ProfileKind) async -> [CookieRecord]? { closed || readFails ? nil : await allCookies(profile: profile) }
 
   /// Run after each cookie a write stores, before the next (something that happens while a slow write goes on).
   var afterEachWrite: (() async -> Void)?

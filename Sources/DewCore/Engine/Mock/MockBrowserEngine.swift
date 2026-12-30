@@ -163,17 +163,53 @@ public final class MockBrowserEngine: BrowserEngine {
     readyCookies(profile: profile)
     if coldCookieStores[profile]?.dropsWrites == true { return cookies.filter { rejectCookie?($0) != true }.count }
     var stored = 0
+    var changed: [CookieRecord] = []
     let now = Date()
     for cookie in cookies where rejectCookie?(cookie) != true {
       guard proceed() else { break }
       // An expired write deletes, as in both engines, when a test asks (`expiredWritesDelete`).
+      let before = cookieStores[profile]?[cookie.key]
       cookieStores[profile, default: [:]][cookie.key] = expiredWritesDelete && cookie.isExpired(at: now) ? nil : cookie
+      if cookieStores[profile]?[cookie.key] != before { changed.append(cookie) }
       stored += 1
       if let set = cookieSetAfterImport?(cookie) { cookieStores[profile, default: [:]][set.key] = set }
       if let afterEachImportedCookie { await afterEachImportedCookie() }
     }
     if stored > 0, let cookieChanged { Task { @MainActor in cookieChanged(profile) } }
+    if reportsCookieChanges { tellCookieWatch(profile: profile, changed: changed) }
     return stored
+  }
+
+  // MARK: Partitions and change notices (Chromium patch 0119)
+
+  /// `allCookies` tells partitioned cookies (`partitionKey`), as an engine with patch 0119 does. Off: an engine without it.
+  public var knowsPartitions = true
+  public func knowsCookiePartitions(profile: ProfileKind) -> Bool { knowsPartitions && !profile.isIncognito }
+  /// What `watchCookieChanges` was given, per profile.
+  public private(set) var cookieWatches: [ProfileKind: (sites: Set<String>?, changed: @MainActor (CookieChangeNotice) -> Void)] = [:]
+  /// How many times each profile's watch was set (tests of what asks the engine again).
+  public private(set) var cookieWatchCalls: [ProfileKind: Int] = [:]
+  @discardableResult
+  public func watchCookieChanges(profile: ProfileKind, sites: Set<String>?, _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool {
+    guard knowsCookiePartitions(profile: profile) else { return false }
+    cookieWatches[profile] = (sites, changed)
+    cookieWatchCalls[profile, default: 0] += 1
+    return true
+  }
+  public func unwatchCookieChanges(profile: ProfileKind) { cookieWatches[profile] = nil }
+  /// `importCookies` and `pageSetCookie` tell the profile's watch which sites they changed (on the next main-queue turn),
+  /// as Chromium's does: never a partitioned cookie, nor a write that changed nothing. Off: only `tellCookieChange` does.
+  public var reportsCookieChanges = false
+  /// The profile's watch is told that `sites` changed (`missed`: that changes went unseen), on the next main-queue turn.
+  public func tellCookieChange(profile: ProfileKind, sites: Set<String>, missed: Bool = false) {
+    guard let watch = cookieWatches[profile] else { return }
+    let told = watch.sites.map { sites.intersection($0) } ?? sites
+    guard missed || !told.isEmpty else { return }
+    DispatchQueue.main.async { watch.changed(CookieChangeNotice(sites: told, missed: missed)) }
+  }
+  private func tellCookieWatch(profile: ProfileKind, changed: [CookieRecord]) {
+    let sites = Set(changed.filter { $0.partitionKey == nil }.compactMap { WebsiteDataCatalog.site(ofCookieDomain: $0.domain) })
+    if !sites.isEmpty { tellCookieChange(profile: profile, sites: sites) }
   }
   /// An expired cookie written deletes the stored one, as in both engines (off: stored as written, for tests of what an
   /// importer sends).
@@ -201,6 +237,12 @@ public final class MockBrowserEngine: BrowserEngine {
       if let cookieChanged { Task { @MainActor in cookieChanged(profile) } }
     }
     return read
+  }
+  /// `readCookies` fails, as an engine's read that didn't answer (Chromium's network service gone).
+  public var cookieReadsFail = false
+  public func readCookies(profile: ProfileKind) async -> [CookieRecord]? {
+    let cookies = await allCookies(profile: profile)
+    return cookieReadsFail ? nil : cookies
   }
   public func flushCookies(profile: ProfileKind) async { _ = await flushCookiesConfirmed(profile: profile) }
   /// How a cookie flush answers: written to disk, failed (nothing written), never answering, or no flush to call (a
@@ -240,6 +282,13 @@ public final class MockBrowserEngine: BrowserEngine {
   /// A cookie a page set that the store doesn't report (as macOS 26's WebKit makes no report for a response cookie).
   public func pageSetCookieUnreported(_ cookie: CookieRecord, profile: ProfileKind) {
     cookieStores[profile, default: [:]][cookie.key] = cookie
+  }
+  /// A cookie a page set with no load (a script, a request's answer), told to the profile's watch when
+  /// `reportsCookieChanges` (`observeCookieChanges` hears nothing of it).
+  public func pageSetCookie(_ cookie: CookieRecord, profile: ProfileKind) {
+    let before = cookieStores[profile]?[cookie.key]
+    cookieStores[profile, default: [:]][cookie.key] = expiredWritesDelete && cookie.isExpired(at: Date()) ? nil : cookie
+    if reportsCookieChanges, cookieStores[profile]?[cookie.key] != before { tellCookieWatch(profile: profile, changed: [cookie]) }
   }
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     allowedOnce[profile]?.remove("\(kind.rawValue)|\(origin.absoluteString)")
@@ -468,13 +517,10 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     load(URL(string: "about:blank")!)
   }
 
-  /// DevTools protocol answers by method (callers that read a page's DevTools, the cookie port's check); a method
-  /// without one throws as an engine without DevTools.
+  /// DevTools protocol answers by method (callers that read a page's DevTools); a method without one throws as an engine
+  /// without DevTools.
   public var devToolsAnswers: [String: String] = [:]
-  /// A controlled reply to the cookie port's DevTools read.
-  public var getAllCookiesReply: (@MainActor () async throws -> String)?
   public func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
-    if method == "Network.getAllCookies", let getAllCookiesReply { return try await getAllCookiesReply() }
     guard let answer = devToolsAnswers[method] else { throw DevToolsUnavailable() }
     return answer
   }

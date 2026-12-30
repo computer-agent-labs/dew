@@ -353,7 +353,7 @@ public enum DRMRouteList {
     "www.shahid.net",
     "www.spotify.com",
   ]
-  /// Each service's rule and session hosts: the cookies the sign-in carry-over copies (`WebKitCookiePort`).
+  /// Each service's rule and session hosts: the sites whose cookies follow its pages into WebKit (`WebKitCookieFollow`).
   public static let cookieHosts: [String: [String]] = [
     "10play / 10": ["10.com.au", "10play.com.au"],
     "5 / My5": ["channel5.com", "my5.tv"],

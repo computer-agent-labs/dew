@@ -686,46 +686,45 @@ public final class WebKitRouting {
 
   /// `handle` is about to load `url` in `tab`: once the site's cookies are ready in `handle`'s engine
   /// (`WebKitCookieFollow.ready`), `load` runs (nil: `handle` loads `url`), unless the page navigated meanwhile or isn't
-  /// the tab's any more. At once when nothing needs doing. `source`: the page an engine switch is leaving (no longer the
-  /// tab's, still live), read through first; `sourceDone` runs once that's over. `waitsFirst`: a WebKit page's load
-  /// waits too, as a Chromium page's does, for a load that may not ask before its request (`workBeforeRequest`): a
-  /// frozen page's entry coming back.
-  func willLoad(_ handle: any BrowserHandle, in tab: BrowserTab, url: URL, source: (any BrowserHandle)? = nil,
-                sourceDone: (@MainActor () -> Void)? = nil, waitsFirst: Bool = false, load: (@MainActor () -> Void)? = nil) {
+  /// the tab's any more. At once when nothing needs doing. `waited` runs once the wait is over. `waitsFirst`: a WebKit
+  /// page's load waits too, as a Chromium page's does, for a load that may not ask before its request
+  /// (`workBeforeRequest`): a frozen page's entry coming back.
+  func willLoad(_ handle: any BrowserHandle, in tab: BrowserTab, url: URL, waited: (@MainActor () -> Void)? = nil,
+                waitsFirst: Bool = false, load: (@MainActor () -> Void)? = nil) {
     let profile = handle.profile, engine = handle.pageEngine
     let go = load ?? { [weak handle] in handle?.load(url) }
     guard follow.needsWork(for: url, profile: profile, in: engine) else {
       go()
-      sourceDone?()
+      waited?()
       return
     }
     let serial = navigationSerial(of: tab), account = runtime.engine.routing?.accountGeneration
     // Known to have nothing to wait for: it goes now, not a main-thread turn later from a task.
-    if follow.goesAtOnce(for: url, profile: profile, in: engine, source: source, account: account) {
+    if follow.goesAtOnce(for: url, profile: profile, in: engine, account: account) {
       go()
-      sourceDone?()
+      waited?()
       return
     }
     // Until it goes, the tab reads as loading, whatever the page's empty start reports (`TabRuntime.apply`).
     let tabID = tab.id, held = ObjectIdentifier(handle)
     runtime.heldLoads[tabID] = (held, url)
-    // A WebKit page with no page to read through first starts at once: its request waits at WebKit's own policy answer
-    // (`workBeforeRequest`), which joins this same check, so WebKit's process and page start while the check runs and
-    // nothing reaches the site before the cookies are in.
-    if engine == .webkit, source == nil, !waitsFirst {
+    // A WebKit page starts at once: its request waits at WebKit's own policy answer (`workBeforeRequest`), which joins
+    // this same check, so WebKit's process and page start while the check runs and nothing reaches the site before the
+    // cookies are in.
+    if engine == .webkit, !waitsFirst {
       go()
       Task { @MainActor [weak self] in
-        defer { sourceDone?() }
+        defer { waited?() }
         guard let self else { return }
         await self.follow.ready(for: url, profile: profile, in: engine, account: account)
         if self.runtime.heldLoads[tabID]?.page == held { self.runtime.heldLoads[tabID] = nil }
       }
       return
     }
-    Task { @MainActor [weak self, weak handle, weak tab, weak source] in
-      defer { sourceDone?() }
+    Task { @MainActor [weak self, weak handle, weak tab] in
+      defer { waited?() }
       guard let self else { return }
-      await self.follow.ready(for: url, profile: profile, in: engine, source: source, account: account)
+      await self.follow.ready(for: url, profile: profile, in: engine, account: account)
       if self.runtime.heldLoads[tabID]?.page == held { self.runtime.heldLoads[tabID] = nil }
       // Another account's profiles opened meanwhile: this page is the account's that left.
       guard let handle, let tab, self.runtime.browser(for: tab) === handle, self.navigationSerial(of: tab) == serial,

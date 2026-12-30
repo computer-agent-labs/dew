@@ -45,6 +45,20 @@ extension AppState {
     cookies.turns.leaseRanOut = { NSLog("Dew: cookie stores: a job's turn ran out its lease; the next one goes") }
     live.cookies = cookies
     live.beforeCookieCheck = { [weak self] in await self?.runtime.webKitRouting.follow.checkAll() }
+    // Chromium says when a profile's cookies change (patch 0119): the change goes up after a short wait, not at the next
+    // periodic check.
+    if let routing = engine.routing {
+      let watched = WatchedCookieProfiles()
+      live.watchCookieProfiles = { [weak routing, weak live] profiles in
+        guard let routing else { return }
+        let wanted = Set(profiles)
+        for profile in watched.profiles.subtracting(wanted) { routing.unwatchChromiumCookies(.sync, profile: profile) }
+        watched.profiles = wanted
+        for profile in wanted {
+          routing.watchChromiumCookies(.sync, profile: profile, sites: nil) { [weak live] _ in live?.cookiesChanged() }
+        }
+      }
+    }
     // End-to-end encrypted history: sealed by this Mac only with
     // `sync.encryptedHistory` on, off for everyone until another Mac can approve a new one.
     live.keyStore = keyStore
@@ -212,4 +226,10 @@ extension AppState {
       }
     }
   }
+}
+
+/// The profiles live sync last asked Chromium's cookie notices for (`LiveSyncService.watchCookieProfiles`).
+@MainActor
+private final class WatchedCookieProfiles {
+  var profiles: Set<ProfileKind> = []
 }

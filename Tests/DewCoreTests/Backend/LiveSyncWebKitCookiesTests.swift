@@ -41,6 +41,102 @@ final class LiveSyncWebKitCookiesTests: XCTestCase {
     XCTAssertNil(a.cookieStore.value("session"), "nothing is copied into this Mac's Chromium store")
   }
 
+  /// Chromium says a profile's cookies changed (patch 0119): one cookie check runs `cookieChangeDelay` after the notice,
+  /// or `cookieChangeSpacing` after the last check, whichever is later, for every notice meanwhile, and what changed
+  /// during the wait goes up with it. The checks ask for the profiles they read to be watched, and for none once Cookies
+  /// sync stops.
+  func testAChromiumNoticeSendsTheChangeAfterItsShortWaitInOneCheck() async throws {
+    var watched: [[ProfileKind]] = []
+    a.live.watchCookieProfiles = { watched.append($0) }
+    try await a.start()
+    XCTAssertTrue(watched.last?.contains(.shared) == true, "the checks watch the profiles they read")
+    let sleeps = clockSleeps()
+    var checks = 0
+    a.live.beforeCookieCheck = { checks += 1 }
+    a.clock += 120
+    a.cookieStore.set("session", "signed-in", domain: ".shop.example")
+    a.live.cookiesChanged()
+    for _ in 0..<10 { await Task.yield() }
+    a.clock += 4
+    a.cookieStore.set("cart", "2", domain: ".shop.example")
+    a.live.cookiesChanged()
+    for _ in 0..<10 { await Task.yield() }
+    XCTAssertEqual(sleeps.asked, [10], "a lone notice waits its short time")
+    XCTAssertEqual(checks, 0)
+    a.clock += 6
+    await sleeps.wake(at: a.clock, a.live)
+    XCTAssertEqual(checks, 1, "one check for both notices")
+    try await a.round()
+    XCTAssertEqual(sent("shop.example", "session"), "signed-in", "the change went up")
+    XCTAssertEqual(sent("shop.example", "cart"), "2", "and the one made during the wait")
+    a.sync.setAutoSync([.session], showNotification: false)
+    a.live.refresh()
+    XCTAssertEqual(watched.last, [], "none once Cookies sync stops")
+  }
+
+  /// A page renewing its cookies costs at most one cookie check a minute: every second, or every 15 s, so that it goes
+  /// quiet between changes. Nothing it changes is left out: the last change goes up with the next check.
+  func testAChurningPageCostsAtMostOneCookieCheckAMinute() async throws {
+    try await a.start()
+    for every in [1.0, 15.0] {
+      let sleeps = clockSleeps()
+      var checksAt: [Double] = []
+      a.live.beforeCookieCheck = { [weak a] in checksAt.append(a?.clock ?? 0) }
+      let start = a.clock
+      for step in 1...300 {
+        a.clock = start + Double(step)
+        await sleeps.wake(at: a.clock, a.live)
+        if Double(step).truncatingRemainder(dividingBy: every) == 0 {
+          a.cookieStore.set("churn", "\(every)-\(step)", domain: ".tracker.example")
+          a.live.cookiesChanged()
+          for _ in 0..<5 { await Task.yield() }
+        }
+      }
+      a.clock = start + 400
+      await sleeps.wake(at: a.clock, a.live)
+      let gaps = zip(checksAt.dropFirst(), checksAt).map { $0 - $1 }
+      XCTAssertGreaterThanOrEqual(checksAt.count, 4, "changes every \(every) s still go up each minute")
+      XCTAssertTrue(gaps.allSatisfy { $0 >= 60 }, "changes every \(every) s: checks at \(checksAt.map { $0 - start })")
+      try await a.round()
+      XCTAssertEqual(sent("tracker.example", "churn"), "\(every)-300", "the last change went up")
+    }
+  }
+
+  /// Sleeps that end when the test's clock reaches them (`cookieChangeSleep`); `asked` holds each wait, in seconds.
+  private func clockSleeps() -> ClockSleeps {
+    let sleeps = ClockSleeps()
+    a.live.cookieChangeSleep = { [weak a, sleeps] wait in await sleeps.sleep(wait, from: a?.clock ?? 0) }
+    return sleeps
+  }
+
+  /// Chromium's read failing (`BrowserEngine.readCookies`: one that didn't answer) is never an empty store: the check
+  /// stops and sends no sign-out, and another Mac's set isn't written on a guess meanwhile. It's written once the read
+  /// answers again.
+  func testAFailedChromiumReadSendsNoSignOutAndWritesNothing() async throws {
+    try await a.start()
+    try await b.start()
+    a.cookieStore.set("session", "signed-in", domain: ".shop.example")
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(sent("shop.example", "session"), "signed-in")
+    a.cookieStore.readFails = true
+    a.clock += 300
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(sent("shop.example", "session"), "signed-in", "no sign-out from a read that failed")
+    b.clock = a.clock + 20
+    b.cookieStore.set("cart", "3", domain: ".cart.example")
+    await b.live.checkCookies()
+    try await b.round()
+    a.clock = b.clock + 20
+    try await a.round()
+    XCTAssertNil(a.cookieStore.value("cart"), "nothing written while Chromium's read fails")
+    a.cookieStore.readFails = false
+    a.clock += 300
+    try await a.round()
+    XCTAssertEqual(a.cookieStore.value("cart"), "3", "written once it answers")
+  }
+
   func testAnotherMacsSetGoesWhereTheSiteOpensAndWhereverItsCookiesAre() async throws {
     try await a.start()
     try await b.start()
@@ -1049,5 +1145,26 @@ private final class CountingDefaults: UserDefaults {
   override func set(_ value: Any?, forKey defaultName: String) {
     writes += 1
     super.set(value, forKey: defaultName)
+  }
+}
+
+@MainActor
+private final class ClockSleeps {
+  private var waiting: [(at: Double, done: CheckedContinuation<Void, Never>)] = []
+  private(set) var asked: [Double] = []
+
+  func sleep(_ wait: Duration, from now: Double) async {
+    let seconds = Double(wait.components.seconds) + Double(wait.components.attoseconds) / 1e18
+    asked.append(seconds)
+    await withCheckedContinuation { waiting.append((now + seconds, $0)) }
+  }
+
+  /// Ends the sleeps the clock has reached, and waits for the check each one began.
+  func wake(at now: Double, _ live: LiveSyncService) async {
+    let due = waiting.filter { $0.at <= now }
+    waiting.removeAll { $0.at <= now }
+    guard !due.isEmpty else { return }
+    for sleep in due { sleep.done.resume() }
+    await live.cookieChangeWork?.value
   }
 }

@@ -41,8 +41,6 @@ final class WebKitRoutingTests: XCTestCase {
     runtime.webKitRouting.openInApp = { [unowned self] url, app in self.opened.append((url, app)); return true }
     runtime.webKitRouting.isInstalled = { $0 == "com.google.Chrome" }
     runtime.webKitRouting.defaultBrowser = { "com.apple.Safari" }
-    runtime.webKitRouting.follow.hiddenPageRetry = .milliseconds(1)
-    runtime.webKitRouting.follow.hiddenPageTries = 30
   }
 
   /// Waits for the follow's checks under way and runs what's queued, until no check is under way, no load is held and no
@@ -1633,11 +1631,11 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(cover.superview, "the next page drew: the cover went")
     XCTAssertTrue(old.isClosed)
 
-    // The reverse direction: a site whose cookies Chromium has reads them through the page it leaves; one it has none of
-    // joins without a read.
+    // The reverse direction: the Chromium page that never showed closes at once (nothing reads through it), and the
+    // WebKit page's request waits until the site's cookies are in WebKit's store.
     let netflixCookie = cookie(".netflix.com", "NetflixId")
     _ = await chromium.importCookies([netflixCookie], profile: .shared)
-    for (label, address, needsPort) in [
+    for (label, address, hasCookies) in [
       ("no cookies of the site", "https://example.net/unlisted", false),
       ("Netflix", "https://www.netflix.com/watch/1", true),
     ] {
@@ -1646,16 +1644,6 @@ final class WebKitRoutingTests: XCTestCase {
       let shown = page(tab)
       runtime.switchEngine(tab, to: .chromium, url: URL(string: "https://pending.test/chromium")!)
       let source = page(tab)
-      let port = SwitchReply<String>()
-      defer { port.cancel() }
-      // The port's read and the destination's load are awaited as they happen: the port runs in tasks of its own, and
-      // how many main-queue turns they take behind the test's isn't fixed.
-      let read = needsPort ? expectation(description: "\(label): the port reads the page it leaves") : nil
-      source.getAllCookiesReply = {
-        read?.fulfill()
-        return try await port.wait()
-      }
-
       var loadedWithCookie = false
       let loaded = expectation(description: "\(label): the destination loaded")
       runtime.onDocumentLoaded = { [webKit] id in
@@ -1666,23 +1654,11 @@ final class WebKitRoutingTests: XCTestCase {
       defer { runtime.onDocumentLoaded = nil }
       runtime.switchEngine(tab, to: .webkit, url: destination)
       let next = page(tab)
-      if let read {
-        await fulfillment(of: [read], timeout: 5)
-        XCTAssertTrue(port.isWaiting, label)
-        XCTAssertNil(source.view.superview, label)
-        XCTAssertFalse(source.isClosed, "\(label): detached Chromium still serves DevTools")
-        XCTAssertTrue(shown.view.isDescendant(of: next.view), label)
-        XCTAssertTrue(next.loadedURLs.isEmpty, "\(label): load waits for cookies")
-        try port.reply(.success(devToolsCookies))
-        await fulfillment(of: [loaded], timeout: 5)  // the port imports the cookies, then its waiter loads the destination
-        XCTAssertTrue(loadedWithCookie, "\(label): the destination loaded with the cookies the open source gave")
-      } else {
-        await fulfillment(of: [loaded], timeout: 5)
-        await drainMainQueue()
-        XCTAssertFalse(port.isWaiting, label)
-      }
+      XCTAssertTrue(source.isClosed, "\(label): the Chromium page that never showed closes at once")
+      XCTAssertTrue(shown.view.isDescendant(of: next.view), label)
+      await fulfillment(of: [loaded], timeout: 5)
+      if hasCookies { XCTAssertTrue(loadedWithCookie, "\(label): the destination loaded with Chromium's cookie in WebKit's store") }
       XCTAssertEqual(next.loadedURLs, [destination], label)
-      XCTAssertTrue(source.isClosed, label)
     }
   }
 
@@ -1741,8 +1717,8 @@ final class WebKitRoutingTests: XCTestCase {
       let cover = try XCTUnwrap(chromium.view.subviews.first { $0 is EngineSwitchCover }, label)
       let draw = SwitchReply<String?>()
       let laterDraw = SwitchReply<String?>()
-      let port = SwitchReply<String>()
-      defer { draw.cancel(); laterDraw.cancel(); port.cancel() }
+      let read = SwitchReply<Void>()
+      defer { draw.cancel(); laterDraw.cancel(); read.cancel(); self.chromium.allCookiesHold = nil }
       chromium.engineSwitchDrawReply = { try await draw.wait() }
       chromium.simulateNavigation(to: URL(string: "https://example.com/a")!, userGesture: true, isRedirect: false)
       await drainMainQueue()
@@ -1762,12 +1738,12 @@ final class WebKitRoutingTests: XCTestCase {
       case .otherPage:
         _ = await self.chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
         let asked = LoadGate()
-        chromium.getAllCookiesReply = { asked.open(); return try await port.wait() }
+        self.chromium.allCookiesHold = { asked.open(); try? await read.wait() }
         runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://www.netflix.com/watch/1")!)
-        // The join reads Chromium's store, then asks DevTools (its own task, beside WebKit's read).
+        // The join reads Chromium's store (held here).
         await asked.wait()
-        XCTAssertTrue(port.isWaiting, label)
-        XCTAssertFalse(chromium.isClosed, label)
+        XCTAssertTrue(read.isWaiting, label)
+        XCTAssertTrue(chromium.isClosed, "\(label): the Chromium page that never drew closes at once (nothing reads through it)")
         try draw.reply(.success("1"))
       }
 
@@ -1786,9 +1762,9 @@ final class WebKitRoutingTests: XCTestCase {
       XCTAssertTrue(shown.isClosed, "\(label): the current deadline closes the shown page")
 
       if row == .otherPage {
-        try port.reply(.failure(DevToolsUnavailable()))
-        await drainMainQueue()
-        await drainMainQueue()
+        self.chromium.allCookiesHold = nil
+        try read.reply(.success(()))
+        await settleFollow()
       }
     }
   }
@@ -1886,20 +1862,6 @@ final class WebKitRoutingTests: XCTestCase {
   private func cookie(_ domain: String, _ name: String, _ value: String = "v", expires: Date? = nil) -> CookieRecord {
     CookieRecord(domain: domain, name: name, path: "/", value: value, isSecure: true, sameSite: .lax, expiresDate: expires, partitionKey: nil)
   }
-  private let devToolsCookies = #"{"cookies":[{"name":"NetflixId","domain":".netflix.com","path":"/","value":"v"},{"name":"dss","domain":".disneyplus.com","path":"/","value":"v"},{"name":"hulu_session","domain":".hulu.com","path":"/","value":"v"}]}"#
-
-  /// DevTools' read of a Chromium store, as `Network.getAllCookies` gives it.
-  private func devTools(_ cookies: [CookieRecord]) -> String {
-    let rows = cookies.map { c -> [String: Any] in
-      var row: [String: Any] = ["name": c.name, "domain": c.domain, "path": c.path, "value": c.value, "secure": c.isSecure, "httpOnly": c.isHTTPOnly,
-                                "sameSite": "Lax", "session": c.expiresDate == nil]
-      if let expires = c.expiresDate { row["expires"] = expires.timeIntervalSince1970 }
-      return row
-    }
-    let data = try! JSONSerialization.data(withJSONObject: ["cookies": rows])
-    return String(decoding: data, as: UTF8.self)
-  }
-
   private func value(_ engine: MockBrowserEngine, _ name: String, profile: ProfileKind = .shared) -> String? {
     engine.cookieStores[profile]?.values.first { $0.name == name }?.value
   }
@@ -1911,14 +1873,12 @@ final class WebKitRoutingTests: XCTestCase {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId"), cookie(".disneyplus.com", "dss"), cookie(".hulu.com", "hulu_session"),
                                       cookie(".example.net", "form")], profile: .shared)
     let tab = await openTab("https://example.com/")
-    page(tab).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
     page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1")!, userGesture: true, isRedirect: false)
     await settle()
     XCTAssertEqual(page(tab).pageEngine, .webkit)
     XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId"], "read on the page it left")
     XCTAssertTrue(runtime.webKitRouting.follow.isJoined(site: "netflix.com", profile: .shared))
     let other = await openTab("https://example.com/b")
-    page(other).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     page(tab).simulateNavigation(to: URL(string: "https://www.disneyplus.com/video/1")!, userGesture: true, isRedirect: false)
     XCTAssertEqual(page(tab).heldRequests, 1, "the link waits")
     await settle()
@@ -1945,10 +1905,7 @@ final class WebKitRoutingTests: XCTestCase {
     let row = PagePreference(host: "example.org")
     row.engine = .webkit
     library.addPagePreference(row)
-    let source = await openTab("https://example.com/")
-    let chromiumPage = page(source)
     _ = await chromium.importCookies([cookie(".example.org", "sid", "chromium-1", expires: Date().addingTimeInterval(86_400))], profile: .shared)
-    chromiumPage.devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let tab = await openTab("https://example.org/")
     XCTAssertEqual(page(tab).pageEngine, .webkit)
     XCTAssertEqual(value(webKit, "sid"), "chromium-1", "joined")
@@ -1973,7 +1930,6 @@ final class WebKitRoutingTests: XCTestCase {
 
     // A sign-out in Chromium, then the site in WebKit again.
     _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
-    page(tab).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     runtime.webKitRouting.open(tab, in: .webkit)
     await settleFollow()
     XCTAssertEqual(page(tab).pageEngine, .webkit)
@@ -1981,22 +1937,384 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(value(webKit, "theme"), "dark")
   }
 
-  // MARK: A copy is on disk before its mark
+  // MARK: Chromium's notices
 
-  /// A joined site signed in in both stores, on disk (the join flushes both before its mark), with its WebKit page open. Returns the
-  /// Chromium page whose DevTools read the follow checks Chromium's Secure cookies against.
-  @discardableResult
-  private func joinedOnDisk() async -> BrowserTab {
+  /// A joined site's cookie a Chromium page changed with no load (a script, a request's answer: Chromium says so, patch
+  /// 0119) reaches the store of the site's open WebKit page without a load or the periodic check, and the site's WebKit
+  /// loads check until it has.
+  func testAChromiumChangeWithNoLoadReachesTheSitesOpenWebKitPage() async {
+    chromium.reportsCookieChanges = true
     let row = PagePreference(host: "example.org")
     row.engine = .webkit
     library.addPagePreference(row)
-    let source = await openTab("https://example.com/")
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "anon", expires: later)], profile: .shared)
+    _ = await openTab("https://example.org/")
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "anon", "joined")
+    XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org"], "Chromium is asked about the joined site")
+    let follow = runtime.webKitRouting.follow
+    let next = URL(string: "https://example.org/next")!
+    XCTAssertFalse(follow.needsWork(for: next, profile: .shared, in: .webkit))
+    let read = LoadGate()
+    chromium.allCookiesHold = { await read.wait() }
+    chromium.pageSetCookie(cookie(".example.org", "sid", "signed-in", expires: later), profile: .shared)
+    await drainWork()
+    XCTAssertTrue(follow.needsWork(for: next, profile: .shared, in: .webkit), "a WebKit load checks until the change is in")
+    chromium.allCookiesHold = nil
+    read.open()
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "signed-in", "the open WebKit page's store has the sign-in, with no load")
+    XCTAssertEqual(follow.reports.last?.kind, .notice)
+    XCTAssertFalse(follow.needsWork(for: next, profile: .shared, in: .webkit), "and its loads wait for nothing again")
+  }
+
+  /// A check under way as the follow stops (the quit's last one past its time, a load's or a notice's) ends without
+  /// asking Chromium about the joined sites again, and a stopped follow's `checkAll` (live sync's check before it reads
+  /// the stores) reads nothing: nothing of the follow runs against an engine shutting down.
+  func testACheckUnderWayAsTheFollowStopsDoesntWatchAgain() async {
+    chromium.reportsCookieChanges = true
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later)], profile: .shared)
+    _ = await openTab("https://example.org/")
+    await settleFollow()
+    XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org"], "joined and watched")
+    let follow = runtime.webKitRouting.follow
+    _ = await webKit.importCookies([cookie(".example.org", "sid", "w", expires: later)], profile: .shared)
+    let read = LoadGate()
+    chromium.allCookiesHold = { await read.wait() }
+    let check = Task { await follow.checkAll() }
+    await drainWork()
+    follow.stop()
+    XCTAssertNil(chromium.cookieWatches[.shared], "the stop unwatches")
+    chromium.allCookiesHold = nil
+    read.open()
+    await check.value
+    await settleFollow()
+    XCTAssertNil(chromium.cookieWatches[.shared], "the check that outlived the stop doesn't watch again")
+    let reads = chromium.allCookiesReads
+    await follow.checkAll()
+    XCTAssertEqual(chromium.allCookiesReads, reads, "a stopped follow's checkAll reads nothing")
+  }
+
+  /// A site's notice checks are spaced once 5 checks in a minute found it changed: then one every 10 s until fewer than 5
+  /// changed checks fall within the last minute, and its last change still reaches its WebKit page (a trailing check).
+  /// Checks that find nothing moved (the echo of the follow's own copy into Chromium) don't count, so a few quick changes
+  /// with their echoes aren't slowed. Another site's change goes at once meanwhile, and a stopped follow starts afresh.
+  func testABusySitesNoticeChecksAreSpacedOutAndItsLastChangeStillGoes() async {
+    chromium.reportsCookieChanges = true
+    for host in ["example.org", "example.net"] {
+      let row = PagePreference(host: host)
+      row.engine = .webkit
+      library.addPagePreference(row)
+    }
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later), cookie(".example.net", "sid2", "b", expires: later)],
+                                     profile: .shared)
+    _ = await openTab("https://example.org/")
+    _ = await openTab("https://example.net/")
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid2"), "b", "both joined")
+    let follow = runtime.webKitRouting.follow
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    var sleeps: [Duration] = []
+    let gate = LoadGate()
+    follow.now = { clock }
+    follow.spacingSleep = { sleeps.append($0); await gate.wait() }
+
+    // Three quick changes in WebKit, each copied into Chromium and echoed back as a notice, then two in Chromium.
+    let reports = follow.reports.count
+    for i in 1...3 {
+      _ = await webKit.importCookies([cookie(".example.org", "sid", "w\(i)", expires: later)], profile: .shared)
+      await follow.checkAll()
+      await settleFollow()
+      clock.addTimeInterval(1)
+    }
+    XCTAssertEqual(value(chromium, "sid"), "w3")
+    XCTAssertEqual(follow.reports.dropFirst(reports).filter { $0.kind == .notice }.count, 3, "each copy's echo: a check that finds nothing")
+    for i in 1...2 {
+      chromium.pageSetCookie(cookie(".example.org", "sid", "c\(i)", expires: later), profile: .shared)
+      await settleFollow()
+      clock.addTimeInterval(1)
+    }
+    XCTAssertEqual(value(webKit, "sid"), "c2", "five changes, echoes aside: none waited")
+    XCTAssertEqual(sleeps, [])
+
+    // A sixth change and more within the minute: spaced, one trailing check 10 s after the last that found a change.
+    for i in 1...3 {
+      chromium.pageSetCookie(cookie(".example.org", "sid", "v\(i)", expires: later), profile: .shared)
+      await settleFollow()
+      clock.addTimeInterval(1)
+    }
+    XCTAssertEqual(value(webKit, "sid"), "c2", "spaced")
+    XCTAssertEqual(sleeps, [.seconds(9)], "one trailing check")
+
+    chromium.pageSetCookie(cookie(".example.net", "sid2", "c", expires: later), profile: .shared)
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid2"), "c", "another site's change goes at once")
+
+    clock.addTimeInterval(7)
+    gate.open()
+    await drainUntil("the trailing check ran") { value(webKit, "sid") == "v3" }
+    await settleFollow()
+
+    clock.addTimeInterval(61)
+    chromium.pageSetCookie(cookie(".example.org", "sid", "quiet", expires: later), profile: .shared)
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "quiet", "fewer than 5 changed checks in the last minute: at once again")
+    XCTAssertEqual(sleeps.count, 1)
+
+    // The follow stopped (another account's profiles open): every site starts afresh.
+    guard let key = WebKitPlaybackFailures.key(site: "example.org", profile: .shared) else { return XCTFail("key") }
+    for _ in 1...5 { follow.spacing.ran(key, at: clock) }
+    XCTAssertGreaterThan(follow.spacing.wait(key, now: clock.addingTimeInterval(1)), 0)
+    follow.stop()
+    XCTAssertEqual(follow.spacing.wait(key, now: clock.addingTimeInterval(1)), 0)
+  }
+
+  /// Dew's own write into Chromium (the follow copying WebKit's change) comes back as Chromium's notice: its check finds
+  /// the stores level and writes nothing, and nothing more follows. A notice that changes were missed (Chromium's network
+  /// service restarted) checks every joined site.
+  func testTheFollowsOwnWritesDontLoopAndAMissedNoticeChecksEveryJoinedSite() async {
+    chromium.reportsCookieChanges = true
+    for host in ["example.org", "example.net"] {
+      let row = PagePreference(host: host)
+      row.engine = .webkit
+      library.addPagePreference(row)
+    }
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later), cookie(".example.net", "sid2", "b", expires: later)],
+                                     profile: .shared)
+    _ = await openTab("https://example.org/")
+    _ = await openTab("https://example.net/")
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid2"), "b", "both joined")
+    let follow = runtime.webKitRouting.follow
+    _ = await webKit.importCookies([cookie(".example.org", "sid", "webkit", expires: later)], profile: .shared)
+    let reports = follow.reports.count, writes = chromium.importCookiesCalls + webKit.importCookiesCalls
+    await follow.checkAll()
+    XCTAssertEqual(value(chromium, "sid"), "webkit", "WebKit's sign-in reached Chromium")
+    await settleFollow()
+    let after = follow.reports.dropFirst(reports)
+    XCTAssertEqual(after.filter { $0.kind == .notice }.count, 1, "its write's notice: one check")
+    XCTAssertEqual(after.last?.written, 0, "which writes nothing")
+    XCTAssertEqual(chromium.importCookiesCalls + webKit.importCookiesCalls, writes + 1, "the one copy, and nothing after it")
+
+    chromium.reportsCookieChanges = false
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "c", expires: later), cookie(".example.net", "sid2", "d", expires: later)],
+                                     profile: .shared)
+    chromium.tellCookieChange(profile: .shared, sites: [], missed: true)
+    await drainWork()
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "c", "missed: every joined site is checked")
+    XCTAssertEqual(value(webKit, "sid2"), "d")
+  }
+
+  /// Chromium's notice for a joined site with no WebKit page open only marks it: nothing reads the stores then, so a page
+  /// renewing its cookies costs no check while nothing in WebKit would see it. The site's next WebKit load checks before
+  /// its request (a Chromium sign-out loads signed out), and so does the check of every site live sync runs before it
+  /// reads. A missed notice does the same: sites with a WebKit page open are checked, the rest marked. A notice whose
+  /// check was under way as the site's last WebKit page closed, or that came while its first was opening, isn't lost.
+  func testANoticeForASiteWithNoWebKitPageOpenOnlyMarksIt() async {
+    chromium.reportsCookieChanges = true
+    for host in ["example.org", "example.net"] {
+      let row = PagePreference(host: host)
+      row.engine = .webkit
+      library.addPagePreference(row)
+    }
+    let later = Date().addingTimeInterval(86_400), gone = Date(timeIntervalSince1970: 1)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later), cookie(".example.net", "sid2", "b", expires: later)],
+                                     profile: .shared)
+    let org = await openTab("https://example.org/")
+    let net = await openTab("https://example.net/")
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid2"), "b", "both joined")
+    let follow = runtime.webKitRouting.follow
+    func notices(since count: Int) -> Int { follow.reports.dropFirst(count).filter { $0.kind == .notice }.count }
+
+    // Org's only WebKit page closes; Chromium signs out of org, with no load.
+    runtime.unload(org)
+    await settleFollow()
+    var reports = follow.reports.count
+    chromium.pageSetCookie(cookie(".example.org", "sid", "", expires: gone), profile: .shared)
+    await settleFollow()
+    XCTAssertEqual(notices(since: reports), 0, "no WebKit page of org open: no check")
+    XCTAssertEqual(value(webKit, "sid"), "a", "nothing read or written yet")
+    let next = URL(string: "https://example.org/next")!
+    XCTAssertTrue(follow.needsWork(for: next, profile: .shared, in: .webkit), "org's WebKit loads check")
+    var webKitAtLoad: String?? = .none
+    runtime.onDocumentLoaded = { [unowned self] _ in webKitAtLoad = .some(self.value(self.webKit, "sid")) }
+    let org2 = await openTab("https://example.org/next")
+    await settleFollow()
+    runtime.onDocumentLoaded = nil
+    XCTAssertEqual(page(org2).pageEngine, .webkit)
+    XCTAssertEqual(webKitAtLoad, .some(nil), "the next WebKit load of org went signed out")
+    XCTAssertFalse(follow.needsWork(for: next, profile: .shared, in: .webkit))
+
+    // Net's page closes; a missed notice: org (open) is checked, net marked; the check before sync levels net.
+    runtime.unload(net)
+    await settleFollow()
+    chromium.reportsCookieChanges = false
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "c", expires: later), cookie(".example.net", "sid2", "d", expires: later)],
+                                     profile: .shared)
+    chromium.tellCookieChange(profile: .shared, sites: [], missed: true)
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "c", "missed: the site with a WebKit page open is checked")
+    XCTAssertEqual(value(webKit, "sid2"), "b", "and the one with none only marked")
+    XCTAssertTrue(follow.needsWork(for: URL(string: "https://example.net/")!, profile: .shared, in: .webkit))
+    await follow.checkAll()
+    XCTAssertEqual(value(webKit, "sid2"), "d", "the check before live sync reads levels the marked site")
+
+    // A notice's check under way as org's last WebKit page closes still lands.
+    chromium.reportsCookieChanges = true
+    let read = LoadGate()
+    chromium.allCookiesHold = { await read.wait() }
+    chromium.pageSetCookie(cookie(".example.org", "sid", "e", expires: later), profile: .shared)
+    await drainUntil("the notice's check reads Chromium") { !follow.workUnderWay.checks.isEmpty }
+    runtime.unload(org2)
+    chromium.allCookiesHold = nil
+    read.open()
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "e", "the closing page's notice wasn't lost")
+
+    // A notice while net's first WebKit page is opening, its load's check under way: the page gets the change too.
+    chromium.pageSetCookie(cookie(".example.net", "sid2", "f0", expires: later), profile: .shared)
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid2"), "d", "marked only")
+    let webKitRead = LoadGate()
+    webKit.allCookiesHold = { await webKitRead.wait() }
+    reports = follow.reports.count
+    let net2 = openTabImmediately("https://example.net/")
+    await drainUntil("the load's check reads WebKit") { !follow.workUnderWay.checks.isEmpty }
+    chromium.pageSetCookie(cookie(".example.net", "sid2", "f", expires: later), profile: .shared)
+    await drainWork()
+    webKit.allCookiesHold = nil
+    webKitRead.open()
+    await settleFollow()
+    XCTAssertEqual(page(net2).pageEngine, .webkit)
+    XCTAssertEqual(value(webKit, "sid2"), "f", "the opening page's store has the change, with no second load")
+    XCTAssertGreaterThanOrEqual(notices(since: reports), 1)
+  }
+
+  /// A site being joined is watched from before its join reads Chromium (patch 0119): a change Chromium makes during the
+  /// join shows against the new mark, and the joining page's store has it right after, with no second load.
+  func testAChangeWhileASiteJoinsReachesItsPage() async {
+    chromium.reportsCookieChanges = true
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later)], profile: .shared)
+    let webKitRead = LoadGate()
+    webKit.allCookiesHold = { await webKitRead.wait() }
+    let reads = chromium.allCookiesReads
+    let tab = openTabImmediately("https://example.org/")
+    await drainUntil("the join reads Chromium") { chromium.allCookiesReads > reads }
+    XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org"], "watched from before Chromium's read")
+    chromium.pageSetCookie(cookie(".example.org", "sid", "b", expires: later), profile: .shared)
+    await drainWork()
+    webKit.allCookiesHold = nil
+    webKitRead.open()
+    await settleFollow()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertEqual(value(webKit, "sid"), "b", "the joined page's store has the change made during its join")
+  }
+
+  /// A profile whose partitions read as unknown (one still loading) isn't watched then, and is at the next commit once
+  /// they're known.
+  func testAProfileWhosePartitionsReadUnknownIsWatchedOnceTheyAreKnown() async {
+    chromium.knowsPartitions = false
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    // Not Secure: with partitions unknown, Secure cookies stay out of the follow.
+    let plain = CookieRecord(domain: ".example.org", name: "sid", path: "/", value: "a", isSecure: false, sameSite: .lax,
+                             expiresDate: Date().addingTimeInterval(86_400), partitionKey: nil)
+    _ = await chromium.importCookies([plain], profile: .shared)
+    _ = await openTab("https://example.org/")
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "a", "joined")
+    XCTAssertNil(chromium.cookieWatches[.shared], "partitions unknown: nothing watched")
+    chromium.knowsPartitions = true
+    runtime.webKitRouting.follow.documentCommitted(URL(string: "https://example.org/next")!, profile: .shared, engine: .webkit)
+    XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org"], "watched at the next commit")
+  }
+
+  /// Chromium's read failing (`BrowserEngine.readCookies`) is never an empty store: the follow's check writes and marks
+  /// nothing, so WebKit's set stays, and the next check that reads levels the stores.
+  func testAFailedChromiumReadLeavesBothStoresAlone() async {
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let later = Date().addingTimeInterval(86_400)
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "a", expires: later)], profile: .shared)
+    _ = await openTab("https://example.org/")
+    await settleFollow()
+    XCTAssertEqual(value(webKit, "sid"), "a", "joined")
+    let follow = runtime.webKitRouting.follow
+    chromium.cookieReadsFail = true
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "b", expires: later)], profile: .shared)
+    follow.documentCommitted(URL(string: "https://example.org/")!, profile: .shared, engine: .chromium)
+    await follow.checkAll()
+    XCTAssertEqual(value(webKit, "sid"), "a", "nothing taken from a read that failed")
+    chromium.cookieReadsFail = false
+    await follow.checkAll()
+    XCTAssertEqual(value(webKit, "sid"), "b", "the next read levels them")
+  }
+
+  /// Chromium watches one list per profile (patch 0119): the follow's joined sites and live sync's every site share it.
+  /// Each listener hears only its own sites, a notice that changes were missed reaches both, and the engine is asked
+  /// again only when the list changes.
+  func testTheFollowAndSyncShareChromiumsWatch() async {
+    var followHeard: [CookieChangeNotice] = [], syncHeard: [CookieChangeNotice] = []
+    XCTAssertTrue(routing.watchChromiumCookies(.follow, profile: .shared, sites: ["example.org"]) { followHeard.append($0) })
+    XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org"])
+    routing.watchChromiumCookies(.sync, profile: .shared, sites: nil) { syncHeard.append($0) }
+    XCTAssertNotNil(chromium.cookieWatches[.shared])
+    XCTAssertNil(chromium.cookieWatches[.shared]?.sites, "every site once sync listens")
+    let calls = chromium.cookieWatchCalls[.shared]
+    routing.watchChromiumCookies(.sync, profile: .shared, sites: nil) { syncHeard.append($0) }
+    XCTAssertEqual(chromium.cookieWatchCalls[.shared], calls, "the same list: the engine isn't asked again")
+    chromium.tellCookieChange(profile: .shared, sites: ["example.org", "example.net"])
+    await drainMainQueue()
+    XCTAssertEqual(followHeard, [CookieChangeNotice(sites: ["example.org"])])
+    XCTAssertEqual(syncHeard, [CookieChangeNotice(sites: ["example.org", "example.net"])])
+    chromium.tellCookieChange(profile: .shared, sites: ["example.net"])
+    await drainMainQueue()
+    XCTAssertEqual(followHeard.count, 1, "another site's change isn't the follow's")
+    // Chromium's name for a private registry's host is narrower than Dew's site (or wider): the follow hears its own.
+    XCTAssertTrue(routing.watchChromiumCookies(.follow, profile: .shared, sites: ["example.org", "myshopify.com", "blog.example.io"]) {
+      followHeard.append($0)
+    })
+    chromium.tellCookieChange(profile: .shared, sites: ["shop.myshopify.com", "example.io"])
+    await drainMainQueue()
+    XCTAssertEqual(followHeard.last, CookieChangeNotice(sites: ["myshopify.com", "blog.example.io"]))
+    XCTAssertEqual(syncHeard.last, CookieChangeNotice(sites: ["shop.myshopify.com", "example.io"]), "sync hears Chromium's names")
+    chromium.tellCookieChange(profile: .shared, sites: [], missed: true)
+    await drainMainQueue()
+    XCTAssertEqual(followHeard.last, CookieChangeNotice(sites: [], missed: true))
+    XCTAssertEqual(syncHeard.last, CookieChangeNotice(sites: [], missed: true))
+    routing.unwatchChromiumCookies(.sync, profile: .shared)
+    XCTAssertEqual(chromium.cookieWatches[.shared]?.sites, ["example.org", "myshopify.com", "blog.example.io"], "back to the follow's sites")
+    XCTAssertFalse(routing.watchChromiumCookies(.sync, profile: .incognito(id: "p"), sites: nil) { _ in }, "never a private profile")
+    chromium.knowsPartitions = false
+    XCTAssertFalse(routing.watchChromiumCookies(.sync, profile: .isolated(id: "x"), sites: nil) { _ in }, "nor with an engine that can't")
+  }
+
+  // MARK: A copy is on disk before its mark
+
+  /// A joined site signed in in both stores, on disk (the join flushes both before its mark), with its WebKit page open.
+  private func joinedOnDisk() async {
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
     _ = await chromium.importCookies([cookie(".example.org", "sid", "in", expires: Date().addingTimeInterval(86_400))], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     _ = await openTab("https://example.org/")
     await settleFollow()
     XCTAssertEqual(value(webKit, "sid"), "in", "joined")
-    return source
   }
 
   /// A sign-out in `engine`'s page, in its store's memory only (no engine writes a page's change to disk at once), then a
@@ -2034,9 +2352,8 @@ final class WebKitRoutingTests: XCTestCase {
   /// The same into WebKit, with a new sign-in (a deletion written into WebKit takes no mark: nothing of it is there to
   /// see): the copy lost to the kill, WebKit's old sign-in doesn't go back over Chromium's new one.
   func testAKillRightAfterACopyIntoWebKitNeverBringsTheOldSignInBack() async {
-    let source = await joinedOnDisk()
+    await joinedOnDisk()
     _ = await chromium.importCookies([cookie(".example.org", "sid", "new", expires: Date().addingTimeInterval(86_400))], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     await chromium.flushCookies(profile: .shared)
     runtime.webKitRouting.follow.documentCommitted(URL(string: "https://example.org/")!, profile: .shared, engine: .chromium)
     await runtime.webKitRouting.follow.checkAll()
@@ -2075,12 +2392,11 @@ final class WebKitRoutingTests: XCTestCase {
   /// A WebKit with no flush to call (one without WebKit's private flush) never confirms a copy is on disk: the follow
   /// marks as before there was a flush, rather than never, and owes it no flush after.
   func testACopyIntoAWebKitWithNoFlushStillTakesItsMark() async {
-    let source = await joinedOnDisk()
+    await joinedOnDisk()
     let follow = runtime.webKitRouting.follow
     webKit.cookieFlush = .missing
     let before = defaults.data(forKey: WebKitCookieFollow.marksKey)
     _ = await chromium.importCookies([cookie(".example.org", "sid", "new", expires: Date().addingTimeInterval(86_400))], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     follow.documentCommitted(URL(string: "https://example.org/")!, profile: .shared, engine: .chromium)
     await follow.checkAll()
     XCTAssertEqual(value(webKit, "sid"), "new", "Chromium's new sign-in reached WebKit")
@@ -2129,26 +2445,20 @@ final class WebKitRoutingTests: XCTestCase {
   /// answer, an extension, another Mac's cookies) is the one change at the next check, and reaches WebKit: the sign-out's
   /// own copy isn't taken for a change in WebKit, which would copy WebKit's signed-out set back over the sign-in.
   func testASignInAfterASignOutCopiedIntoWebKitStays() async {
-    let source = await joinedOnDisk()
+    await joinedOnDisk()
     let signedIn = chromium.cookieStores[.shared]?.values.first { $0.name == "sid" }
     XCTAssertNotNil(signedIn)
-    func chromiumSays() async {
-      page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
-    }
     _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
-    await chromiumSays()
     await runtime.webKitRouting.follow.checkAll()
     XCTAssertNil(value(webKit, "sid"), "the sign-out reached WebKit")
     for (sid, what) in [("in-again", "a new sign-in"), (signedIn?.value ?? "in", "the same cookie as before the sign-out")] {
       var back = signedIn ?? cookie(".example.org", "sid", sid, expires: Date().addingTimeInterval(86_400))
       back.value = sid
       _ = await chromium.importCookies([back], profile: .shared)
-      await chromiumSays()
       await runtime.webKitRouting.follow.checkAll()
       XCTAssertEqual(value(chromium, "sid"), sid, "\(what) stays in Chromium")
       XCTAssertEqual(value(webKit, "sid"), sid, "and reaches WebKit")
       _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
-      await chromiumSays()
       await runtime.webKitRouting.follow.checkAll()
       XCTAssertNil(value(webKit, "sid"), "the next sign-out reached WebKit")
     }
@@ -2162,12 +2472,10 @@ final class WebKitRoutingTests: XCTestCase {
     let row = PagePreference(host: "example.org")
     row.engine = .webkit
     library.addPagePreference(row)
-    let source = await openTab("https://example.com/")
     let sid = { (value: String) in
       self.cookie(".example.org", "sid", value, expires: value.isEmpty ? Date(timeIntervalSince1970: 1) : Date().addingTimeInterval(86_400))
     }
     _ = await chromium.importCookies([sid("in")], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let tab = await openTab("https://example.org/")
     await settleFollow()
     XCTAssertEqual(value(webKit, "sid"), "in", "joined")
@@ -2176,7 +2484,6 @@ final class WebKitRoutingTests: XCTestCase {
     let follow = runtime.webKitRouting.follow
     _ = await chromium.importCookies([sid("")], profile: .shared)
     follow.cookiesWritten([sid("")], profile: .shared, in: .chromium)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     await follow.checkAll()
     XCTAssertNil(value(webKit, "sid"), "the sign-out reached WebKit")
     _ = await webKit.importCookies([sid("webkit")], profile: .shared)
@@ -2199,9 +2506,7 @@ final class WebKitRoutingTests: XCTestCase {
       CookieRecord(domain: ".example.org", name: name, path: "/", value: value, isSecure: true, isHTTPOnly: httpOnly, sameSite: .lax,
                    expiresDate: later)
     }
-    let source = await openTab("https://example.com/")
     _ = await chromium.importCookies([site("sid", "anon", httpOnly: true), site("_ga", "1", httpOnly: false)], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     _ = await openTab("https://example.org/")
     await settleFollow()
     XCTAssertEqual(value(webKit, "sid"), "anon", "joined")
@@ -2213,18 +2518,10 @@ final class WebKitRoutingTests: XCTestCase {
     runtime.onDocumentLoaded = nil
     await settleFollow()
     XCTAssertEqual(page(account).pageEngine, .chromium)
-    func chromiumSays() async {
-      let answer = devTools(await chromium.allCookies(profile: .shared))
-      page(source).devToolsAnswers["Network.getAllCookies"] = answer
-      if let open = runtime.browser(for: account) as? MockBrowserHandle, open.pageEngine == .chromium {
-        open.devToolsAnswers["Network.getAllCookies"] = answer
-      }
-    }
     let follow = runtime.webKitRouting.follow
 
     _ = await chromium.importCookies([site("auth", "user", httpOnly: true)], profile: .shared)
     _ = await webKit.importCookies([site("_ga", "2", httpOnly: false)], profile: .shared)
-    await chromiumSays()
     await follow.checkAll()
     XCTAssertEqual(value(webKit, "auth"), "user", "the open WebKit page gets the sign-in with both pages open")
     XCTAssertEqual(value(chromium, "auth"), "user")
@@ -2234,11 +2531,9 @@ final class WebKitRoutingTests: XCTestCase {
     _ = await webKit.importCookies([site("_ga", "3", httpOnly: false)], profile: .shared)
     let reads = webKit.allCookiesReads
     webKit.cookieSetAfterRead = { n in n == reads + 1 ? site("_ga", "4", httpOnly: false) : nil }
-    await chromiumSays()
     await follow.checkAll()
     runtime.unload(account)
     await settleFollow()
-    await chromiumSays()
     await follow.checkAll()
     await follow.checkAll()
     XCTAssertEqual(value(chromium, "auth"), "user-2", "the sign-in stays after its page closed")
@@ -2255,14 +2550,10 @@ final class WebKitRoutingTests: XCTestCase {
   /// cookies again the next check copies Chromium's set into it, rather than taking WebKit's old set for its change and
   /// copying it back over Chromium's.
   func testASwapCopiedIntoAWebKitStoreThatLosesItIsntTakenAsDone() async {
-    let source = await joinedOnDisk()
-    func chromiumSays() async {
-      page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
-    }
+    await joinedOnDisk()
     _ = await chromium.importCookies([cookie(".example.org", "sid", "", expires: Date(timeIntervalSince1970: 1)),
                                       cookie(".example.org", "token", "new", expires: Date().addingTimeInterval(86_400))],
                                      profile: .shared)
-    await chromiumSays()
     webKit.importCookiesHold = { [webKit] in
       webKit?.coldCookieStores[.shared] = .init(dropsWrites: true, readiedByEngine: false)
       webKit?.importCookiesHold = nil
@@ -2288,7 +2579,6 @@ final class WebKitRoutingTests: XCTestCase {
     row.engine = .webkit
     library.addPagePreference(row)
     let later = Date().addingTimeInterval(86_400)
-    // Not Secure: their copies need no DevTools read.
     let sid = { (value: String) in
       CookieRecord(domain: ".example.org", name: "sid", path: "/", value: value, isSecure: false, sameSite: .lax, expiresDate: later,
                    partitionKey: nil)
@@ -2451,22 +2741,19 @@ final class WebKitRoutingTests: XCTestCase {
     let live = await openTab("https://example.com/")
     _ = await chromium.importCookies([cookie(".example.org", "session"), cookie(".example.org", "kept", expires: Date().addingTimeInterval(86_400))],
                                      profile: .shared)
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let first = await openTab("https://example.org/")
     XCTAssertEqual(value(webKit, "session"), "v")
     runtime.unload(first)
     // The next run: WebKit lost its session cookies at quit; the marks come back from the account's settings.
     _ = await webKit.importCookies([cookie(".example.org", "session", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
     let nextRun = TabRuntime(engine: routing, library: library, actions: actions, preferences: runtime.preferences, history: nil)
-    nextRun.webKitRouting.follow.hiddenPageRetry = .milliseconds(1)
-    nextRun.webKitRouting.follow.hiddenPageTries = 30
     XCTAssertTrue(nextRun.webKitRouting.follow.isJoined(site: "example.org", profile: .shared))
     nextRun.webKitRouting.follow.documentCommitted(URL(string: "https://example.org/")!, profile: .shared, engine: .webkit)
     await nextRun.webKitRouting.follow.checkAll()
     XCTAssertEqual(value(chromium, "session"), "v", "WebKit's losing it isn't a sign-out")
     let url = URL(string: "https://example.org/again")!
     XCTAssertTrue(nextRun.webKitRouting.follow.needsWork(for: url, profile: .shared, in: .webkit))
-    await nextRun.webKitRouting.follow.ready(for: url, profile: .shared, in: .webkit, source: page(live))
+    await nextRun.webKitRouting.follow.ready(for: url, profile: .shared, in: .webkit)
     XCTAssertEqual(value(webKit, "session"), "v", "back before the run's first WebKit request")
     XCTAssertFalse(nextRun.webKitRouting.follow.needsWork(for: url, profile: .shared, in: .webkit), "once a run")
   }
@@ -2480,7 +2767,6 @@ final class WebKitRoutingTests: XCTestCase {
       row.engine = .webkit
       library.addPagePreference(row)
     }
-    // Not Secure: their copies need no DevTools read.
     func plain(_ domain: String, _ name: String, _ value: String = "v", expires: Date?) -> CookieRecord {
       CookieRecord(domain: domain, name: name, path: "/", value: value, isSecure: false, sameSite: .lax, expiresDate: expires, partitionKey: nil)
     }
@@ -2527,14 +2813,11 @@ final class WebKitRoutingTests: XCTestCase {
     library.addPagePreference(row)
     let live = await openTab("https://example.com/")
     _ = await chromium.importCookies([cookie(".example.org", "kept", expires: Date().addingTimeInterval(86_400))], profile: .shared)
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let first = await openTab("https://example.org/")
     XCTAssertEqual(value(webKit, "kept"), "v")
     runtime.unload(first)
     webKit.coldCookieStores[.shared] = .init()
     let nextRun = TabRuntime(engine: routing, library: library, actions: actions, preferences: runtime.preferences, history: nil)
-    nextRun.webKitRouting.follow.hiddenPageRetry = .milliseconds(1)
-    nextRun.webKitRouting.follow.hiddenPageTries = 30
     XCTAssertTrue(nextRun.webKitRouting.follow.isJoined(site: "example.org", profile: .shared))
     return (nextRun, page(live))
   }
@@ -2558,7 +2841,7 @@ final class WebKitRoutingTests: XCTestCase {
     let (nextRun, live) = try await joinedThenAColdRun()
     let url = URL(string: "https://example.org/again")!
     XCTAssertTrue(nextRun.webKitRouting.follow.needsWork(for: url, profile: .shared, in: .webkit))
-    await nextRun.webKitRouting.follow.ready(for: url, profile: .shared, in: .webkit, source: live)
+    await nextRun.webKitRouting.follow.ready(for: url, profile: .shared, in: .webkit)
     XCTAssertEqual(value(chromium, "kept"), "v", "Chromium keeps the site's cookie")
     XCTAssertEqual(value(webKit, "kept"), "v")
     webKit.coldCookieStores[.shared] = nil
@@ -2577,7 +2860,6 @@ final class WebKitRoutingTests: XCTestCase {
     let live = await openTab("https://example.com/")
     let year = Date().addingTimeInterval(86_400 * 365)
     _ = await chromium.importCookies([cookie(".example.org", "kept", expires: year)], profile: .shared)
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let first = await openTab("https://example.org/")
     XCTAssertEqual(value(webKit, "kept"), "v")
     runtime.unload(first)
@@ -2586,7 +2868,6 @@ final class WebKitRoutingTests: XCTestCase {
       _ = await engine.importCookies([cookie(".example.org", "kept", "", expires: Date(timeIntervalSince1970: 1))], profile: .shared)
     }
     _ = await chromium.importCookies([cookie(".example.org", "sid", "new", expires: year)], profile: .shared)
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let follow = runtime.webKitRouting.follow
     XCTAssertEqual(follow.lead(site: "example.org", profile: .shared), .webkit, "its latest document: the WebKit page's")
     follow.documentCommitted(URL(string: "https://example.org/account")!, profile: .shared, engine: .chromium)
@@ -2619,7 +2900,6 @@ final class WebKitRoutingTests: XCTestCase {
     rows.forEach(library.addPagePreference)
     let live = await openTab("https://example.com/")
     _ = await chromium.importCookies([cookie(".example.org", "kept", expires: Date().addingTimeInterval(86_400))], profile: .shared)
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     _ = await openTab("https://example.org/")
     _ = await openTab("https://example.net/")
     let follow = runtime.webKitRouting.follow
@@ -2642,7 +2922,6 @@ final class WebKitRoutingTests: XCTestCase {
     _ = await chromium.importCookies([cookie(".example.org", "kept", "older", expires: year)], profile: .shared)
     _ = await webKit.importCookies([cookie(".example.org", "kept", "newer", expires: year)], profile: .shared)
     webKit.coldCookieStores[.shared] = .init()
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     _ = await openTab("https://example.org/")
     XCTAssertEqual(value(webKit, "kept"), "newer", "WebKit keeps its own")
     XCTAssertEqual(value(chromium, "kept"), "newer", "and it comes to Chromium")
@@ -2657,25 +2936,21 @@ final class WebKitRoutingTests: XCTestCase {
     let source = page(tab)
     XCTAssertEqual(source.pageEngine, .chromium)
     let title = tab.title
-    var release: CheckedContinuation<Void, Never>?
-    let answer = devTools(await chromium.allCookies(profile: .shared))
+    let read = LoadGate()
     let reading = LoadGate()
-    source.getAllCookiesReply = {
-      reading.open()
-      await withCheckedContinuation { release = $0 }
-      return answer
-    }
+    chromium.allCookiesHold = { reading.open(); await read.wait() }
     runtime.webKitRouting.tryIn(tab, .webkit)
     await reading.wait()
     let held = page(tab)
     XCTAssertEqual(held.pageEngine, .webkit)
-    XCTAssertNotNil(release, "the copy is waiting on the Chromium page's read")
+    XCTAssertEqual(held.heldRequests, 1, "the copy is waiting on Chromium's read")
     held.simulateUncommittedLoadEnd()
     held.simulateTitleChange("about:blank")
     XCTAssertTrue(tab.liveState.loadState.isLoading, "still loading: the page's load hasn't gone yet")
     XCTAssertEqual(tab.title, title)
     XCTAssertEqual(held.loadedURLs, [])
-    release?.resume()
+    chromium.allCookiesHold = nil
+    read.open()
     await settleFollow()
     XCTAssertEqual(held.loadedURLs, [URL(string: "https://example.org/")!])
     XCTAssertEqual(value(webKit, "sid"), "v", "its cookies first")
@@ -2688,12 +2963,16 @@ final class WebKitRoutingTests: XCTestCase {
     _ = await chromium.importCookies([cookie(".example.org", "sid")], profile: .shared)
     let tab = await openTab("https://example.org/")
     runtime.webKitRouting.follow.loadWaitSleep = { _ in }
-    page(tab).getAllCookiesReply = { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }; return "" }
+    let never = LoadGate()
+    chromium.allCookiesHold = { await never.wait() }
     runtime.webKitRouting.tryIn(tab, .webkit)
     await drainUntil("it loaded without waiting longer") { !page(tab).loadedURLs.isEmpty }
     XCTAssertEqual(page(tab).pageEngine, .webkit)
     XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://example.org/")!], "it loaded without waiting longer")
     XCTAssertFalse(tab.liveState.loadState.isLoading)
+    chromium.allCookiesHold = nil
+    never.open()
+    await settleFollow()
   }
 
   /// A WebKit load waits only while something goes into WebKit's store for it: a site with nothing in Chromium loads
@@ -2704,14 +2983,13 @@ final class WebKitRoutingTests: XCTestCase {
     _ = routing.webKitEngine()
     let live = await openTab("https://example.com/")
     _ = await chromium.importCookies([cookie(".example.org", "sid")], profile: .shared)
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let read = LoadGate()
     webKit.allCookiesHold = { await read.wait() }
     final class Done { var value = false }
     func load(_ url: String) -> (Task<Void, Never>, Done) {
       let done = Done()
-      let task = Task { @MainActor [page = page(live)] in
-        await follow.ready(for: URL(string: url)!, profile: .shared, in: .webkit, source: page)
+      let task = Task { @MainActor in
+        await follow.ready(for: URL(string: url)!, profile: .shared, in: .webkit)
         done.value = true
       }
       return (task, done)
@@ -2738,7 +3016,6 @@ final class WebKitRoutingTests: XCTestCase {
   func testANewWebKitPageStartsAtOnceAndItsFirstRequestCarriesTheCopiedCookie() async {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
     _ = routing.webKitEngine()
     let read = LoadGate()
     webKit.allCookiesHold = { await read.wait() }
@@ -3397,14 +3674,11 @@ final class WebKitRoutingTests: XCTestCase {
     row.engine = .webkit
     library.addPagePreference(row)
     let c = { (name: String, value: String) in self.cookie(".example.org", name, value, expires: Date().addingTimeInterval(86_400)) }
-    let source = await openTab("https://example.com/")
     _ = await chromium.importCookies([c("sid", "in"), c("theme", "light")], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     let tab = await openTab("https://example.org/")
     XCTAssertEqual(value(webKit, "theme"), "light", "joined")
     // A Chromium page of the site signs in anew and changes the theme.
     _ = await chromium.importCookies([c("sid", "chromium"), c("theme", "dark")], profile: .shared)
-    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     follow.documentCommitted(url, profile: .shared, engine: .chromium)
     runtime.unload(tab)
     let marks = defaults.data(forKey: WebKitCookieFollow.marksKey)
@@ -3439,9 +3713,8 @@ final class WebKitRoutingTests: XCTestCase {
     let follow = runtime.webKitRouting.follow
     _ = await chromium.importCookies([cookie(".example.org", "sid")], profile: .shared)
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
     _ = routing.webKitEngine()
-    await follow.ready(for: URL(string: "https://example.org/")!, profile: .shared, in: .webkit, source: page(live))
+    await follow.ready(for: URL(string: "https://example.org/")!, profile: .shared, in: .webkit)
     XCTAssertTrue(follow.isJoined(site: "example.org", profile: .shared))
     follow.startOverAsANewRun()
     follow.warmUpDelay = .zero
@@ -3452,7 +3725,8 @@ final class WebKitRoutingTests: XCTestCase {
     follow.stop()
     await settleFollow()
     XCTAssertEqual(chromium.allCookiesReads, reads, "a stopped warm-up reads nothing")
-    // Another account's profiles open before it runs.
+    // Another account's profiles open before it runs (a new run's follow: a stopped one starts nothing).
+    follow.startOverAsANewRun()
     routing.onWebKitMade?()
     routing.openProfiles(ofAccount: "another")
     await settleFollow()
@@ -3478,16 +3752,47 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(follow.reports.dropFirst(before).last?.marked, 1, "the check took its mark")
   }
 
-  /// A join whose Secure cookies WebKit already has copies nothing into WebKit, so it needs no DevTools check: it joins
-  /// with no Chromium page to read.
-  func testAJoinWithNothingToCopyNeedsNoDevToolsCheck() async {
+  /// Chromium's read says which of its cookies are partitioned (patch 0119): a join copies the site's Secure cookies into
+  /// WebKit with no Chromium page open to ask, and leaves its partitioned ones (another site's pages') out.
+  func testAJoinCopiesSecureCookiesWithNoChromiumPageAndLeavesPartitionedOnesOut() async {
     let follow = runtime.webKitRouting.follow
     _ = routing.webKitEngine()
-    _ = await chromium.importCookies([cookie(".example.org", "sid")], profile: .shared)
-    _ = await webKit.importCookies([cookie(".example.org", "sid")], profile: .shared)
+    var partitioned = cookie(".example.org", "embedded")
+    partitioned.partitionKey = "https://example.com"
+    _ = await chromium.importCookies([cookie(".example.org", "sid"), partitioned], profile: .shared)
+    let pages = runtime.liveBrowsers().count
     await follow.ready(for: URL(string: "https://example.org/")!, profile: .shared, in: .webkit)
     await settleFollow()
     XCTAssertTrue(follow.isJoined(site: "example.org", profile: .shared))
+    XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["sid"], "the Secure one, not the partitioned one")
+    XCTAssertEqual(runtime.liveBrowsers().count, pages, "and no page was made to read Chromium's")
+  }
+
+  /// An engine whose read can't tell partitioned cookies (no patch 0119) leaves every Secure cookie out of the follow,
+  /// in both stores: none of Chromium's goes into WebKit, and a change in WebKit neither copies its own Secure cookies into
+  /// Chromium nor deletes Chromium's for lacking in WebKit. The rest still follow both ways.
+  func testWithoutPartitionsSecureCookiesStayOutOfTheFollowInBothStores() async {
+    chromium.knowsPartitions = false
+    let follow = runtime.webKitRouting.follow
+    _ = routing.webKitEngine()
+    let later = Date().addingTimeInterval(86_400)
+    func plain(_ name: String, _ value: String) -> CookieRecord {
+      CookieRecord(domain: ".example.org", name: name, path: "/", value: value, isSecure: false, sameSite: .lax, expiresDate: later, partitionKey: nil)
+    }
+    _ = await chromium.importCookies([cookie(".example.org", "sid", "chromium", expires: later), plain("theme", "light")], profile: .shared)
+    await follow.ready(for: URL(string: "https://example.org/")!, profile: .shared, in: .webkit)
+    await settleFollow()
+    XCTAssertTrue(follow.isJoined(site: "example.org", profile: .shared))
+    XCTAssertEqual(value(webKit, "theme"), "light", "the plain cookie goes into WebKit")
+    XCTAssertNil(value(webKit, "sid"), "the Secure one doesn't")
+    // A sign-in in WebKit, with a plain cookie of its own.
+    _ = await webKit.importCookies([cookie(".example.org", "webkit-sid", "w", expires: later), plain("theme", "dark")], profile: .shared)
+    follow.documentCommitted(URL(string: "https://example.org/")!, profile: .shared, engine: .webkit)
+    await follow.checkAll()
+    XCTAssertEqual(value(chromium, "theme"), "dark", "WebKit's plain change reaches Chromium")
+    XCTAssertEqual(value(chromium, "sid"), "chromium", "Chromium's Secure cookie isn't deleted for lacking in WebKit")
+    XCTAssertNil(value(chromium, "webkit-sid"), "and WebKit's Secure one doesn't come over")
+    XCTAssertNil(value(webKit, "sid"))
   }
 
   /// Private pages never join, and a Chromium page of a site that never opened in WebKit waits for nothing.
@@ -3500,8 +3805,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertFalse(follow.needsWork(for: url, profile: .shared, in: .chromium), "never in WebKit: Chromium's alone")
     // Once a site joined, a Chromium page of another site still waits for nothing; one of the joined site may.
     let tab = await openTab("https://example.com/")
-    page(tab).devToolsAnswers["Network.getAllCookies"] = #"{"cookies":[]}"#
-    await follow.ready(for: url, profile: .shared, in: .webkit, source: page(tab))
+    await follow.ready(for: url, profile: .shared, in: .webkit)
     // Nothing of example.org in Chromium: its load went before its join ended.
     await settleFollow()
     XCTAssertTrue(follow.isJoined(site: "example.org", profile: .shared))
@@ -3510,12 +3814,10 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(follow.needsWork(for: url, profile: .shared, in: .chromium), "the joined site, last loaded in WebKit")
   }
 
-  /// Two pages entering a site at once share one join: one import into WebKit's store, then both load. A join whose
-  /// pages have no DevTools answer copies nothing and loads anyway; the next load tries again.
+  /// Two pages entering a site at once share one join: one import into WebKit's store, then both load.
   func testTwoFirstEntriesShareOneJoin() async {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
     let urls = ["https://www.netflix.com/watch/1", "https://www.netflix.com/watch/2"].map { URL(string: $0)! }
     let tabs = urls.map { actions.createTab(in: ws, url: $0, switchToTab: true)! }
     for tab in tabs { runtime.ensureBrowser(for: tab) }
@@ -3523,17 +3825,6 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(webKit.importCookiesCalls, 1)
     XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId"])
     XCTAssertEqual(tabs.map { page($0).loadedURLs }, urls.map { [$0] })
-
-    page(live).devToolsAnswers = [:]
-    _ = await chromium.importCookies([cookie(".hulu.com", "hulu_session")], profile: .shared)
-    let loaded = expectation(description: "Hulu loaded")
-    runtime.onDocumentLoaded = { _ in loaded.fulfill() }
-    defer { runtime.onDocumentLoaded = nil }
-    let hulu = openTabImmediately("https://www.hulu.com/watch/1")
-    await fulfillment(of: [loaded], timeout: 5)  // after the hidden page's tries (1 ms apart)
-    XCTAssertEqual(page(hulu).loadedURLs, [URL(string: "https://www.hulu.com/watch/1")!], "loads without a check")
-    XCTAssertNil(value(webKit, "hulu_session"), "nothing unchecked goes")
-    XCTAssertFalse(runtime.webKitRouting.follow.isJoined(site: "hulu.com", profile: .shared), "tried again at the next load")
   }
 
   /// A cookie a WebKit page sets between the check's read and its writes (a sign-in there while the check waits on
@@ -3542,7 +3833,6 @@ final class WebKitRoutingTests: XCTestCase {
   func testACookieAWebKitPageSetsDuringTheCopyIsntOverwritten() async {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId"), cookie(".netflix.com", "SecureNetflixId")], profile: .shared)
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = #"{"cookies":[{"name":"NetflixId","domain":".netflix.com","path":"/","value":"v"},{"name":"SecureNetflixId","domain":".netflix.com","path":"/","value":"v"}]}"#
     _ = routing.webKitEngine()
     let reads = webKit.allCookiesReads
     webKit.cookieSetAfterRead = { [unowned self] n in
@@ -3570,7 +3860,6 @@ final class WebKitRoutingTests: XCTestCase {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
     webKit.coldCookieStores[.shared] = .init(dropsWrites: true, readiedByEngine: false)
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
     _ = await openTab("https://www.netflix.com/watch/1")
     _ = await openTab("https://www.netflix.com/watch/2")
     XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId"], "the sign-in reached WebKit")
@@ -3581,7 +3870,6 @@ final class WebKitRoutingTests: XCTestCase {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
     webKit.rejectCookie = { _ in true }
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
     _ = await openTab("https://www.netflix.com/watch/1")
     _ = await openTab("https://www.netflix.com/watch/2")
     XCTAssertEqual(webKit.importCookiesCalls, 1, "one join, not one per page")
@@ -3591,7 +3879,6 @@ final class WebKitRoutingTests: XCTestCase {
   func testTheCopyStaysWithItsAccount() async {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
     let live = await openTab("https://example.com/")
-    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
     let tab = actions.createTab(in: ws, url: URL(string: "https://www.netflix.com/watch/1")!, switchToTab: true)!
     runtime.ensureBrowser(for: tab)
     routing.openProfiles(ofAccount: "other")

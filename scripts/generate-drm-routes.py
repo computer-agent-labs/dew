@@ -255,7 +255,7 @@ def render(kept, kept_rows, total_rows, accounts=(), sessions=None):
               "  public static let accountHosts: Set<String> = ["]
     lines += [f"    {swift_string(h)}," for h in accounts]
     lines += ["  ]",
-              "  /// Each service's rule and session hosts: the cookies the sign-in carry-over copies (`WebKitCookiePort`).",
+              "  /// Each service's rule and session hosts: the sites whose cookies follow its pages into WebKit (`WebKitCookieFollow`).",
               "  public static let cookieHosts: [String: [String]] = ["]
     for service, hosts in sorted((sessions or {}).items()):
         lines.append(f"    {swift_string(service)}: [{', '.join(swift_string(h) for h in hosts)}],")

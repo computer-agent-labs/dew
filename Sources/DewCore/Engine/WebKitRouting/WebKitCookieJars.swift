@@ -20,8 +20,6 @@ public enum WebKitCookieJars {
     public var session: [String: String]?
     /// The engine of the site's latest main-frame load (nil: none seen): it leads when both stores changed.
     public var loaded: PageEngine?
-    /// Chromium had a Secure cookie of the site (one whose copy into WebKit DevTools' read checks) when last read.
-    public var secure: Bool
     /// `PageEngine.rawValue` → that store's protected (HttpOnly) persistent cookies of the site (`Protected`): which
     /// store leads when both changed. Empty: a mark from before these, which leaves that to the rule without them.
     public var protected: [String: Protected]
@@ -29,23 +27,21 @@ public enum WebKitCookieJars {
     public var protectedSession: [String: Protected]?
 
     public init(lead: PageEngine, persistent: [String: String] = [:], session: [String: String]? = nil, loaded: PageEngine? = nil,
-                secure: Bool = false, protected: [String: Protected] = [:], protectedSession: [String: Protected]? = nil) {
+                protected: [String: Protected] = [:], protectedSession: [String: Protected]? = nil) {
       self.lead = lead
       self.persistent = persistent
       self.session = session
       self.loaded = loaded
-      self.secure = secure
       self.protected = protected
       self.protectedSession = protectedSession
     }
 
-    private enum CodingKeys: String, CodingKey { case lead, persistent, loaded, secure, protected }
+    private enum CodingKeys: String, CodingKey { case lead, persistent, loaded, protected }
     public init(from decoder: any Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       lead = try c.decode(PageEngine.self, forKey: .lead)
       persistent = try c.decodeIfPresent([String: String].self, forKey: .persistent) ?? [:]
       loaded = try c.decodeIfPresent(PageEngine.self, forKey: .loaded)
-      secure = try c.decodeIfPresent(Bool.self, forKey: .secure) ?? false
       protected = try c.decodeIfPresent([String: Protected].self, forKey: .protected) ?? [:]
       session = nil
       protectedSession = nil
@@ -55,7 +51,6 @@ public enum WebKitCookieJars {
       try c.encode(lead, forKey: .lead)
       try c.encode(persistent, forKey: .persistent)
       try c.encodeIfPresent(loaded, forKey: .loaded)
-      if secure { try c.encode(secure, forKey: .secure) }
       if !protected.isEmpty { try c.encode(protected, forKey: .protected) }
     }
   }
@@ -77,7 +72,7 @@ public enum WebKitCookieJars {
   }
 
   /// The site's cookies of a store: its registrable domain's, never a partitioned one (it belongs to another site's
-  /// pages, and Chromium's read can't say which).
+  /// pages).
   public static func cookies(of site: String, in store: [CookieRecord]) -> [CookieRecord] {
     let sites: Set<String> = [site]
     return store.filter {
@@ -158,7 +153,7 @@ public enum WebKitCookieJars {
     Mark(lead: lead,
          persistent: [PageEngine.chromium.rawValue: hash(chromium, session: false), PageEngine.webkit.rawValue: hash(webKit, session: false)],
          session: [PageEngine.chromium.rawValue: hash(chromium, session: true), PageEngine.webkit.rawValue: hash(webKit, session: true)],
-         loaded: loaded, secure: chromium.contains(where: \.isSecure),
+         loaded: loaded,
          protected: [PageEngine.chromium.rawValue: protected(chromium, session: false), PageEngine.webkit.rawValue: protected(webKit, session: false)],
          protectedSession: [PageEngine.chromium.rawValue: protected(chromium, session: true),
                             PageEngine.webkit.rawValue: protected(webKit, session: true)])

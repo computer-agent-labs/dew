@@ -11,14 +11,16 @@ import Foundation
 ///   pop-up's first load): the page's navigation waits until every write to WebKit's store is done (`ready`).
 /// - Before a Chromium page of a joined site loads (an engine switch, a new page), when WebKit's cookies of the site may
 ///   have changed since the last check, or while a WebKit page of the site is open.
+/// - When Chromium says a joined site's cookies changed (`RoutingEngine.watchChromiumCookies`, Chromium patch 0119): a
+///   script's, a request's or an extension's change reaches the site's open WebKit pages without a load. With none open,
+///   the site is only marked: its next WebKit load, or the next check of every site, brings it.
 /// - Every `checkInterval`, at quit, and before live sync reads the stores (`checkAll`).
 ///
-/// What WebKit can't hold isn't copied: partitioned (CHIPS) cookies (Chromium's cookie manager can't tell them, so
-/// every copy of a Secure cookie into WebKit is checked against DevTools' read, as the old sign-in carry-over was:
-/// `WebKitCookiePort`; only Secure cookies can be partitioned),
-/// and third-party ones (WebKit as Dew runs it blocks them). Session cookies: WebKit loses them at quit and Chromium
-/// keeps them, so they're copied back into WebKit at a site's first WebKit load each run. A WebKit load waits only while
-/// something goes into WebKit's store for it. Private profiles never join.
+/// What WebKit can't hold isn't copied: partitioned (CHIPS) cookies (each read says which they are, `partitionKey`; an
+/// engine whose read can't, without patch 0119, leaves every Secure cookie out of the follow in both stores, as only
+/// Secure cookies can be partitioned), and third-party ones (WebKit as Dew runs it blocks them). Session cookies: WebKit
+/// loses them at quit and Chromium keeps them, so they're copied back into WebKit at a site's first WebKit load each
+/// run. A WebKit load waits only while something goes into WebKit's store for it. Private profiles never join.
 @MainActor
 public final class WebKitCookieFollow {
   /// Per account (its settings): each joined site's mark, by `WebKitPlaybackFailures.key(site:profile:)`.
@@ -27,7 +29,7 @@ public final class WebKitCookieFollow {
   /// One join, top-up or check: what it did and how long it took (no site, no cookie). The latest are kept for tests
   /// and the log.
   public struct Report: Sendable, Equatable {
-    public enum Kind: String, Sendable { case join, load, check, warmUp }
+    public enum Kind: String, Sendable { case join, load, check, warmUp, notice }
     public var kind: Kind
     public var sites: Int
     public var written: Int
@@ -45,12 +47,13 @@ public final class WebKitCookieFollow {
   public private(set) var reports: [Report] = []
   /// How often the joined sites are checked while Dew runs.
   public var checkInterval: Duration = .seconds(300)
-  /// Waits between tries of a hidden Chromium page's DevTools read while it starts. Tests shorten it.
-  var hiddenPageRetry: Duration = .milliseconds(10)
-  /// How many times a new hidden page is asked before its read counts as failed (3 s at `hiddenPageRetry`).
-  var hiddenPageTries = 300
 
-  private var marks: [String: WebKitCookieJars.Mark] { didSet { joinedSites = Self.sites(of: marks) } }
+  private var marks: [String: WebKitCookieJars.Mark] {
+    didSet {
+      joinedSites = Self.sites(of: marks)
+      watchStale = true
+    }
+  }
   /// The sites any profile joined: a Chromium page of none of them waits for nothing (`needsWork`, checked in memory).
   private var joinedSites: Set<String> = []
   /// How long a page's load waits for its site's cookies at most: past it, the load goes as things are, and the copy
@@ -78,8 +81,33 @@ public final class WebKitCookieFollow {
   private var warmUpTask: Task<Void, Never>?
   var warmUpDelay: Duration = .seconds(1)
   var warmUpStarted: Bool { warmUpTask != nil }
-  /// Each check under way, and the warm-up: tests wait for these rather than for a time.
-  var workUnderWay: (checks: [Task<Void, Never>], warmUp: Task<Void, Never>?) { (inFlight.values.map(\.work), warmUpTask) }
+  /// Each check under way (a load's, and the checks Chromium's notices started), and the warm-up: tests wait for these
+  /// rather than for a time.
+  var workUnderWay: (checks: [Task<Void, Never>], warmUp: Task<Void, Never>?) {
+    (inFlight.values.map(\.work) + noticed.values.compactMap(\.work), warmUpTask)
+  }
+  /// Per joined site and profile: bumped at each notice from Chromium that its cookies changed. A WebKit load of the site
+  /// checks while one came since its mark (`chromiumNoticedSinceMark`).
+  private var chromiumNotices: [String: Int] = [:]
+  /// Each site's notices when its mark's Chromium read began.
+  private var chromiumNoticesAtMark: [String: Int] = [:]
+  /// Per profile (`WebKitPlaybackFailures.key(site: "", profile:)`): the sites Chromium said changed and no check has
+  /// taken yet, and the task checking them (one at a time per profile: notices that come while it runs join its next pass).
+  private var noticed: [String: (profile: ProfileKind, sites: Set<String>, work: Task<Void, Never>?)] = [:]
+  /// A site's checks its notices start, spaced out while checks keep finding it changed (`CookieCheckSpacing`), and each
+  /// spaced site's trailing check (by site key), which takes every change made while it waits.
+  var spacing = CookieCheckSpacing()
+  private var spaced: [String: Task<Void, Never>] = [:]
+  var now: () -> Date = Date.init
+  var spacingSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+  /// The joined sites each profile's notices were asked for (by profile key), and whether the marks changed since.
+  private var watched: [String: (profile: ProfileKind, sites: Set<String>)] = [:]
+  private var watchStale = true
+  /// Sites a check is joining (by site key, with how many checks are): watched, and their notices counted, from before
+  /// the check's Chromium read, so a change during the join is heard (`chromiumNoticedSinceMark` once it has its mark).
+  private var joining: [String: Int] = [:]
+  /// Logged once a run: the engine can't tell partitioned cookies, so Secure ones stay out of the follow.
+  private var saidSecureLeftOut = false
   /// Bumped at each change WebKit's store reports or Dew makes there: a check's write into WebKit takes its own read as
   /// still current only when none came since.
   private var webKitChanges = 0
@@ -98,10 +126,10 @@ public final class WebKitCookieFollow {
   /// Awaited while a check's marks are worked out off the main thread, before they're kept (tests of what changes then).
   var whileMarking: (@MainActor () async -> Void)?
   private var checkLoop: Task<Void, Never>?
-  /// A hidden Chromium page per profile for DevTools' read when no Chromium page of the profile is open; it closes after
-  /// `hiddenPageLife` without use.
-  private var hiddenPages: [String: (page: any BrowserHandle, account: Int, closing: Task<Void, Never>?)] = [:]
-  var hiddenPageLife: Duration = .seconds(60)
+  /// `stop()` ran (the app quits, or the account's profiles close; the next account's runtime has a follow of its own): a
+  /// check still under way ends without watching Chromium again or starting checks, and no notice or `checkAll` reads
+  /// the stores of an engine shutting down.
+  private var stopped = false
 
   init(runtime: TabRuntime, defaults: UserDefaults) {
     self.runtime = runtime
@@ -115,6 +143,7 @@ public final class WebKitCookieFollow {
       // The engine made before this follow (another account's run, or a run whose follow came later): its warm-up now.
       if routing.webKit != nil { Task { @MainActor [weak self] in self?.startWarmUp() } }
     }
+    watchJoinedSites()
     // The sign-in carry-over this replaces: its services join again at their next WebKit load, keeping what WebKit has.
     defaults.removeObject(forKey: "webKitCookiePorted")
   }
@@ -136,7 +165,7 @@ public final class WebKitCookieFollow {
     return lastEngine[key] ?? mark.loaded
   }
 
-  /// Forgets a deleted profile's sites with its data: their marks, and its hidden Chromium page. Nothing of the follow
+  /// Forgets a deleted profile's sites with its data: their marks and what Chromium said of them. Nothing of the follow
   /// opens its WebKit store again (the warm-up readies the stores of the profiles with marks), so the deletion can
   /// remove it.
   public func forget(profile: ProfileKind) {
@@ -147,15 +176,17 @@ public final class WebKitCookieFollow {
       lastEngine[key] = nil
       toppedUp.remove(key)
       markedAgainst[key] = nil
+      chromiumNotices[key] = nil
+      chromiumNoticesAtMark[key] = nil
       markEdits[key, default: 0] &+= 1
+      spacing.forget(key)
+      spaced.removeValue(forKey: key)?.cancel()
     }
     dueTopUps[id] = nil
     unflushed[id] = nil
-    if let hidden = hiddenPages.removeValue(forKey: id) {
-      hidden.closing?.cancel()
-      hidden.page.close(force: true)
-    }
+    noticed.removeValue(forKey: id)?.work?.cancel()
     save()
+    watchJoinedSites()
   }
 
   /// Forgets a site's mark in the profile: it joins again at its next WebKit load (tests).
@@ -165,11 +196,13 @@ public final class WebKitCookieFollow {
     lastEngine[key] = nil
     toppedUp.remove(key)
     markedAgainst[key] = nil
+    chromiumNotices[key] = nil
+    chromiumNoticesAtMark[key] = nil
     markEdits[key, default: 0] &+= 1
     save()
   }
 
-  /// Forgets what this run did, as a new run starts with: no site topped up or loaded, no warm-up
+  /// Forgets what this run did, as a new run starts with: no site topped up or loaded, no warm-up, not stopped
   /// (tests of a run's first loads; the marks stay, without their session cookies' part, as a relaunch reads them).
   public func startOverAsANewRun() {
     for key in marks.keys {
@@ -180,8 +213,11 @@ public final class WebKitCookieFollow {
     toppedUp = []
     dueTopUps = [:]
     markedAgainst = [:]
+    chromiumNotices = [:]
+    chromiumNoticesAtMark = [:]
     warmUpTask?.cancel()
     warmUpTask = nil
+    stopped = false
   }
 
   // MARK: Before a page's request
@@ -208,7 +244,8 @@ public final class WebKitCookieFollow {
 
   /// Something to do before a page of `profile` in `engine` sends `url`'s request: false is the fast path (nothing to
   /// wait for). A WebKit load: a site that hasn't joined, or one whose cookies Chromium may have changed (a Chromium
-  /// page of it loaded since, or Dew wrote them), or its first WebKit load this run (the session top-up). A Chromium
+  /// page of it loaded since, Dew wrote them, or Chromium said they changed), or its first WebKit load this run (the
+  /// session top-up). A Chromium
   /// load: a joined site whose cookies WebKit may have changed (a WebKit page of it loaded or reported a change since, or
   /// Dew wrote them), or one with a WebKit page open, or open since its mark (it can change them unreported: macOS 15 and
   /// 26 report none a page makes, macOS 27 some time after). Such a load still goes at once while WebKit's store is known
@@ -242,7 +279,7 @@ public final class WebKitCookieFollow {
     return sites.contains { site in
       guard let key = WebKitPlaybackFailures.key(site: site, profile: profile) else { return false }
       guard let mark = marks[key] else { return engine == .webkit }
-      if engine == .webkit, topUpDue(key, site: site, profile: profile) { return true }
+      if engine == .webkit, topUpDue(key, site: site, profile: profile) || chromiumNoticedSinceMark(key) { return true }
       let last = lastEngine[key] ?? mark.loaded
       if last != nil, last != engine { return true }
       return engine == .chromium && (livePages(of: site, profile: profile).contains(.webkit) || webKitPageSinceMark(key))
@@ -250,13 +287,12 @@ public final class WebKitCookieFollow {
   }
 
   /// Makes `url`'s sites ready for a request from a page of `profile` in `engine`: joins them (WebKit), copies what
-  /// changed in the other engine since, and the session top-up; returns once every write is done. `source`: a Chromium
-  /// page to read through first (the page an engine switch is leaving). Never throws and never waits on a page that
-  /// can't answer: what can't be checked loads as it is, and the next check tries again. `account`: the account's
+  /// changed in the other engine since, and the session top-up; returns once every write is done. Never throws, and a
+  /// store that doesn't answer holds the load only `loadWait`: what can't be checked loads as it is, and the next check
+  /// tries again. `account`: the account's
   /// generation (`RoutingEngine.accountGeneration`) when the load began (nil: now); once another account's profiles
   /// opened, nothing is written.
-  public func ready(for url: URL, profile: ProfileKind, in engine: PageEngine, source: (any BrowserHandle)? = nil,
-                    account: Int? = nil) async {
+  public func ready(for url: URL, profile: ProfileKind, in engine: PageEngine, account: Int? = nil) async {
     // A WebKit page about to show these sites counts as one of their WebKit documents from now (`webKitUnchanged`).
     if engine == .webkit, !profile.isIncognito, EngineRouter.isWeb(url) {
       for site in sites(for: url) {
@@ -274,7 +310,7 @@ public final class WebKitCookieFollow {
       if waiting {
         again = { @MainActor [weak self] in self?.goesAtOnce(sites: sites, profile: profile, in: engine) ?? false }
       }
-      return startCheck(flight, sites: sites, profile: profile, in: engine, source: source, account: account, goesAfterWait: again)
+      return startCheck(flight, sites: sites, profile: profile, in: engine, account: account, goesAfterWait: again)
     }
     if goesAtOnce(sites: sites, profile: profile, in: engine) {
       _ = start(waiting: false)
@@ -305,13 +341,12 @@ public final class WebKitCookieFollow {
   /// unchanged since their marks. The site's check then starts, and runs after the load. A page waiting for this answer
   /// in a task would start its request a main-thread turn later (a new page's Chromium browser is made at its load).
   /// Only for a load that `needsWork`; else `ready`.
-  func goesAtOnce(for url: URL, profile: ProfileKind, in engine: PageEngine, source: (any BrowserHandle)? = nil,
-                  account: Int? = nil) -> Bool {
+  func goesAtOnce(for url: URL, profile: ProfileKind, in engine: PageEngine, account: Int? = nil) -> Bool {
     guard engine == .chromium, needsWork(for: url, profile: profile, in: engine), let routing = runtime.engine.routing else { return false }
     let account = account ?? routing.accountGeneration
     let sites = sites(for: url)
     guard goesAtOnce(sites: sites, profile: profile, in: engine) else { return false }
-    _ = startCheck(Self.flight(engine, sites, profile, account), sites: sites, profile: profile, in: engine, source: source, account: account)
+    _ = startCheck(Self.flight(engine, sites, profile, account), sites: sites, profile: profile, in: engine, account: account)
     return true
   }
 
@@ -334,13 +369,13 @@ public final class WebKitCookieFollow {
 
   /// The check of `sites` for a load in `engine`, or the one under way: its gate opens once the load can go.
   private func startCheck(_ flight: String, sites: [String], profile: ProfileKind, in engine: PageEngine,
-                          source: (any BrowserHandle)?, account: Int, goesAfterWait: (@MainActor () -> Bool)? = nil) -> LoadGate {
+                          account: Int, goesAfterWait: (@MainActor () -> Bool)? = nil) -> LoadGate {
     if let running = inFlight[flight] { return running.gate }
     let gate = LoadGate()
-    let work = Task { @MainActor [weak self, weak source] in
+    let work = Task { @MainActor [weak self] in
       defer { gate.open() }
       guard let self else { return }
-      await self.check(sites: sites, profile: profile, loading: engine, source: source, kind: .load, account: account,
+      await self.check(sites: sites, profile: profile, loading: engine, kind: .load, account: account,
                        release: { gate.open() }, loadGone: { [weak self] in self?.goneLoads.contains(flight) ?? true },
                        goesAfterWait: goesAfterWait)
       self.inFlight[flight] = nil
@@ -370,23 +405,117 @@ public final class WebKitCookieFollow {
       lastEngine[key] = engine
     }
     startChecks()
+    watchJoinedSites()
+  }
+
+  // MARK: Chromium's notices
+
+  /// Asks Chromium to say when each profile's joined sites' cookies change (`RoutingEngine.watchChromiumCookies`), when
+  /// they changed since it last asked, or it couldn't then (a profile not open yet). Nothing with an engine that can't.
+  private func watchJoinedSites() {
+    guard watchStale, !stopped, let routing = runtime.engine.routing else { return }
+    watchStale = false
+    var wanted: [String: (profile: ProfileKind, sites: Set<String>)] = [:]
+    for key in Set(marks.keys).union(joining.keys) {
+      guard let (profile, site) = Self.parse(key), let id = WebKitPlaybackFailures.key(site: "", profile: profile) else { continue }
+      wanted[id, default: (profile, [])].sites.insert(site)
+    }
+    for (id, old) in watched where wanted[id] == nil {
+      routing.unwatchChromiumCookies(.follow, profile: old.profile)
+      watched[id] = nil
+    }
+    for (id, entry) in wanted.sorted(by: { $0.key < $1.key }) where watched[id]?.sites != entry.sites {
+      // A profile whose partitions read as unknown: no patch, or one still loading, asked again at the next commit.
+      guard routing.knowsCookiePartitions(profile: entry.profile) else {
+        watchStale = true
+        continue
+      }
+      let profile = entry.profile
+      if routing.watchChromiumCookies(.follow, profile: profile, sites: entry.sites, { [weak self] notice in
+        self?.chromiumCookiesChanged(notice, profile: profile)
+      }) {
+        watched[id] = entry
+      } else {
+        watchStale = true
+      }
+    }
+  }
+
+  /// Chromium said `notice.sites`' cookies changed in `profile` (a page's script or request, an extension, a deletion; not
+  /// a partitioned cookie): its WebKit loads of each joined one of them check until a mark is taken after it, and so does
+  /// `checkAll`. One with a WebKit page open (`webKitPageOpen`: shown or hidden, a page whose load waits for the site's
+  /// cookies, one a switch is leaving) is checked now, so the page has the change without a load; with none, nothing reads
+  /// the stores now: a page that renews its cookies all the time costs no check while nothing in WebKit would see it.
+  /// Missed changes (Chromium's network service restarted): every joined site of the profile, the same way. Dew's own
+  /// writes into Chromium come back as notices too: their check finds the stores level and writes nothing, so nothing
+  /// loops.
+  private func chromiumCookiesChanged(_ notice: CookieChangeNotice, profile: ProfileKind) {
+    guard !stopped, let id = WebKitPlaybackFailures.key(site: "", profile: profile) else { return }
+    func sitesOfProfile(_ keys: some Sequence<String>) -> Set<String> {
+      Set(keys.compactMap { key in Self.parse(key).flatMap { WebKitPlaybackFailures.key(site: "", profile: $0.0) == id ? $0.1 : nil } })
+    }
+    let joined = sitesOfProfile(marks.keys)
+    // A site being joined is counted as well, so its new mark shows the notice; its join's own check reads it.
+    let counted = joined.union(sitesOfProfile(joining.keys))
+    for site in notice.missed ? counted : notice.sites.intersection(counted) {
+      if let key = WebKitPlaybackFailures.key(site: site, profile: profile) { chromiumNotices[key, default: 0] &+= 1 }
+    }
+    let sites = notice.missed ? joined : notice.sites.intersection(joined)
+    // No WebKit engine this run: its store isn't read, and the site's next WebKit load checks it.
+    guard let routing = runtime.engine.routing, routing.webKit != nil else { return }
+    checkSoon(sites, profile: profile, id: id, routing: routing)
+  }
+
+  /// Checks the sites with a WebKit page open, each at once or, while it keeps changing, once its spacing allows.
+  private func checkSoon(_ sites: Set<String>, profile: ProfileKind, id: String, routing: RoutingEngine) {
+    guard !stopped else { return }
+    var open = Set<String>()
+    for site in sites where webKitPageOpen(of: site, profile: profile) {
+      guard let key = WebKitPlaybackFailures.key(site: site, profile: profile), marks[key] != nil, spaced[key] == nil else { continue }
+      let wait = spacing.wait(key, now: now())
+      guard wait > 0 else { open.insert(site); continue }
+      spaced[key] = Task { @MainActor [weak self] in
+        await self?.spacingSleep(.milliseconds(Int(wait * 1000)))
+        guard let self, !Task.isCancelled else { return }
+        self.spaced[key] = nil
+        self.checkSoon([site], profile: profile, id: id, routing: routing)
+      }
+    }
+    guard !open.isEmpty else { return }
+    noticed[id, default: (profile, [], nil)].sites.formUnion(open)
+    guard noticed[id]?.work == nil else { return }
+    let account = routing.accountGeneration
+    noticed[id]?.work = Task { @MainActor [weak self] in
+      while let self, let next = self.noticed[id], !next.sites.isEmpty, !Task.isCancelled {
+        self.noticed[id]?.sites = []
+        await self.check(sites: next.sites.sorted(), profile: profile, loading: nil, kind: .notice, account: account)
+      }
+      self?.noticed[id]?.work = nil
+      if self?.noticed[id]?.sites.isEmpty == true { self?.noticed[id] = nil }
+    }
+  }
+
+  /// Whether Chromium said the site's (`key`) cookies changed since its mark's Chromium read began.
+  private func chromiumNoticedSinceMark(_ key: String) -> Bool {
+    chromiumNotices[key, default: 0] != chromiumNoticesAtMark[key, default: 0]
   }
 
   // MARK: Checks
 
-  /// Checks every joined site a page loaded this run (and any whose session cookies were topped up), in each profile,
-  /// and brings the stores level where one changed. Every `checkInterval`, at quit, and before live sync reads them.
+  /// Checks every joined site a page loaded this run (and any whose session cookies were topped up, or Chromium said
+  /// changed since its mark), in each profile, and brings the stores level where one changed. Every `checkInterval`, at
+  /// quit, and before live sync reads them.
   public func checkAll() async {
     // No WebKit engine this run: WebKit's store isn't read, so there's nothing to level.
-    guard runtime.engine.routing?.webKit != nil else { return }
+    guard !stopped, runtime.engine.routing?.webKit != nil else { return }
     var byProfile: [ProfileKind: [String]] = [:]
-    for key in Set(lastEngine.keys).union(toppedUp) {
+    for key in Set(lastEngine.keys).union(toppedUp).union(chromiumNotices.keys.filter(chromiumNoticedSinceMark)) {
       guard let (profile, site) = Self.parse(key), marks[key] != nil else { continue }
       byProfile[profile, default: []].append(site)
     }
     for (profile, sites) in byProfile.sorted(by: { "\($0.key)" < "\($1.key)" }) {
       guard let account = runtime.engine.routing?.accountGeneration else { return }
-      await check(sites: sites.sorted(), profile: profile, loading: nil, source: nil, kind: .check, account: account)
+      await check(sites: sites.sorted(), profile: profile, loading: nil, kind: .check, account: account)
     }
   }
 
@@ -400,24 +529,18 @@ public final class WebKitCookieFollow {
 
   /// The WebKit engine was made this run: once `warmUpDelay` passed (the page that made it loads first), the warm-up.
   private func startWarmUp() {
-    guard warmUpTask == nil else { return }
-    // At once, while WebKit's process and its first page start: the stores ready for cookies (the first check reads
-    // them), and a profile whose joined sites had Secure cookies in Chromium gets the hidden Chromium page a copy's check
-    // reads, unless one of its Chromium pages is open.
+    guard warmUpTask == nil, !stopped else { return }
+    // At once, while WebKit's process and its first page start: the stores ready for cookies (the first check reads them).
     if let routing = runtime.engine.routing {
-      var profiles: [String: (profile: ProfileKind, secure: Bool)] = [:]
-      if let id = WebKitPlaybackFailures.key(site: "", profile: .shared) { profiles[id] = (.shared, false) }
-      for (key, mark) in marks {
+      var profiles: [String: ProfileKind] = [:]
+      if let id = WebKitPlaybackFailures.key(site: "", profile: .shared) { profiles[id] = .shared }
+      for key in marks.keys {
         guard let (profile, _) = Self.parse(key), let id = WebKitPlaybackFailures.key(site: "", profile: profile) else { continue }
-        profiles[id] = (profile, (profiles[id]?.secure ?? false) || mark.secure)
+        profiles[id] = profile
       }
-      for (_, entry) in profiles.sorted(by: { $0.key < $1.key }) {
-        routing.startReadyingWebKitCookies(profile: entry.profile)
-        if entry.secure, !runtime.liveBrowsers().contains(where: { Self.readsDevTools($0, of: entry.profile) }) {
-          _ = hiddenPage(for: entry.profile)
-        }
-      }
+      for (_, profile) in profiles.sorted(by: { $0.key < $1.key }) { routing.startReadyingWebKitCookies(profile: profile) }
     }
+    watchJoinedSites()
     guard !marks.isEmpty, let account = runtime.engine.routing?.accountGeneration else { return }
     let delay = warmUpDelay
     warmUpTask = Task(priority: .utility) { @MainActor [weak self] in
@@ -441,13 +564,14 @@ public final class WebKitCookieFollow {
     for (id, joined) in byProfile.sorted(by: { $0.key < $1.key }) where dueTopUps[id] == nil {
       guard let chromium = await routing.cookies(profile: joined.profile, mayBeIn: joined.sites, in: .chromium),
             routing.accountGeneration == account else { return }
-      let withSession = Set(chromium.lazy.filter { $0.isSession && $0.partitionKey == nil }
+      let partitionsKnown = routing.knowsCookiePartitions(profile: joined.profile)
+      let withSession = Set(chromium.lazy.filter { $0.isSession && $0.partitionKey == nil && (partitionsKnown || !$0.isSecure) }
         .compactMap { WebsiteDataCatalog.site(ofCookieDomain: $0.domain) })
       let due = joined.sites.intersection(withSession)
       dueTopUps[id] = due
       let sites = due.filter { site in WebKitPlaybackFailures.key(site: site, profile: joined.profile).map { !toppedUp.contains($0) } ?? false }
       if !sites.isEmpty {
-        await check(sites: sites.sorted(), profile: joined.profile, loading: nil, source: nil, kind: .warmUp, account: account)
+        await check(sites: sites.sorted(), profile: joined.profile, loading: nil, kind: .warmUp, account: account)
       }
     }
   }
@@ -469,7 +593,7 @@ public final class WebKitCookieFollow {
   }
 
   private func startChecks() {
-    guard checkLoop == nil, !marks.isEmpty else { return }
+    guard checkLoop == nil, !stopped, !marks.isEmpty else { return }
     let interval = checkInterval
     checkLoop = Task { @MainActor [weak self] in
       while !Task.isCancelled {
@@ -497,15 +621,24 @@ public final class WebKitCookieFollow {
     stop()
   }
 
-  /// Stops the periodic checks and the warm-up, and closes the hidden pages (the app quits, or the account's profiles
-  /// close).
+  /// Stops the periodic checks, the warm-up and Chromium's notices (the app quits, or the account's profiles close), for
+  /// good: nothing starts them again (`stopped`).
   public func stop() {
+    stopped = true
     checkLoop?.cancel()
     checkLoop = nil
     warmUpTask?.cancel()
     warmUpTask = nil
-    for (_, hidden) in hiddenPages { hidden.closing?.cancel(); hidden.page.close(force: true) }
-    hiddenPages = [:]
+    for (_, entry) in noticed { entry.work?.cancel() }
+    noticed = [:]
+    for (_, task) in spaced { task.cancel() }
+    spaced = [:]
+    spacing.forget()
+    if let routing = runtime.engine.routing {
+      for (_, entry) in watched { routing.unwatchChromiumCookies(.follow, profile: entry.profile) }
+    }
+    watched = [:]
+    watchStale = true
   }
 
   private static func parse(_ key: String) -> (ProfileKind, String)? {
@@ -561,9 +694,13 @@ public final class WebKitCookieFollow {
   /// an engine switch or Back is leaving: no longer the tab's, still live under the switch's cover until the new page
   /// draws (`TabRuntime.leavingBrowsers`).
   private func webKitPageOpen(of site: String, profile: ProfileKind) -> Bool {
-    (runtime.liveBrowsers() + runtime.leavingBrowsers).contains { page in
-      page.pageEngine == .webkit && page.profile.isSameJar(as: profile) && !page.state.isCrashed
-        && (page.state.documentURL ?? page.state.url).flatMap(SiteMatching.host(of:)).map(SiteMatching.site(of:)) == site
+    // A held page has no address of its own yet (its first load hasn't started): the one it waits to load counts.
+    let held = Dictionary(runtime.heldLoads.values.map { ($0.page, $0.url) }, uniquingKeysWith: { first, _ in first })
+    return (runtime.liveBrowsers() + runtime.leavingBrowsers).contains { page in
+      guard page.pageEngine == .webkit, page.profile.isSameJar(as: profile), !page.state.isCrashed else { return false }
+      return [held[ObjectIdentifier(page)], page.state.documentURL ?? page.state.url].contains { url in
+        url.flatMap(SiteMatching.host(of:)).map(SiteMatching.site(of:)) == site
+      }
     }
   }
 
@@ -582,7 +719,7 @@ public final class WebKitCookieFollow {
   /// changed, tops up session cookies, and takes the marks again. `release`: called once nothing more goes into the
   /// loading engine's store, so the page's request can go: for a WebKit load with nothing new in Chromium for it, right
   /// after Chromium's read (the rest goes on after the request); otherwise when the check ends.
-  private func check(sites: [String], profile: ProfileKind, loading: PageEngine?, source: (any BrowserHandle)?, kind: Report.Kind,
+  private func check(sites: [String], profile: ProfileKind, loading: PageEngine?, kind: Report.Kind,
                      account: Int, release: @MainActor () -> Void = {}, loadGone: @escaping @MainActor () -> Bool = { false },
                      goesAfterWait: (@MainActor () -> Bool)? = nil) async {
     defer { release() }
@@ -604,6 +741,19 @@ public final class WebKitCookieFollow {
     let started = ContinuousClock.now
     // The WebKit store is made for a join (as the page about to load would make it); otherwise read only if one exists.
     if loading == .webkit { _ = routing.webKitEngine() }
+    // The sites this check joins (a WebKit load's, with no mark yet): watched, and their notices counted, from before
+    // Chromium's read (`joining`).
+    let joiningKeys = loading == .webkit
+      ? sites.compactMap { site in WebKitPlaybackFailures.key(site: site, profile: profile).flatMap { marks[$0] == nil ? $0 : nil } } : []
+    for key in joiningKeys { joining[key, default: 0] += 1 }
+    defer {
+      for key in joiningKeys { joining[key] = joining[key].flatMap { $0 > 1 ? $0 - 1 : nil } }
+      if !joiningKeys.isEmpty { watchStale = true }
+    }
+    if !joiningKeys.isEmpty {
+      watchStale = true
+      watchJoinedSites()
+    }
     // Each store gives only the cookies that can be the sites' (`WebKitCookieJars.domain(_:mayBeIn:)`), and WebKit's is
     // read while Chromium's is (it readies on its first read in the run).
     let siteSet = Set(sites)
@@ -615,11 +765,21 @@ public final class WebKitCookieFollow {
       WebKitPlaybackFailures.key(site: site, profile: profile).map { ($0, webKitDocuments[$0, default: 0]) }
     })
     let webKitPagesBefore = Set(sites.filter { webKitPageOpen(of: $0, profile: profile) })
+    // What Chromium had said of each site as its read begins (`chromiumNoticedSinceMark`).
+    let noticesBefore = Dictionary(uniqueKeysWithValues: sites.compactMap { site in
+      WebKitPlaybackFailures.key(site: site, profile: profile).map { ($0, chromiumNotices[$0, default: 0]) }
+    })
+    // Chromium's read says which of its cookies are partitioned (patch 0119), and partitioned ones are left out of every
+    // read here (`WebKitCookieJars.cookies(of:in:)`). An engine whose read can't say leaves every Secure cookie out, in
+    // both stores, as only Secure cookies can be partitioned: none goes into WebKit, and none of WebKit's into Chromium,
+    // nor is one deleted there for lacking in the other.
+    let partitionsKnown = routing.knowsCookiePartitions(profile: profile)
+    func followed(_ store: [CookieRecord]) -> [CookieRecord] { partitionsKnown ? store : store.filter { !$0.isSecure } }
     // Each read's cookies by site, and each site's level key (`WebKitCookieJars.levelKey`), sorted off the main thread as
     // part of the read.
     typealias Sorted = (bySite: [String: [CookieRecord]], levelKeys: [String: String], prints: [String: WebKitCookieJars.Prints])
     func sorted(_ store: [CookieRecord]?) async -> Sorted? {
-      guard let store else { return nil }
+      guard let store = store.map(followed) else { return nil }
       return await Task.detached(priority: .userInitiated) { () -> Sorted in
         let bySite = WebKitCookieJars.cookiesBySite(siteSet, in: store)
         return (bySite, bySite.mapValues(WebKitCookieJars.levelKey), bySite.mapValues(WebKitCookieJars.prints))
@@ -636,29 +796,16 @@ public final class WebKitCookieFollow {
           let chromiumSorted = await sorted(chromiumAll) else { return }
     let chromiumBySite = chromiumSorted.bySite
     let chromiumAt = ContinuousClock.now
+    if !partitionsKnown, !saidSecureLeftOut, chromiumAll.contains(where: \.isSecure) {
+      saidSecureLeftOut = true
+      log?("webkit cookies: this engine's read can't tell partitioned cookies: Secure ones stay out of the follow")
+    }
     // A WebKit load waits only for what goes into WebKit's store. With nothing new in Chromium for any of its sites, the
     // page's request goes now, and WebKit's read, what goes to Chromium and the marks come after it.
     let newInChromium = Set(sites.filter {
       chromiumHasNew(for: $0, in: chromiumBySite[$0] ?? [], prints: chromiumSorted.prints[$0] ?? noPrints, profile: profile)
     })
     if loading == .webkit, newInChromium.isEmpty { release() }
-    // DevTools' read of Chromium (`verified`) only where it can matter: a site whose Chromium cookies may go into WebKit
-    // and include a Secure one (only those can be partitioned). It runs while WebKit's store is read.
-    let checks = newInChromium.contains { (chromiumBySite[$0] ?? []).contains(where: \.isSecure) }
-    var devTools: Task<[WebKitCookiePort.TabCookie]?, Never>?
-    // DevTools' answer once it came (`verified` takes it then with no wait).
-    let devToolsAnswer = DevToolsAnswer()
-    func startDevTools() -> Task<[WebKitCookiePort.TabCookie]?, Never> {
-      if let devTools { return devTools }
-      let read = Task { @MainActor [weak self, weak source] in
-        let tab = await self?.devToolsRead(profile: profile, source: source)
-        devToolsAnswer.tab = .some(tab)
-        return tab
-      }
-      devTools = read
-      return read
-    }
-    if checks { _ = startDevTools() }
     let answer = await webKitRead.value
     guard let webKitSorted = answer.sorted, current() else { return }
     let webKitBySite = webKitSorted.bySite
@@ -673,29 +820,9 @@ public final class WebKitCookieFollow {
     }) {
       release()
     }
-    func verified(_ site: String) async -> [CookieRecord]? {
-      let mine = chromiumBySite[site] ?? []
-      // Nothing of the site in Chromium: nothing to check.
-      if mine.isEmpty { return [] }
-      // Partitioned (CHIPS) and opaque cookies are Secure: with none of those, Chromium's read is what goes.
-      if !mine.contains(where: \.isSecure) {
-        let now = Date()
-        return mine.filter { !$0.isExpired(at: now) }
-      }
-      let tab: [WebKitCookiePort.TabCookie]?
-      if let answered = devToolsAnswer.tab {
-        tab = answered
-      } else {
-        tab = await startDevTools().value
-        webKitReadIsLast = false
-      }
-      let plan = WebKitCookiePort.verified(chromium: chromiumAll, tab: tab, site: site)
-      if let skipped = plan.skipped {
-        log?("webkit cookies: Chromium's read couldn't be checked (\(skipped.rawValue)): not copied into WebKit")
-        return nil
-      }
-      return plan.cookies
-    }
+    // What of Chromium's cookies of a site may go into WebKit: its unpartitioned ones that haven't expired since the read.
+    let now = Date()
+    func copyable(_ site: String) -> [CookieRecord] { (chromiumBySite[site] ?? []).filter { !$0.isExpired(at: now) } }
     var touched: [String] = [], marked: [String] = [], written = 0, joined = 0, marksTaken = 0
     var wrote: Set<PageEngine> = []
     // The keys each site's writes into each store were: the mark takes what the store has now for these alone (`marks`).
@@ -706,8 +833,6 @@ public final class WebKitCookieFollow {
       guard let key = WebKitPlaybackFailures.key(site: site, profile: profile) else { continue }
       let chromium = chromiumBySite[site] ?? [], webKit = webKitBySite[site] ?? []
       var toWebKit: [CookieRecord] = [], toChromium: [CookieRecord] = []
-      // A change that couldn't be copied (Chromium's read couldn't be checked) keeps the old mark: the next check copies it.
-      var copied = true
       // A top-up counts as done once its writes are in (a WebKit load meanwhile still waits for them).
       var toppingUp = false
       if let mark = marks[key] {
@@ -716,8 +841,8 @@ public final class WebKitCookieFollow {
           let lacking = WebKitCookieJars.writes(from: chromium, into: webKit, targetEngine: .webkit, copy: .missing(sessionOnly: true))
           if lacking.isEmpty {
             toppedUp.insert(key)
-          } else if let checked = await verified(site) {
-            toWebKit += WebKitCookieJars.writes(from: checked, into: webKit, targetEngine: .webkit, copy: .missing(sessionOnly: true))
+          } else {
+            toWebKit += WebKitCookieJars.writes(from: copyable(site), into: webKit, targetEngine: .webkit, copy: .missing(sessionOnly: true))
             toppingUp = true
           }
         }
@@ -730,14 +855,13 @@ public final class WebKitCookieFollow {
           : WebKitCookieJars.step(chromium: chromium, webKit: webKit, mark: latest, livePages: livePages(of: site, profile: profile),
                                   opensIn: runtime.webKitRouting.engine(forSite: site, profile: profile),
                                   prints: [.chromium: chromiumSorted.prints[site] ?? noPrints, .webkit: webKitSorted.prints[site] ?? noPrints])
+        // A store moved since the mark (not an echo of the follow's own write, which finds them level): one of the site's
+        // changes, for its spacing.
+        if step != .level { spacing.ran(key, at: self.now()) }
         switch step {
         case .level: break
         case .copy(from: .chromium):
-          if let checked = await verified(site) {
-            toWebKit = WebKitCookieJars.writes(from: checked, into: webKit, targetEngine: .webkit, copy: .mirror)
-          } else {
-            copied = false
-          }
+          toWebKit = WebKitCookieJars.writes(from: copyable(site), into: webKit, targetEngine: .webkit, copy: .mirror)
         case .copy(from: .webkit):
           toChromium = WebKitCookieJars.writes(from: webKit, into: chromium, targetEngine: .chromium, copy: .mirror)
         case .wait:
@@ -748,11 +872,7 @@ public final class WebKitCookieFollow {
         guard loading == .webkit else { continue }
         // The join: Chromium's cookies WebKit lacks go in, and what WebKit already has (a page there before) stays and
         // goes to Chromium. Nothing is deleted.
-        // DevTools' check only when something may go in (as a top-up does): none when WebKit already has it all.
-        if !WebKitCookieJars.writes(from: chromium, into: webKit, targetEngine: .webkit, copy: .missing(sessionOnly: false)).isEmpty {
-          guard let checked = await verified(site) else { continue }
-          toWebKit = WebKitCookieJars.writes(from: checked, into: webKit, targetEngine: .webkit, copy: .missing(sessionOnly: false))
-        }
+        toWebKit = WebKitCookieJars.writes(from: copyable(site), into: webKit, targetEngine: .webkit, copy: .missing(sessionOnly: false))
         toChromium = WebKitCookieJars.writes(from: webKit, into: chromium, targetEngine: .chromium, copy: .merge)
         toppedUp.insert(key)
         joined += 1
@@ -770,7 +890,7 @@ public final class WebKitCookieFollow {
           guard let reread = await routing.cookies(profile: profile, mayBeIn: [site], in: target), current() else {
             return
           }
-          now = WebKitCookieJars.cookies(of: site, in: reread)
+          now = followed(WebKitCookieJars.cookies(of: site, in: reread))
         }
         webKitReadIsLast = false
         let changed = WebKitCookieJars.changedSince(read: read, now: now)
@@ -789,7 +909,7 @@ public final class WebKitCookieFollow {
             for cookie in kept {
               guard let reread = await routing.cookies(profile: profile, mayBeIn: [site], in: target),
                     current() else { return }
-              let current = WebKitCookieJars.cookies(of: site, in: reread)
+              let current = followed(WebKitCookieJars.cookies(of: site, in: reread))
               if Self.has(cookie, in: current) { continue }
               if WebKitCookieJars.changedSince(read: read, now: current).contains(cookie.key) {
                 raced = true
@@ -811,7 +931,7 @@ public final class WebKitCookieFollow {
       }
       if toppingUp { toppedUp.insert(key) }
       touched.append(site)
-      if copied, !raced { marked.append(site) }
+      if !raced { marked.append(site) }
     }
     guard current() else { return }
     // Each store whose set of a site to mark differs from that site's last mark is on disk before the mark is saved: one
@@ -897,9 +1017,14 @@ public final class WebKitCookieFollow {
         kept[input.key] = mark
         markedAgainst[input.key] = (stampBefore, documentsBefore[input.key] ?? 0,
                                     webKitPagesBefore.contains(input.site) || webKitPageOpen(of: input.site, profile: profile))
+        chromiumNoticesAtMark[input.key] = noticesBefore[input.key] ?? 0
         marksTaken += 1
       }
       marks = kept
+      watchJoinedSites()
+      // A change Chromium told of while these sites joined: a WebKit page of one has it now, as after a later notice.
+      let toldWhileJoining = Set(joiningKeys.filter { kept[$0] != nil && chromiumNoticedSinceMark($0) }.compactMap { Self.parse($0)?.1 })
+      if !toldWhileJoining.isEmpty { chromiumCookiesChanged(CookieChangeNotice(sites: toldWhileJoining), profile: profile) }
       await saveOffMain()
     }
     let ms = Int((ContinuousClock.now - started) / .milliseconds(1))
@@ -950,67 +1075,6 @@ public final class WebKitCookieFollow {
     defaults.set(data, forKey: Self.marksKey)
   }
   private var savedMarks: Data?
-
-  // MARK: Chromium's second read
-
-  /// DevTools' `Network.getAllCookies` from a Chromium page of the profile: `source` first, then any open one, else a
-  /// hidden page made for it (kept a while for the next). nil when none answers.
-  private func devToolsRead(profile: ProfileKind, source: (any BrowserHandle)?) async -> [WebKitCookiePort.TabCookie]? {
-    let open = ([source].compactMap { $0 } + runtime.liveBrowsers()).filter { Self.readsDevTools($0, of: profile) }
-    for page in open {
-      if let json = try? await page.devToolsMethod("Network.getAllCookies", params: [:]),
-         let read = WebKitCookiePort.tabCookies(fromDevTools: json) { return read }
-    }
-    guard let page = hiddenPage(for: profile) else { return nil }
-    // A new page answers once its renderer runs.
-    for _ in 0..<hiddenPageTries {
-      if let json = try? await page.devToolsMethod("Network.getAllCookies", params: [:]),
-         let read = WebKitCookiePort.tabCookies(fromDevTools: json) {
-        keepHiddenPage(for: profile)
-        return read
-      }
-      do { try await Task.sleep(for: hiddenPageRetry) } catch { return nil }
-    }
-    log?("webkit cookies: the hidden Chromium page didn't answer")
-    return nil
-  }
-
-  /// DevTools' read of a check, once it answered (nil until then).
-  @MainActor private final class DevToolsAnswer {
-    var tab: [WebKitCookiePort.TabCookie]??
-  }
-
-  /// A Chromium page of `profile`'s cookie jar whose DevTools can read its cookies.
-  private static func readsDevTools(_ page: any BrowserHandle, of profile: ProfileKind) -> Bool {
-    page.pageEngine == .chromium && page.capabilities.hasDevTools && page.profile.isSameJar(as: profile) && !page.state.isCrashed
-  }
-
-  private func hiddenPage(for profile: ProfileKind) -> (any BrowserHandle)? {
-    guard let routing = runtime.engine.routing, let id = WebKitPlaybackFailures.key(site: "", profile: profile) else { return nil }
-    if let hidden = hiddenPages[id] {
-      if hidden.account == routing.accountGeneration, !hidden.page.state.isCrashed { return hidden.page }
-      hidden.closing?.cancel()
-      hidden.page.close(force: true)
-      hiddenPages[id] = nil
-    }
-    let page = runtime.engine.createBrowser(BrowserConfig(initialURL: nil, profile: profile, startsHidden: true,
-                                                          deferCreationUntilLoad: false, emptySpare: true))
-    guard page.capabilities.hasDevTools else { page.close(force: true); return nil }
-    hiddenPages[id] = (page, routing.accountGeneration, nil)
-    keepHiddenPage(for: profile)
-    return page
-  }
-
-  private func keepHiddenPage(for profile: ProfileKind) {
-    guard let id = WebKitPlaybackFailures.key(site: "", profile: profile), let hidden = hiddenPages[id] else { return }
-    hidden.closing?.cancel()
-    let life = hiddenPageLife
-    hiddenPages[id]?.closing = Task { @MainActor [weak self] in
-      do { try await Task.sleep(for: life) } catch { return }
-      guard let self, let hidden = self.hiddenPages.removeValue(forKey: id) else { return }
-      hidden.page.close(force: true)
-    }
-  }
 }
 
 /// Opens once: what a load waits for (`WebKitCookieFollow.ready`).
@@ -1030,5 +1094,33 @@ final class LoadGate {
   func wait() async {
     guard !isOpen else { return }
     await withCheckedContinuation { waiting.append($0) }
+  }
+}
+
+/// How often a site that keeps changing its cookies gets a check its change started: while fewer than `burst` checks in a
+/// `window` found it changed (a store moved since its mark), at once (a sign-in or a sign-out keeps its speed, its echoes
+/// not counting); then at most one every `gap`, until fewer than `burst` changed checks fall within the last `window`
+/// again (about 20 s after its last change, when they came `gap` apart). Checks before a load, at quit, before sync and
+/// the periodic ones aren't spaced, and their findings count too.
+struct CookieCheckSpacing {
+  var burst = 5
+  var window: TimeInterval = 60
+  var gap: TimeInterval = 10
+  private var runs: [String: [Date]] = [:]
+
+  /// How long `key`'s next check waits (0: at once).
+  func wait(_ key: String, now: Date) -> TimeInterval {
+    let recent = (runs[key] ?? []).filter { now.timeIntervalSince($0) < window }
+    guard recent.count >= burst, let last = recent.last else { return 0 }
+    return max(0, gap - now.timeIntervalSince(last))
+  }
+
+  mutating func ran(_ key: String, at now: Date) {
+    runs[key] = ((runs[key] ?? []).filter { now.timeIntervalSince($0) < window } + [now]).suffix(burst)
+  }
+
+  /// Forgets `key`'s checks (every key's with none): a profile deleted, or the follow stopped for another account.
+  mutating func forget(_ key: String? = nil) {
+    if let key { runs[key] = nil } else { runs = [:] }
   }
 }

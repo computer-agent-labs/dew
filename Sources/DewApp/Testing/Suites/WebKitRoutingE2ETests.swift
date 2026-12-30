@@ -1452,7 +1452,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         // Each page's load starts once: counted as the app starts it, and in the server's log (below).
         let setStarts = Self.countNavigations(ctx, app) { $0.path == "/cookie/set" && $0.query?.contains("value=\(value)") == true }
         let portStarts = Self.countNavigations(ctx, app) { $0.query?.contains("n=port&r=\(value)") == true }
-        // Off: a Chromium page of the fixture site sets a session cookie (it stays open: the port's DevTools read).
+        // Off: a Chromium page of the fixture site sets a cookie.
         let (_, c) = try await Self.open(ctx, app, d, w, "/cookie/set", query: ["name": "dewport", "value": value, "maxAge": "600"])
         ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
         Self.setSwitch(app, true)
@@ -1573,6 +1573,65 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         ctx.metric("webkit-follow.chromium-load-with-a-webkit-page-open", samples: waits)
         ctx.log("a Chromium load with the site's WebKit page open waited \(waits.map { String(format: "%.1f", $0) }.joined(separator: ", ")) ms")
+      }
+
+      // Chromium says which sites' cookies changed (engine patch 0119): a joined site's change a Chromium page makes with
+      // no load reaches the store of the site's open WebKit page through the check the notice starts, not a load or the
+      // 5-minute check. Without the patch the test skips (a skip is never a pass: the run reports it as skipped).
+      s.test("a site's cookies follow it to its open WebKit page: a Chromium page's script cookie, sign-in and sign-out, with no load, reach WebKit's store within seconds",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let routing = try ctx.unwrap(app.runtime.engine.routing, "routing")
+        guard routing.knowsCookiePartitions(profile: .shared) else {
+          try ctx.skip("needs engine patch 0119 (Chromium's cookie change notices): run with --engine on a build that has it")
+        }
+        let site = try ctx.unwrap(try ctx.fixture("/").host.map(SiteMatching.site(of:)), "the fixture's site")
+        let follow = app.runtime.webKitRouting.follow
+        follow.forget(site: site, profile: .shared)
+        ctx.onCleanup { follow.forget(site: site, profile: .shared) }
+        let value = "n\(Int.random(in: 100_000...999_999))"
+        let tree = try await ctx.workspace(d, "WebKit notice", tree: [("live", []), ("chromium", [])],
+                                           urls: [try ctx.fixture("/drm/plain.html", ["n": "notice", "r": value]),
+                                                  try ctx.fixture("/tab", ["n": "notice-\(value)"])])
+        try await ctx.clickRow(d, w, tree["live"])
+        let k = try await ctx.readyBrowser(d, w, tree["live"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+        ctx.expect(follow.isJoined(site: site, profile: .shared), "the site joined")
+        let row = PagePreference(host: try ctx.unwrap(try ctx.fixture("/").host(), "fixture host"))
+        row.engine = .chromium
+        app.library.addPagePreference(row)
+        ctx.onCleanup { app.library.removePagePreference(row) }
+        try await ctx.clickRow(d, w, tree["chromium"])
+        let c = try await ctx.readyBrowser(d, w, tree["chromium"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
+        let liveTab = try ctx.unwrap(UUID(uuidString: tree["live"]).flatMap { app.library.tab(withID: $0) }, "the WebKit page's tab")
+        @MainActor func inWebKit(_ name: String) async -> String? {
+          (await routing.allCookies(profile: .shared, in: .webkit) ?? []).first { $0.name == name }?.value
+        }
+        // Each change: made in the Chromium page with no load, then in WebKit's store within a bound, by a notice's check.
+        @MainActor func reaches(_ what: String, _ script: String, _ arrived: @escaping @MainActor () async -> Bool) async throws {
+          let before = follow.reports.count
+          let t0 = ContinuousClock.now
+          _ = try await Self.js(c, script)
+          try await ctx.waitUntil("\(what) reached WebKit's store", timeout: 8) { await arrived() }
+          let ms = Double((ContinuousClock.now - t0) / .microseconds(1)) / 1000
+          ctx.metric("webkit-follow.notice-to-webkit-\(what.replacingOccurrences(of: " ", with: "-"))", ms, unit: "ms")
+          // The check reports once it has marked the site, a little after its write.
+          try? await ctx.waitUntil("\(what): the check's report", timeout: 3) { follow.reports.dropFirst(before).contains { $0.kind == .notice } }
+          let kinds = follow.reports.dropFirst(before).map(\.kind)
+          ctx.expect(kinds.contains(.notice), "\(what): brought by the notice's check", kinds.map(\.rawValue).joined(separator: ","))
+          ctx.expect(!kinds.contains(.check), "\(what): not by the periodic check", kinds.map(\.rawValue).joined(separator: ","))
+          ctx.log("\(what): in WebKit's store after \(String(format: "%.0f", ms)) ms (\(kinds.map(\.rawValue).joined(separator: ",")))")
+        }
+        try await reaches("script cookie", "document.cookie = 'dewnote=\(value); Max-Age=600; Path=/'; 1") { await inWebKit("dewnote") == value }
+        try await reaches("sign-in", "fetch('/cookie/set?name=dewsid&value=\(value)&maxAge=600&httpOnly=1'); 1") { await inWebKit("dewsid") == value }
+        try await reaches("sign-out", "fetch('/cookie/set?name=dewsid&value=gone&maxAge=0&httpOnly=1'); 1") { await inWebKit("dewsid") == nil }
+        let stillOpen: Bool = app.runtime.browser(for: liveTab).map { (page: any BrowserHandle) -> Bool in page === k } ?? false
+        ctx.expect(stillOpen, "the WebKit page stayed open")
+        let liveLoads = try await Self.requestCount(ctx, "/drm/plain.html", "n=notice&r=\(value)")
+        ctx.expectEqual(liveLoads, 1, "the WebKit page loaded once: no load carried the changes")
+        let chromiumLoads = try await Self.requestCount(ctx, "/tab", "n=notice-\(value)")
+        ctx.expectEqual(chromiumLoads, 1, "the Chromium page loaded once")
       }
 
       s.test("a site's cookies follow it back to Chromium: a cookie a WebKit page set comes with the Chromium page's first request when the page goes to Chromium",

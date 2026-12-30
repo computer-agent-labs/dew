@@ -41,13 +41,28 @@ final class LiveSyncCookiesAtQuitTests: XCTestCase {
   private func pending(_ mac: LiveMac, _ site: String) -> Bool { mac.live.state.pending["cookies/personal/" + site] != nil }
   private func pushes(_ site: String) -> Int { server.cookieSetsPushed.filter { $0.id == "personal/" + site }.count }
 
+  /// A sign-out just before the quit goes up at the quit. A Chromium notice's check still waiting as the quit begins gives
+  /// way to the quit's (canceled), and a notice during the quit starts none.
   func testASignOutJustBeforeTheQuitReachesTheOtherMacAtTheQuit() async throws {
     try await signedIn()
     a.clock += 20
     signOut("alpha.example", on: a)
+    let noticeWait = Gate()
+    a.live.cookieChangeSleep = { _ in await noticeWait.pass() }
+    var noticeChecks = 0
+    a.live.beforeCookieCheck = { noticeChecks += 1 }
+    a.live.cookiesChanged()
+    await noticeWait.reached.wait()
+    let waiting = try XCTUnwrap(a.live.cookieChangeWork)
     let limit = QuitLimit()
     a.live.quitSleep = limit.sleep
     let sending = await a.live.cookiesAtQuit(within: .seconds(1))
+    XCTAssertTrue(waiting.isCancelled, "the quit cancels the notice's check")
+    a.live.cookiesChanged()
+    XCTAssertEqual(a.live.cookieChangeWork, waiting, "a notice during the quit starts no check")
+    noticeWait.open()
+    await waiting.value
+    XCTAssertEqual(noticeChecks, 0, "the notice's check never ran")
     try await XCTUnwrap(sending).value
     XCTAssertEqual(cookieCount("alpha.example"), 0, "the empty set went up at the quit")
     XCTAssertEqual(serverSet("alpha.example")?.device, "mac-a")

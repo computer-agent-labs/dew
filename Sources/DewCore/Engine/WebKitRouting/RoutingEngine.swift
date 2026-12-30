@@ -159,6 +159,7 @@ public final class RoutingEngine: BrowserEngine {
     await importCookies(cookies, profile: profile, in: .chromium)
   }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }
+  public func readCookies(profile: ProfileKind) async -> [CookieRecord]? { await primary.readCookies(profile: profile) }
   public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
     await primary.cookies(profile: profile, mayBeIn: sites)
   }
@@ -185,9 +186,11 @@ public final class RoutingEngine: BrowserEngine {
   // What its stores hold may have changed since live sync last read them (a run with Cookies sync off, or a quit after
   // the last check), so live sync opens it to read when that matters (`LiveCookies.read(openingWebKit:)`). A write
   // makes the engine, as a WebKit page would.
+  // Chromium's: nil when its read failed (`readCookies`), never a read that may give partitioned cookies as plain ones
+  // while the engine says it tells them.
   public func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {
     switch pageEngine {
-    case .chromium: return await primary.allCookies(profile: profile)
+    case .chromium: return await primary.readCookies(profile: profile)
     case .webkit:
       guard let webKit else { return webKitStoresUsed ? nil : [] }
       let generation = accountGeneration
@@ -198,7 +201,7 @@ public final class RoutingEngine: BrowserEngine {
   /// `allCookies(profile:in:)`, of only the cookies whose domain can be one of `sites'` (`BrowserEngine.cookies(profile:mayBeIn:)`).
   public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>, in pageEngine: PageEngine) async -> [CookieRecord]? {
     switch pageEngine {
-    case .chromium: return await primary.cookies(profile: profile, mayBeIn: sites)
+    case .chromium: return await primary.readCookies(profile: profile)?.filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }
     case .webkit:
       guard let webKit else { return webKitStoresUsed ? nil : [] }
       let generation = accountGeneration
@@ -206,6 +209,69 @@ public final class RoutingEngine: BrowserEngine {
       return accountGeneration == generation ? cookies : nil
     }
   }
+  // MARK: Chromium's cookie changes
+
+  /// Who listens to Chromium's cookie changes of a profile (`watchChromiumCookies`): the cookie follow, for its joined
+  /// sites, and live sync, for every site.
+  public enum CookieWatcher: Hashable, Sendable { case follow, sync }
+  /// Each profile's listeners and the sites each listens to (nil: every site).
+  private var chromiumWatches: [ProfileKind: [CookieWatcher: (sites: Set<String>?, changed: @MainActor (CookieChangeNotice) -> Void)]] = [:]
+  /// What Chromium was last asked to watch in each profile (`.some(nil)`: every site).
+  private var chromiumWatched: [ProfileKind: Set<String>?] = [:]
+
+  /// Calls `changed` with which of `sites` (registrable domains; nil: every site) had a cookie change in Chromium's store
+  /// of `profile` (`BrowserEngine.watchCookieChanges`, Chromium patch 0119). The engine watches one list per profile, so
+  /// the listeners share it: it asks for every site once one listener wants them all, and each gets only its own. A
+  /// notice that changes were missed goes to every listener of the profile. A second call from the same listener
+  /// replaces its first; an empty `sites` stops it. False when Chromium can't tell (no patch, a private profile): the
+  /// listener then has only its own checks.
+  @discardableResult
+  public func watchChromiumCookies(_ watcher: CookieWatcher, profile: ProfileKind, sites: Set<String>?,
+                                   _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool {
+    guard !profile.isIncognito, primary.knowsCookiePartitions(profile: profile) else { return false }
+    if let sites, sites.isEmpty {
+      unwatchChromiumCookies(watcher, profile: profile)
+      return true
+    }
+    chromiumWatches[profile, default: [:]][watcher] = (sites, changed)
+    return rewatch(profile)
+  }
+
+  public func unwatchChromiumCookies(_ watcher: CookieWatcher, profile: ProfileKind) {
+    guard chromiumWatches[profile]?.removeValue(forKey: watcher) != nil else { return }
+    if chromiumWatches[profile]?.isEmpty == true { chromiumWatches[profile] = nil }
+    rewatch(profile)
+  }
+
+  /// Asks Chromium to watch what the profile's listeners want together, when that changed.
+  @discardableResult
+  private func rewatch(_ profile: ProfileKind) -> Bool {
+    guard let watches = chromiumWatches[profile] else {
+      if chromiumWatched.removeValue(forKey: profile) != nil { primary.unwatchCookieChanges(profile: profile) }
+      return true
+    }
+    let wanted: Set<String>? = watches.values.contains { $0.sites == nil } ? nil : watches.values.reduce(into: []) { $0.formUnion($1.sites ?? []) }
+    if let watched = chromiumWatched[profile], watched == wanted { return true }
+    chromiumWatched[profile] = .some(wanted)
+    let generation = accountGeneration
+    let watching = primary.watchCookieChanges(profile: profile, sites: wanted) { [weak self] notice in
+      guard let self, self.accountGeneration == generation else { return }
+      for (_, watch) in self.chromiumWatches[profile] ?? [:] {
+        let sites = watch.sites.map { mine in Set(notice.sites.flatMap { Self.sites($0, in: mine) }) } ?? notice.sites
+        if notice.missed || !sites.isEmpty { watch.changed(CookieChangeNotice(sites: sites, missed: notice.missed)) }
+      }
+    }
+    if !watching { chromiumWatched[profile] = nil }
+    return watching
+  }
+
+  /// The listener's sites a site Chromium named stands for: the same one, or one under or over it. Watching every site,
+  /// Chromium names a change by its cookie's registrable domain, private registries included, which can be narrower or
+  /// wider than Dew's site (`shop.myshopify.com` for Dew's `myshopify.com`): the listener hears its own name for it.
+  private static func sites(_ named: String, in sites: Set<String>) -> [String] {
+    sites.filter { $0 == named || named.hasSuffix("." + $0) || $0.hasSuffix("." + named) }
+  }
+
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int {
     switch pageEngine {
     case .chromium:
@@ -382,6 +448,9 @@ public final class RoutingEngine: BrowserEngine {
 
   public func closeAccountProfiles() async {
     accountGeneration &+= 1
+    for profile in Array(chromiumWatches.keys) { primary.unwatchCookieChanges(profile: profile) }
+    chromiumWatches = [:]
+    chromiumWatched = [:]
     await primary.closeAccountProfiles()
     await webKit?.closeAccountProfiles()
   }

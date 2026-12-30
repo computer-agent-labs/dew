@@ -6,8 +6,9 @@ import Foundation
 public protocol LiveCookieStore: AnyObject {
   /// The store's cookies, opening it first where it isn't open in this run (as a page of its engine would).
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
-  /// The store's cookies where it's open in this run; nil where it isn't (WebKit's before its first page). It may have
-  /// changed since live sync last read it (a run with Cookies sync off, or a quit after the last check).
+  /// The store's cookies where it's open in this run; nil where it isn't (WebKit's before its first page), or where its
+  /// read failed (Chromium's, which is always open: `BrowserEngine.readCookies`). It may have changed since live sync
+  /// last read it (a run with Cookies sync off, or a quit after the last check).
   func cookiesIfOpen(profile: ProfileKind) async -> [CookieRecord]?
   /// Stores cookies (an expired one deletes the cookie with its name, domain and path).
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int
@@ -266,7 +267,10 @@ public final class LiveCookies {
     for profile in profiles {
       let profileKey = Self.profileKey(profile)
       let turn = await turns.take(profile.engineProfile)
-      let chromium = await store.cookiesIfOpen(profile: profile.engineProfile) ?? []
+      // Chromium's read failed: its store's cookies aren't known, so the read isn't `whole` (never an empty store).
+      let chromiumRead = await store.cookiesIfOpen(profile: profile.engineProfile)
+      let chromium = chromiumRead ?? []
+      if chromiumRead == nil { whole = false }
       var webKit: [CookieRecord]?
       if let webKitStore = stores[.webkit] {
         webKit = openingWebKit.contains(profileKey) ? await webKitStore.allCookies(profile: profile.engineProfile)
@@ -518,7 +522,11 @@ public final class LiveCookies {
         // Each open store's cookies by site as the wave starts, sorted out off the main thread (`bySite`).
         var local: [PageEngine: [String: [CookieRecord]]] = [:]
         for engine in engines {
-          guard let cookies = await stores[engine]!.cookiesIfOpen(profile: kind) else { continue }
+          guard let cookies = await stores[engine]!.cookiesIfOpen(profile: kind) else {
+            // Chromium's store is always open: no answer is a failed read, and nothing is written on a guess.
+            if engine == .chromium { break profiles }
+            continue
+          }
           local[engine] = await Task.detached(priority: .userInitiated) { Self.bySite(cookies) }.value
         }
         func holds(_ engine: PageEngine, _ site: String) -> Bool {
@@ -566,7 +574,9 @@ public final class LiveCookies {
         let leads = Set(wave.compactMap { into[$0]?.first })
         var read: [PageEngine: [LiveRecordKey: LiveFields]] = [:]
         for engine in engines where wroteTo.contains(engine) || leads.contains(engine) {
-          let cookies = await stores[engine]!.allCookies(profile: kind)
+          // A failed read back (Chromium's) leaves the wave's sets unread back: written again later.
+          guard let cookies = engine == .chromium ? await stores[engine]!.cookiesIfOpen(profile: kind)
+            : await stores[engine]!.allCookies(profile: kind) else { break profiles }
           read[engine] = await Task.detached(priority: .userInitiated) { Self.records(cookies, profileKey: profileKey) }.value
         }
         guard proceed(), turn.isHeld else { break profiles }
@@ -692,13 +702,11 @@ public final class EngineCookieStore: LiveCookieStore {
   }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] {
     if let cookies = await cookiesIfOpen(profile: profile) { return cookies }
-    if pageEngine == .webkit { _ = routing?.webKitEngine() }
+    guard pageEngine == .webkit else { return [] }
+    _ = routing?.webKitEngine()
     return await engine.allCookies(profile: profile, in: pageEngine) ?? []
   }
-  public func cookiesIfOpen(profile: ProfileKind) async -> [CookieRecord]? {
-    let cookies = await engine.allCookies(profile: profile, in: pageEngine)
-    return pageEngine == .chromium ? cookies ?? [] : cookies
-  }
+  public func cookiesIfOpen(profile: ProfileKind) async -> [CookieRecord]? { await engine.allCookies(profile: profile, in: pageEngine) }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     await engine.importCookies(cookies, profile: profile, in: pageEngine)
   }

@@ -1551,7 +1551,6 @@ public final class TabRuntime {
     retiringFocus.remove(tab.id)
     retiringFocusWindows[tab.id] = nil
     finishEngineSwitch(of: tab)
-    unshownBrowsers.removeValue(forKey: tab.id)?.close(force: true)
     crossEngineBack[tab.id] = nil
     historyMoves[tab.id] = nil
     closeFrozenPages(of: tab, back: true)
@@ -3796,9 +3795,6 @@ public final class TabRuntime {
   private var retiringFocus: Set<UUID> = []
   /// The window each of those asks is for: a person's ask in a window drops the others there (`defersFocus`).
   private var retiringFocusWindows: [UUID: ObjectIdentifier] = [:]
-  /// A switch undone before its Chromium page showed, to a WebKit page: that page, off screen and stopped, stays live
-  /// until the WebKit page's cookie copy no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
-  private var unshownBrowsers: [UUID: any BrowserHandle] = [:]
   /// Pages whose first load waits for their site's cookies, by tab, and the address it waits to load
   /// (`WebKitRouting.willLoad`).
   var heldLoads: [UUID: (page: ObjectIdentifier, url: URL)] = [:]
@@ -3879,14 +3875,10 @@ public final class TabRuntime {
     if let load {
       load(handle)
     } else if pageEngine == .webkit {
-      let tabID = tab.id
-      webKitRouting.willLoad(handle, in: tab, url: url, source: old, sourceDone: { [weak self, weak old] in
-        guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
-        self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
-      })
+      webKitRouting.willLoad(handle, in: tab, url: url)
     } else {
-      // Back in Chromium: what the WebKit page changed of the site's cookies comes back first (read through `old`).
-      webKitRouting.willLoad(handle, in: tab, url: url, source: old, load: { [weak self, weak handle, weak tab] in
+      // Back in Chromium: what the WebKit page changed of the site's cookies comes back first.
+      webKitRouting.willLoad(handle, in: tab, url: url, load: { [weak self, weak handle, weak tab] in
         guard let self, let handle, let tab else { return }
         self.loadFirst(url, in: handle, of: tab)
       })
@@ -3933,7 +3925,7 @@ public final class TabRuntime {
       shownCover.removeFromSuperview()
       old.view.removeFromSuperview()
       webKitRouting.browserClosed(old)
-      if handle.pageEngine == .webkit { unshownBrowsers.updateValue(old, forKey: tab.id)?.close(force: true) } else { old.close(force: true) }
+      old.close(force: true)
       retiringBrowsers[tab.id] = page
       cover = shownCover
     } else {
@@ -4039,7 +4031,7 @@ public final class TabRuntime {
     // The site's cookies first, as for a page a switch makes: what the other engine's page changed of them while this
     // one was frozen comes with its first request. A WebKit page waits here too: its entry comes back from its saved
     // state, which isn't sure to ask before the request (`WebKitRouting.workBeforeRequest`).
-    webKitRouting.willLoad(page, in: tab, url: entry, sourceDone: show, waitsFirst: true, load: load)
+    webKitRouting.willLoad(page, in: tab, url: entry, waited: show, waitsFirst: true, load: load)
   }
 
   /// Closes `tab`'s frozen pages one way; the newest of them, closed, for its address.

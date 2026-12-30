@@ -123,8 +123,20 @@ public final class LiveSyncService: LiveSyncTap {
   /// picking it up (`repickPoll`). Five minutes: such a miss is caught well before anyone would wonder, at a tenth of the
   /// 30-second poll's wakeups.
   @ObservationIgnored public var restingPollInterval: Duration = .seconds(300)
-  /// How often the cookies are read for changes (they have no change notification).
+  /// How often the cookies are read for changes: WebKit's store doesn't report every change, and Chromium's says it
+  /// only with patch 0119 (`cookiesChanged`).
   @ObservationIgnored public var cookieInterval: Duration = .seconds(300)
+  /// How long after Chromium says a cookie changed the cookie check runs (`cookiesChanged`): every change meanwhile goes
+  /// with that one check.
+  @ObservationIgnored public var cookieChangeDelay: Duration = .seconds(10)
+  /// The least time from one cookie check to a check a notice starts (`cookiesChanged`): a page renewing its cookies all
+  /// the time costs at most one check, and one upload, in this time.
+  @ObservationIgnored public var cookieChangeSpacing: Duration = .seconds(60)
+  /// Sleeps out a notice's wait (tests end it when they choose).
+  @ObservationIgnored public var cookieChangeSleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+  /// Asks the engine to say when Chromium's cookies of these profiles change (`cookiesChanged`), with the profiles the
+  /// cookie checks read; none once they stop.
+  @ObservationIgnored public var watchCookieProfiles: (@MainActor ([ProfileKind]) -> Void)?
   /// Whether the doorbell may be used (tests and the mock poll).
   @ObservationIgnored public var usesDoorbell = true
   /// How many of `AppDatabase.learnedRecordSets` this build applies (`LiveSyncLedger.load`): fewer only in tests, as an
@@ -171,6 +183,9 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var pushDue: ContinuousClock.Instant?
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var cookieTask: Task<Void, Never>?
+  @ObservationIgnored private var cookieChangeCheck: Task<Void, Never>?
+  /// When the last cookie check began, notice's or periodic (`cookieChangeSpacing`).
+  @ObservationIgnored private var lastCookieCheck: Date?
   /// Initial `syncNow()` completed for the active session, so server cookies landed before local cookie polling starts.
   @ObservationIgnored private var initialSyncDone = false
   /// This launch's first exchange is in (pushed and pulled to the end): favorites and remaps under their keys from before
@@ -320,6 +335,7 @@ public final class LiveSyncService: LiveSyncTap {
         } else {
           cookieTask?.cancel()
           cookieTask = nil
+          stopCookieWatch()
         }
         return
       }
@@ -446,6 +462,7 @@ public final class LiveSyncService: LiveSyncTap {
     resetShelvesWait()
     pollTask?.cancel()
     cookieTask?.cancel()
+    stopCookieWatch()
     pushTask = nil
     pushDue = nil
     pollTask = nil
@@ -3319,6 +3336,7 @@ public final class LiveSyncService: LiveSyncTap {
     cookieTask?.cancel()
     cookieTask = nil
     guard cookies != nil, sync?.autoSync.contains(.cookies) == true else { return }
+    watchCookieProfiles?(library.profiles.map(\.engineProfile))
     let interval = cookieInterval
     cookieTask = Task { [weak self] in
       while !Task.isCancelled {
@@ -3354,6 +3372,10 @@ public final class LiveSyncService: LiveSyncTap {
     quitting = true
     cookieTask?.cancel()
     cookieTask = nil
+    // A notice's check, waiting or reading, gives way to the quit's (canceled, it notes nothing).
+    cookieChangeCheck?.cancel()
+    cookieChangeCheck = nil
+    cookieChangeWork?.cancel()
     let timeUp = Task { @MainActor [quitSleep] in await quitSleep(limit) }
     let check = Task { @MainActor [weak self] () -> Void in await self?.checkCookies(atQuit: true) }
     quitCheck = check
@@ -3442,12 +3464,47 @@ public final class LiveSyncService: LiveSyncTap {
     }
   }
 
+  /// Chromium said a cookie of a profile changed (a page's script or request, an extension, a sign-out with no load): a
+  /// cookie check runs `cookieChangeDelay` after this notice, or `cookieChangeSpacing` after the last check began,
+  /// whichever is later, so the change goes up then rather than at the next `cookieInterval`. Notices meanwhile wait for
+  /// that same check, which reads what they changed. Another Mac's set written into Chromium comes back as one too: its
+  /// check finds the set the server has, and sends nothing. From the quit's check on (`cookiesAtQuit`), none starts.
+  public func cookiesChanged() {
+    guard isActive, syncsCookies, cookies != nil, cookieChangeCheck == nil, !quitting else { return }
+    var delay = cookieChangeDelay
+    if let last = lastCookieCheck {
+      let spaced = cookieChangeSpacing - .milliseconds(Int((now().timeIntervalSince(last) * 1000).rounded()))
+      delay = max(delay, spaced)
+    }
+    let sleep = cookieChangeSleep
+    let check = Task { [weak self] in
+      await sleep(delay)
+      guard let self, !Task.isCancelled else { return }
+      // A notice from now on (a change this read may have missed) waits for a check of its own.
+      self.cookieChangeCheck = nil
+      await self.checkCookies()
+    }
+    cookieChangeCheck = check
+    cookieChangeWork = check
+  }
+  /// The latest check a notice started, to its end (tests wait for it).
+  @ObservationIgnored private(set) var cookieChangeWork: Task<Void, Never>?
+
+  private func stopCookieWatch() {
+    cookieChangeCheck?.cancel()
+    cookieChangeCheck = nil
+    watchCookieProfiles?([])
+  }
+
   /// Reads the cookies and notes how they differ from the server's. `atQuit` (`cookiesAtQuit`): the follow has just
   /// leveled its sites, and WebKit's store is read only if this run opened it. Canceled, it notes nothing. Once the quit's
   /// check has begun, no other starts or notes anything (`quitting`): one under way, a clear's say, may read an engine
   /// shutting down, which looks like every site signed out; the quit's own read notes the clear (`markCleared`).
   public func checkCookies(atQuit: Bool = false) async {
     guard isActive, syncsCookies, cookies != nil, ledger?.state.baseUnread == false, !quitting || atQuit else { return }
+    lastCookieCheck = now()
+    // A profile made since the checks began is watched too.
+    watchCookieProfiles?(library.profiles.map(\.engineProfile))
     // Each site whose cookies follow it into WebKit is level in both stores first (`WebKitCookieFollow`).
     if !atQuit { await beforeCookieCheck?() }
     guard isActive, syncsCookies, let cookies, let ledger, !ledger.state.baseUnread else { return }

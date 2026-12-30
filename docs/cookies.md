@@ -20,7 +20,7 @@ fixtures are synthetic.
 | flush | `BrowserEngine.flushCookies(profile:)` | CefCookieManager::FlushStore |
 | where stores are | `WebKitCookieStores`, `SigmaOSStoreLocator`, `SigmaOSCookieImportPlan` | |
 | SigmaOS import | `SigmaOSCookieImportPlan` + `SigmaOSCookieImporter` (`Import/SigmaOSCookieImport.swift`), `ImportSystem+SigmaOS.swift` | counts only |
-| between the engines on a Mac | `WebKitCookieFollow` (marks and writes: `WebKitCookieJars`; Chromium's second read: `WebKitCookiePort.verified`) | see "A site's cookies between the engines" |
+| between the engines on a Mac | `WebKitCookieFollow` (marks and writes: `WebKitCookieJars`; Chromium's notices: `RoutingEngine.watchChromiumCookies`) | see "A site's cookies between the engines" |
 | live sync | `LiveCookies`: `CookieRecord` ↔ one record per profile and site (`LiveCookieValue`), then `ChromiumCookieRules.prepare` and `importCookies` (`LiveCookies.apply`); WebKit pages' store beside Chromium's (`BrowserEngine.allCookies(profile:in:)`), written with `WebKitCookieRules` | persistent cookies only; never a partitioned one (Limitations); see "Live sync with WebKit pages" |
 
 Readers describe the source faithfully; target-specific changes happen only in `ChromiumCookieRules`,
@@ -211,9 +211,15 @@ count is taken off the main thread just before the sheet or the offer shows, nev
 
 ## Limitations
 
-- Chromium side via CEF: creation / last-access time become the import time, partition keys
-  can be neither written nor read. Partitioned cookies are skipped on import and would read back as unpartitioned, so
-  live sync never sends one: without its key it would load as an ordinary cookie on the other Mac.
+- Chromium side via CEF: creation / last-access time become the import time, and partition keys can't be written.
+  Partitioned cookies are skipped on import. They are read with their key only through engine patch 0119
+  (`dew_cookies_v1`, `BrowserEngine.knowsCookiePartitions`); live sync and the follow leave out every cookie with a key.
+  With the patch, a read never falls back to CEF's read (`BrowserEngine.readCookies`): a profile still loading is
+  waited for, a read the network service dropped is asked again, and past that (3 tries, 15 s) the read fails, so the
+  follow's check and live sync's check or write stop rather than take a store as empty or its partitioned cookies as
+  plain.
+  Without the patch CEF's read gives them as plain cookies: live sync can then send a persistent partitioned cookie as
+  an ordinary one, and the follow leaves every Secure cookie out (below).
 - WebKit → Chromium SameSite: WebKit sent unspecified-SameSite cookies cross-site; Chromium treats them as Lax. Embedded
   cross-site logins that relied on such cookies (or on non-Secure `SameSite=None` ones) need a new sign-in there.
 - Cookies Chromium refuses (values with `;`, public-suffix domains, broken prefixes) are counted, not converted.
@@ -332,8 +338,19 @@ on a Mac by sync.
   cookie with no SameSite is written as Lax, never as WebKit's None. An expired one deletes (`deleteCookie`).
 - Before each check reads the stores, the sites whose cookies follow them between the engines are brought level
   (`LiveSyncService.beforeCookieCheck`, below), so the two stores of a joined site hold the same set.
-- Partitioned cookies can't be told on Chromium's side (Limitations); WebKit's say their partition (below), and never
-  sync.
+- Partitioned cookies never sync: Chromium's read says their partition with engine patch 0119 (Limitations), and
+  WebKit's always does (below).
+- **Chromium's notices.** With patch 0119 Chromium says which registrable domains' cookies changed in a profile
+  (`dew_cookies_watch_v1`, gathered over 250 ms), and a notice starts a cookie check 10 s later, or 60 s after the
+  last cookie check began (a notice's or the 5-minute one), whichever is later (`LiveSyncService.cookiesChanged`,
+  `cookieChangeDelay`, `cookieChangeSpacing`); every notice meanwhile joins it, and it reads what they changed. A
+  sign-out in a Chromium page goes up about 10 s later, and a page renewing its cookies all the time costs at most one
+  check, and one upload, a minute. The 5-minute check stays.
+  The engine keeps one watch per profile, so live sync and the follow share it (`RoutingEngine.watchChromiumCookies`:
+  live sync asks for every site, the follow for its joined ones, and each hears its own). Watching every site,
+  Chromium names a change by its registrable domain with private registries (`shop.myshopify.com`), which can be
+  narrower or wider than Dew's site (`myshopify.com`): the follow hears its own site's name. After Chromium's network
+  service goes, the watch listens again every 200 ms, then every 5 s, until it works.
 
 ## A site's cookies between the engines
 
@@ -441,9 +458,26 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
   A joined site's load in one engine checks it when the other may have changed it since: a page of the site committed
   there (a tab, or Dew's own Google sign-in window), or Dew wrote its cookies there from outside a page (another Mac's
   set from live sync, an import: `RoutingEngine.onCookiesWritten`); for WebKit also a change its store reported while a
-  WebKit page of the site was open, and for a Chromium load any open WebKit page of the site. Chromium reports no
-  cookie changes, so one an extension makes (`chrome.cookies.set`) reaches WebKit at the 5-minute check or the site's
-  next Chromium load.
+  WebKit page of the site was open, and for a Chromium load any open WebKit page of the site. With engine patch 0119,
+  Chromium's notice for a joined site (a script, a request's answer or an extension changing its cookies, with no
+  load) makes its WebKit loads, and the check of every site, check it until one has taken a mark since; with a WebKit
+  page of the site open (shown or hidden, a page whose load waits for the site's cookies, the page a switch is leaving)
+  it also starts a check of the site at once, so that page has the change with no load. With none open nothing reads
+  the stores then. A site being joined is watched from before the join's Chromium read, so a change during the join
+  shows against its new mark (and its open page gets that check right after the join). A notice that changes were missed (Chromium's network service restarted) does the same for every
+  joined site. The follow's own writes into Chromium come back as a notice too: that check finds the stores level and
+  writes nothing, so it ends there. A joined site whose page renews its cookies all the time while a WebKit page of it
+  is open is spaced (`CookieCheckSpacing`): while fewer than 5 checks in a minute found the site changed (a store moved
+  since its mark; an echo or a level check doesn't count), its notice starts a check at once, so a sign-in or a sign-out
+  keeps its speed; after that at most one every 10 s, until fewer than 5 changed checks fall within the last minute
+  (about 20 s after its last change). A spaced site waits on its own: notices
+  meanwhile join its one trailing check, which takes the last change, and other sites' notices go at once. Checks before
+  a load, at quit, before live sync and the 5-minute one aren't spaced. Measured with 3,000 cookies in each store and a
+  Chromium page changing a cookie every second with a WebKit page of the site open: about 11 checks in 75 s, about 9% of
+  one core against 4% without the notices, and about 87 KB/s written by WebKit's networking process (each write into
+  WebKit's store rewrites it).
+  Without the patch, a change an extension makes (`chrome.cookies.set`) reaches WebKit at the 5-minute check or the
+  site's next Chromium load.
 - **Session cookies.** Chromium keeps them across launches (`persist_session_cookies`); WebKit loses them at quit. At a
   joined site's first WebKit load of a run, Chromium's come back first. Once the run's WebKit engine is made (never
   at launch, and never to do this), a warm-up a second later reads Chromium's store once per profile and brings back
@@ -452,12 +486,10 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
   site's alone. After a switch of account, the next account's warm-up starts as its profiles open, once the run has a
   WebKit engine, before any WebKit page of it. Session hashes are compared within a run only, so WebKit's losing them is never a sign-out copied
   into Chromium.
-- **Partitions.** Every copy of a Secure cookie into WebKit is checked against DevTools' `Network.getAllCookies` (the
-  second read `WebKitCookiePort.verified` takes; partitioned and opaque cookies are Secure, so a site's copy with none
-  needs no check, and neither does a join that copies nothing): no partitioned or opaque cookie goes, and a read the two
-  disagree on copies nothing that time. With no Chromium page of the profile open, a hidden one is made for the read and
-  kept a minute; when the WebKit engine is made, a profile whose joined sites had Secure cookies gets it at once.
-  WebKit's own read says a cookie's partition (`StoragePartition` in `HTTPCookie.properties`, verified on macOS 26.6
+- **Partitions.** With engine patch 0119 Chromium's read says each cookie's partition, and no partitioned or opaque
+  cookie goes into WebKit. Without it, partitioned and opaque cookies read as plain Secure ones, so the follow leaves
+  every Secure cookie out, in both stores: none goes into WebKit, and WebKit's change neither copies its Secure cookies
+  into Chromium nor deletes Chromium's for lacking in WebKit (Dew logs that once a run). WebKit's own read says a cookie's partition (`StoragePartition` in `HTTPCookie.properties`, verified on macOS 26.6
   and 27.2; macOS 15.7 stores a first-party partitioned cookie as a plain one and drops third-party ones), so a
   partitioned WebKit cookie never goes to Chromium or sync.
 - **Limits.** Local storage, IndexedDB and service workers don't move. A storage access grant isn't copied. A service
@@ -473,8 +505,8 @@ On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieF
   job left its sites level with nothing reported in WebKit since, it goes with no read of its own. Otherwise it reads
   both stores. Its wait is the rest of that job's turn, so a load that must
   copy and starts during a check of every site waits longer than one that doesn't: on macOS 27 with 31 joined sites,
-  a median of about 71 to 74 ms, against about 10 ms when loads didn't wait for the turn. It grows with slow hidden-page
-  reads and with more joined sites (a check of every site held the turn about 250 to 270 ms at 300 sites, about 500
+  a median of about 71 to 74 ms, against about 10 ms when loads didn't wait for the turn. It grows with more joined
+  sites (a check of every site held the turn about 250 to 270 ms at 300 sites, about 500
   ms with one site to copy), up to the load's 3-second cap.
 
 ## Engine-switch design notes
@@ -490,8 +522,8 @@ Switching between Chromium and a future WebKit engine without logging out:
    Chromium, `BinaryCookiesReader` on the store file (or `getAllCookies`) then `importCookies`.
 3. Merge policy: `ChromiumCookieRules.prepare(existing:)` keeps the target's own cookies; for a switch that should
    mirror the source, clear the target profile first instead.
-4. Partitioned cookies: CEF can't report partition keys. Before exporting Chromium → WebKit, identify them through
-   DevTools (`Storage.getCookies` / `Network.getAllCookies` on a page of that profile) and drop them, or accept that
-   they are dropped only when the key is known.
+4. Partitioned cookies: CEF's own read can't report partition keys; engine patch 0119's read does
+   (`allCookies(profile:)` uses it when the engine has it). Drop every cookie with a key before exporting Chromium →
+   WebKit; without the patch, leave Secure cookies out, since partitioned ones are among them.
 5. Keep counts-only reporting (`CookieConversionReport`) and run the switch with the profile closed in every other
    process.
