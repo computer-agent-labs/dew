@@ -450,6 +450,118 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(last, "cat@example.com hunter3")
   }
 
+  /// A sign-in with a password box nobody can see beside its real one: the list opens on both of its fields, a pick fills
+  /// both, and the hidden box gets nothing, also when the real one is usable only a moment later, or when the page swaps
+  /// or takes it away as the username goes in. Sending the form saves the real one.
+  func testAHiddenSecondPasswordBoxNeverGetsThePassword() async throws {
+    let make = "var b = document.createElement('input'); b.id = 'p'; b.type = 'password'; b.style.cssText = 'width:200px;height:20px';"
+    let pages: [(name: String, attributes: String, onInput: String, filled: String?)] = [
+      ("usable at once", "", "", "hunter2"),
+      ("enabled at once", "disabled", "p().disabled = false;", "hunter2"),
+      ("enabled a moment later", "disabled", "setTimeout(function () { p().disabled = false; }, 100);", "hunter2"),
+      ("drawn anew", "", "\(make) p().replaceWith(b);", "hunter2"),
+      ("taken away", "", "p().remove();", nil),
+      ("taken away while disabled", "disabled", "p().remove();", nil),
+      ("traded for the hidden one", "", "trap.style.opacity = 1; p().style.opacity = 0;", ""),
+    ]
+    for page in pages {
+      for trapFirst in [false, true] {
+        let name = "\(page.name)\(trapFirst ? ", hidden box first" : "")"
+        let trap = "<input id='trap' type='password' name='trap' style='opacity:0;width:200px;height:20px'>"
+        try await load("""
+          <form id="f" action="javascript:void(0)"><h1>Sign in</h1>\(trapFirst ? trap : "")
+            <input id="u" type="email" name="email" placeholder="Email" style="width:200px;height:20px">
+            <input id="p" type="password" name="password" \(page.attributes) style="width:200px;height:20px">\(trapFirst ? "" : trap)
+            <button>Log in</button>
+          </form>
+          <script>
+            var u = document.getElementById('u'), trap = document.getElementById('trap');
+            function p() { return document.getElementById('p'); }
+            u.addEventListener('input', function () { \(page.onInput) }, { once: true });
+          </script>
+          """)
+        let after = try await fillFromUsername("[u.value, p ? p.value : null, trap.value]")
+        XCTAssertEqual(after, #"["octo@example.com",\#(page.filled.map { "\"\($0)\"" } ?? "null"),""]"#, name)
+      }
+    }
+
+    // A form with no hidden box whose new password box starts out of sight, to fade in.
+    for style in ["b.style.opacity = 0;", "b.style.animation = 'fade 0.2s both';"] {
+      try await load("""
+        <style>@keyframes fade { from { opacity: 0 } }</style>
+        <form id="f" action="javascript:void(0)"><h1>Sign in</h1>
+          <input id="u" type="email" name="email" style="width:200px;height:20px">
+          <input id="p" type="password" name="password" style="width:200px;height:20px"><button>Log in</button>
+        </form>
+        <script>
+          document.getElementById('u').addEventListener('input', function () { \(make) \(style) document.getElementById('p').replaceWith(b); }, { once: true });
+        </script>
+        """)
+      let after = try await fillFromUsername("[u.value, p.value]")
+      XCTAssertEqual(after, #"["octo@example.com","hunter2"]"#, "drawn anew, fading in: \(style)")
+    }
+
+    // The real box goes and one the form had all along, not displayed, comes in its place: filled only if it can be reached.
+    for (shown, expected) in [("position:absolute;left:-9999px", ""), ("opacity:0", ""), ("", "hunter2")] {
+      try await load("""
+        <form id="f" action="javascript:void(0)"><h1>Sign in</h1>
+          <input id="u" type="email" name="email" style="width:200px;height:20px">
+          <input id="p" type="password" name="password" style="width:200px;height:20px">
+          <input id="trap" type="password" name="trap" style="display:none"><button>Log in</button>
+        </form>
+        <script>
+          document.getElementById('u').addEventListener('input', function () {
+            document.getElementById('p').remove(); document.getElementById('trap').style.cssText = 'width:200px;height:20px;\(shown)'; }, { once: true });
+        </script>
+        """)
+      let after = try await fillFromUsername("[u.value, trap.value]")
+      XCTAssertEqual(after, #"["octo@example.com","\#(expected)"]"#, "not displayed, then shown: \(shown)")
+    }
+
+    // A form still fading in around a decoy that says it's the password.
+    try await load("""
+      <form id="f" action="javascript:void(0)"><h1>Sign in</h1><div id="w" style="opacity:0">
+        <input id="u" type="email" name="email" style="width:200px;height:20px">
+        <input id="p" type="password" name="password" style="width:200px;height:20px"></div>
+        <input id="trap" type="password" autocomplete="current-password" style="position:absolute;left:5000px"><button>Log in</button>
+      </form>
+      """)
+    let fading = try await fillFromUsername("[u.value, trap.value]")
+    XCTAssertEqual(fading, #"["octo@example.com",""]"#, "still fading in")
+
+    // A pick on the real password box, then the form sent.
+    try await load("""
+      <form id="f" action="javascript:void(0)"><h1>Sign in</h1>
+        <input id="u" type="email" name="email" style="width:200px;height:20px">
+        <input id="trap" type="password" name="trap" style="position:absolute;left:-9999px">
+        <input id="p" type="password" name="password" style="width:200px;height:20px"><button>Log in</button>
+      </form>
+      """)
+    try await js("document.getElementById('p').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "password" }
+    try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                          token: try XCTUnwrap(recorder.last("focus")?["token"] as? String),
+                                                          username: "octo@example.com", password: "hunter2",
+                                                          expectedFieldId: try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int),
+                                                          fromFocus: true)) + " 0")
+    let both = try await js("['u', 'p', 'trap'].map(function (i) { return document.getElementById(i).value; }).join('|')") as? String
+    XCTAssertEqual(both, "octo@example.com|hunter2|")
+    try await js("document.getElementById('f').requestSubmit(); 0")
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["username"] as? String, "octo@example.com")
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2")
+  }
+
+  /// Picks a login on the page's username, and what `values` reads from the page's boxes (by id) after a moment, as JSON.
+  private func fillFromUsername(_ values: String) async throws -> String? {
+    let (token, fieldId) = try await focusUsername()
+    try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                          token: token, username: "octo@example.com", password: "hunter2",
+                                                          expectedFieldId: fieldId, fromFocus: true)) + " 0")
+    try await PageScriptInjection.drainPage(webView, ms: 250)
+    return try await js("(function () { var by = function (i) { return document.getElementById(i); }, u = by('u'), p = by('p'), trap = by('trap'); return JSON.stringify(\(values)); })()") as? String
+  }
+
   private func focusUsername() async throws -> (token: String, fieldId: Int) {
     try await js("document.getElementById('u').focus(); 0")
     try await until { self.recorder.last("focus")?["field"] as? String == "username" }

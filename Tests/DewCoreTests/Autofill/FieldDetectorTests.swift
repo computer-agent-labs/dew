@@ -96,6 +96,110 @@ final class FieldDetectorTests: XCTestCase {
     try await assertTypes("change-password.html", ["old": "current-password", "new1": "new-password", "new2": "confirm-password"])
   }
 
+  /// A sign-in with a second password box nobody can see or scroll to (a decoy) still reads as a sign-in, and the decoy as
+  /// `confirm-password`, the type that's never offered, filled or saved. A box that can be reached, and a sign-up's or
+  /// password change's box kept out of sight for now, read as they did.
+  func testASignInsHiddenSecondPasswordBoxIsADecoy() async throws {
+    func form(_ second: String, first: String = "", title: String = "Sign in", button: String = "Log in", before: Bool = false) -> String {
+      let email = #"<input name="email" type="email" placeholder="Email">"#
+      let real = #"<input name="pw" type="password" placeholder="Password" \#(first)>"#
+      return "<form><h1>\(title)</h1>\(before ? second + email + real : email + real + second)<button>\(button)</button></form>"
+    }
+    func box(_ style: String, _ attributes: String = "name=\"trap\"") -> String { #"<input type="password" \#(attributes) style="\#(style)">"# }
+    let signIn: [String: String] = ["email": "username", "pw": "current-password", "trap": "confirm-password"]
+    let signUp: [String: String] = ["email": "username", "pw": "new-password", "trap": "confirm-password"]
+    let off = "position:absolute;left:-9999px"
+    let decoys: [(String, String)] = [
+      ("left of the page", form(box(off))),
+      ("above the page", form(box("position:absolute;top:-9999px"))),
+      ("before the real box, with a decoy username",
+       form(#"<div style="\#(off)"><input name="fakeuser"><input type="password" name="trap"></div>"#, before: true)),
+      ("a decoy username next to the real box", form("", first: "").replacingOccurrences(
+        of: #"<input name="pw""#, with: #"<div style="\#(off)"><input name="fakeuser"><input type="password" name="trap"></div><input name="pw""#)),
+      ("fixed outside the window", form(box("position:fixed;left:5000px;top:0"))),
+      ("right of a page that doesn't scroll sideways", "<style>html { overflow-x: hidden }</style>" + form(box("position:absolute;left:5000px"))),
+      ("right of a body that doesn't", "<style>body { overflow-x: hidden }</style>" + form(box("position:absolute;left:5000px"))),
+      ("no size", form(box("width:0;height:0"))),
+      ("one pixel", form(box("width:1px;height:1px;padding:0;border:0"))),
+      ("scaled to nothing", form(box("transform:scale(0)"))),
+      ("transparent", form(box("opacity:0"))),
+      ("in a transparent wrapper", form(#"<div style="opacity:0">\#(box(""))</div>"#)),
+      ("invisible", form(box("visibility:hidden"))),
+      ("clipped by a wrapper", form(#"<div style="height:0;overflow:hidden">\#(box(""))</div>"#)),
+      ("clipped by its own clip", form(box("position:absolute;clip:rect(0,0,0,0)"))),
+      ("clipped by its own path", form(box("clip-path:inset(50%)"))),
+      ("before the start of a scrolled box",
+       form(#"<div style="position:relative;overflow:auto;height:60px;width:200px"><p>Terms</p>\#(box("position:absolute;left:-500px"))</div>"#)),
+      ("the real box says what it is", form(box(off), first: #"autocomplete="current-password""#, title: "Hello", button: "Go")),
+      ("only a forgot link says sign-in",
+       form(box(off), title: "Hello", button: "Continue").replacingOccurrences(of: "</form>", with: #"<a href="/reset">Forgot password?</a></form>"#)),
+      ("both say current", form(box(off, #"name="trap" autocomplete="current-password""#), first: #"autocomplete="current-password""#)),
+    ]
+    for (name, html) in decoys {
+      try await load(html: html)
+      let types = try await classify().types
+      XCTAssertEqual(types.filter { $0.key != "fakeuser" }, signIn, name)
+      XCTAssertNotEqual(types["fakeuser"], "username", name)
+    }
+    let kept: [(String, String, [String: String])] = [
+      ("a second box in sight", form(box("")), signUp),
+      ("right of a page that scrolls there", form(box("position:absolute;left:5000px")), signUp),
+      ("below the fold", form(#"<div style="height:3000px"></div>\#(box(""))"#), signUp),
+      ("further along in a scrolled box",
+       form(#"<div style="overflow:auto;height:60px"><div style="height:500px"></div>\#(box(""))</div>"#), signUp),
+      ("scrolled past",
+       form(box("")) + #"<div style="height:3000px"></div><script>scrollTo(0, 2000)</script>"#, signUp),
+      ("a sign-up's confirm box, not shown yet", form(box("opacity:0"), title: "Sign up", button: "Continue"), signUp),
+      ("a sign-up that also offers sign-in", form(box("opacity:0"), title: "Create account", button: "Create account") , signUp),
+      ("a sign-up with a name, no words", form(#"<input name="fullname" placeholder="Full name">"# + box("opacity:0"), title: "Log in details", button: "Go"),
+       signUp),
+      ("a box labeled confirm", form(box("height:0;padding:0;border:0", #"name="trap" placeholder="Confirm password""#)), signUp),
+      ("a form with no words", form(box(off), title: "Hello", button: "Go"), signUp),
+      ("a password reset", form(box("opacity:0"), title: "Reset your password", button: "Save and log in"), signUp),
+      ("a box with text in it", form(box(off, #"name="trap" value="typed""#)), signUp),
+      ("the real box is a new password", form(box(off), first: #"autocomplete="new-password""#), signUp),
+      ("no box in sight", form(box(off), first: #"style="opacity:0""#), signUp),
+    ]
+    for (name, html, expected) in kept {
+      try await load(html: html)
+      let types = try await classify().types
+      XCTAssertEqual(types.filter { $0.key != "fullname" }, expected, name)
+    }
+    // The form fades in around a decoy that says it's the password: the real box isn't set aside.
+    try await load(html: #"<form><h1>Sign in</h1><div style="opacity:0"><input name="email" type="email"><input name="pw" type="password"></div>"#
+      + box("position:absolute;left:5000px", #"name="trap" autocomplete="current-password""#) + "<button>Log in</button></form>")
+    let fading = try await classify().types
+    XCTAssertEqual(fading["pw"], "current-password", "still fading in")
+    // With the real box labeled, a hidden text box isn't its username for want of another.
+    try await load(html: #"<form><h1>Sign in</h1><div style="opacity:0"><input name="fullname" placeholder="Full name"></div>"#
+      + #"<input name="pw" type="password" autocomplete="current-password">"# + box(off) + "<button>Log in</button></form>")
+    let nameless = try await classify().types
+    XCTAssertNotEqual(nameless["fullname"], "username")
+    XCTAssertEqual([nameless["pw"], nameless["trap"]], ["current-password", "confirm-password"])
+    // A pair named as one ("password", "password2"), and a password change with nobody's name in sight.
+    try await load(html: form(box("opacity:0", #"name="pw2""#)))
+    var types = try await classify().types
+    XCTAssertEqual(types["pw"], "new-password", "a numbered second box is the first one's pair")
+    try await load(html: #"<form><h2>Log in details</h2><input type="password" name="pw"><input type="password" name="trap" style="opacity:0"><button>Save</button></form>"#)
+    types = try await classify().types
+    XCTAssertEqual(types["pw"], "new-password", "no username in sight: not a sign-in")
+  }
+
+  /// Telling a decoy reads layout: never while the page loads, when every form is looked at for card fields.
+  func testTheLookAtAPagesFormsAsItLoadsAsksForNoStyles() async throws {
+    try await load(html: """
+      <form><h1>Sign in</h1><input name="email" type="email"><input name="pw" type="password">
+      <input name="trap" type="password" style="opacity:0"><button>Log in</button></form>
+      """)
+    let reads = try await webView.evaluateJavaScript("""
+      (function () { var n = 0, E = Element.prototype, rect = E.getBoundingClientRect;
+        E.getBoundingClientRect = function () { n++; return rect.call(this); };
+        window.__dewFields.classify(document, true); var atLoad = n;
+        window.__dewFields.classify(document); return [atLoad, n > 0]; })()
+      """) as? [Int]
+    XCTAssertEqual(reads, [0, 1])
+  }
+
   func testOneTimeCodeSearchAndNewsletterAreNotUsernames() async throws {
     try await assertTypes("otp.html", ["code": "one-time-code"])
     try await assertTypes("newsletter-login.html", ["q": "search", "username": "username", "password": "current-password", "email": "email"])

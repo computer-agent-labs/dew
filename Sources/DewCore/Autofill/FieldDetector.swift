@@ -26,6 +26,7 @@ import Foundation
 ///                                     //   element's form (its <form>, or all form-less fields of the document)
 /// __dewFields.classify(root)          // the same for every form under `root` (a Document or Element; default
 ///                                     //   `document`), in document order
+/// __dewFields.inReach(element)        // false when a person can't see the element or scroll to it (reads layout)
 /// __dewFields.watch({tick, eager})    // the page's one shared field watch (below); returns { wake() }
 /// __dewFields.engineWake()            // patch 0026: the engine's form signal (a no-op without the native path)
 /// __dewFields.native                  // true when the engine's signal is on for this page (`dew.nativeFormSignal`)
@@ -82,7 +83,8 @@ public enum FieldType: String, CaseIterable, Codable, Sendable {
   case username
   case currentPassword = "current-password"
   case newPassword = "new-password"
-  /// The second "new password" box of a sign-up or change-password form (HTML has no token for it).
+  /// The second "new password" box of a sign-up or change-password form (HTML has no token for it), or a sign-in's decoy
+  /// password box, which nobody can see: never offered, filled or saved.
   case confirmPassword = "confirm-password"
   // One-time code (`FieldGroup.oneTimeCode`)
   case oneTimeCode = "one-time-code"
@@ -202,6 +204,8 @@ extension FieldDetector {
     // A sign-up form's words, and a login form's: a form with both (a "Create account" button beside "Sign in") is a login.
     signup: /sign.?up|\bregister\b|registration|create (an |your |new )?account|\bjoin\b|registrieren|registrierung|konto erstellen|s'inscrire|inscription|inscrivez|cr[ée]er (un )?compte|crear (una )?cuenta|reg[ií]strate|registrarse|criar conta|cadastr|registrati\b|registrazione|crea (un )?account|註冊|注册|会員登録|가입/i,
     signin: /sign.?in|log.?in|logon|anmelden|einloggen|connexion|se connecter|iniciar sesi|entrar|accedi|inloggen|zaloguj|войти|ログイン|登录|登入|로그인|welcome back|willkommen zurück|bon retour|bienvenido de nuevo|bem-vindo de volta|bentornat/i,
+    // A form that sets a new password ("Change password", "Reset your password"), whatever else it says.
+    change: /(change|reset|update|choose|create|new|set)\b.{0,20}\b(password|passcode)|passwort (ändern|zurücksetzen)|neues passwort|(changer|modifier|réinitialiser|nouveau).{0,20}mot de passe|(cambiar|restablecer|nueva).{0,20}contraseña|(alterar|redefinir|nova).{0,20}senha|(cambia|reimposta|nuova).{0,20}password|パスワードを?(変更|再設定)|新しいパスワード|(修改|重置|更改|新)密码|비밀번호 (변경|재설정)|새 비밀번호/i,
     // A "Forgot password?" link only sits by a login's password (read from links too, which formText otherwise skips).
     forgot: /forgot|reset (your )?password|can.?t sign|trouble (signing|logging)|passwort vergessen|mot de passe oubli|olvidaste|esqueceu|password dimenticata|パスワードを忘れ|忘记密码|비밀번호 찾기/i,
     // A person's name, not a username ("Nome utente" is a username though Chromium's name patterns match it).
@@ -347,6 +351,75 @@ extension FieldDetector {
   }
   function visible(el) {
     return !!el && el.isConnected !== false && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
+  }
+  // Whether a person can see `el` or scroll to it: false when it's transparent, clipped away, has no size, or sits before
+  // the start of the page (or of a scrolled box), where no scrolling goes, or past the right edge of a page that doesn't
+  // scroll sideways. Below the fold, or further along in a box that scrolls, is in reach. Unsure is in reach. Reads styles and layout: only for a form with a second password box.
+  var styleOf = window.getComputedStyle && Function.prototype.call.bind(window.getComputedStyle, window);
+  function flatParent(n) {
+    if (n.assignedSlot) return n.assignedSlot;
+    if (n.parentElement) return n.parentElement;
+    var root = n.getRootNode ? n.getRootNode() : null;
+    return root && root.host ? root.host : null;
+  }
+  function clippedAway(cs) {
+    if (cs.position === 'absolute' || cs.position === 'fixed') {
+      var c = /^rect\((-?[\d.]+)px,? (-?[\d.]+)px,? (-?[\d.]+)px,? (-?[\d.]+)px\)$/.exec(cs.clip || '');
+      if (c && (c[2] - c[4] <= 1 || c[3] - c[1] <= 1)) return true;
+    }
+    var path = cs.clipPath || '';
+    if (/^circle\(0(px|%)?[ )]/.test(path)) return true;
+    var inset = /^inset\(([\d.]+)%(?: ([\d.]+)%)?(?: ([\d.]+)%)?(?: ([\d.]+)%)?\)$/.exec(path);
+    if (!inset) return false;
+    var top = +inset[1], right = inset[2] === undefined ? top : +inset[2];
+    var bottom = inset[3] === undefined ? top : +inset[3], left = inset[4] === undefined ? right : +inset[4];
+    return top + bottom >= 100 || left + right >= 100;
+  }
+  function inReach(el) {
+    if (!visible(el)) return false;
+    var cs = styleOf && styleOf(el);
+    if (!cs) return true;
+    if (cs.visibility !== 'visible') return false;
+    var r = el.getBoundingClientRect(), doc = el.ownerDocument, view = doc.defaultView, page = doc.documentElement;
+    var wide = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    var high = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    // A box set to no size still has its border and padding.
+    if (r.width <= 1 || r.height <= 1 || wide <= 1 || (high <= 1 && r.height < 10)) return false;
+    var box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    var opacity = 1, position = cs.position;
+    for (var n = el; n; n = flatParent(n)) {
+      var s = n === el ? cs : styleOf(n);
+      if (!s) break;
+      opacity *= parseFloat(s.opacity);
+      if (opacity <= 0.01 || clippedAway(s)) return false;
+      if (n === el || s.display === 'inline' || s.display === 'contents') continue;
+      // An absolute or fixed box isn't clipped by, or scrolled with, what it isn't positioned in.
+      var moved = !!s.transform && s.transform !== 'none';
+      if (position === 'fixed' ? !moved : position === 'absolute' && !moved && s.position === 'static') continue;
+      position = s.position;
+      if (n === doc.body || n === page) continue; // theirs is the page's own scrolling
+      var o = n.getBoundingClientRect(), turned = s.writingMode !== 'horizontal-tb';
+      if (s.overflowX === 'hidden' || s.overflowX === 'clip') {
+        box.left = Math.max(box.left, o.left); box.right = Math.min(box.right, o.right);
+      } else if (s.overflowX !== 'visible') {
+        if (s.direction !== 'rtl' && s.flexDirection !== 'row-reverse' && !turned && box.right <= o.left + n.clientLeft - n.scrollLeft) return false;
+        box.left = o.left; box.right = o.right;
+      }
+      if (s.overflowY === 'hidden' || s.overflowY === 'clip') {
+        box.top = Math.max(box.top, o.top); box.bottom = Math.min(box.bottom, o.bottom);
+      } else if (s.overflowY !== 'visible') {
+        if (s.flexDirection !== 'column-reverse' && !turned && box.bottom <= o.top + n.clientTop - n.scrollTop) return false;
+        box.top = o.top; box.bottom = o.bottom;
+      }
+      if (box.right - box.left <= 1 || box.bottom - box.top <= 1) return false;
+    }
+    if (position === 'fixed') return box.right > 0 && box.bottom > 0 && box.left < view.innerWidth && box.top < view.innerHeight;
+    var ps = styleOf(page), bs = doc.body && styleOf(doc.body);
+    // The page's own `overflow`: the root's, or the body's when the root sets none.
+    var sideways = ps && ps.overflowX === 'visible' && bs ? bs.overflowX : ps && ps.overflowX;
+    if ((sideways === 'hidden' || sideways === 'clip') && box.left >= view.innerWidth) return false;
+    var leftward = (ps && (ps.direction === 'rtl' || ps.writingMode !== 'horizontal-tb')) || (bs && (bs.direction === 'rtl' || bs.writingMode !== 'horizontal-tb'));
+    return (leftward || box.right + view.pageXOffset > 0) && box.bottom + view.pageYOffset > 0;
   }
   function describe(el) {
     var ctrl = controlOf(el);
@@ -662,8 +735,8 @@ extension FieldDetector {
   // --- Login fields --------------------------------------------------------------------------------------------------
   function loginText(f) { return f.label + ' ' + f.name + ' ' + f.placeholder + ' ' + asciiLower(f.el.id || ''); }
   // The text around a form that tells what it is: its buttons, headings, action and name, and the fields' labels. A
-  // form-less group reads the buttons near its fields (up to three ancestors).
-  function formText(form, fields) {
+  // form-less group reads the buttons near its fields (up to three ancestors). `own`: without its links and labels.
+  function formText(form, fields, own) {
     var t = '', roots = [];
     if (form && form.nodeType === 1) roots.push(form);
     else fields.forEach(function (f) {
@@ -676,10 +749,10 @@ extension FieldDetector {
       var buttons = r.querySelectorAll('button,input[type=submit],input[type=button],[role=button],h1,h2,h3,legend');
       for (var i = 0; i < buttons.length && i < 20; i++) t += ' ' + (buttons[i].value || buttons[i].textContent || '');
       var links = r.querySelectorAll('a');
-      for (var k = 0; k < links.length && k < 30; k++) { var lt = links[k].textContent || ''; if (LOGIN.forgot.test(lt)) t += ' ' + lt; }
+      for (var k = 0; !own && k < links.length && k < 30; k++) { var lt = links[k].textContent || ''; if (LOGIN.forgot.test(lt)) t += ' ' + lt; }
       if (r.tagName === 'FORM') t += ' ' + (r.getAttribute('action') || '') + ' ' + (r.id || '') + ' ' + (r.getAttribute('name') || '') + ' ' + (r.className || '');
     }
-    fields.forEach(function (f) { t += ' ' + f.label + ' ' + f.placeholder; });
+    if (!own) fields.forEach(function (f) { t += ' ' + f.label + ' ' + f.placeholder; });
     return clean(t);
   }
   // Username words win over Chromium's name patterns, which match "Nom d'utilisateur", "Nombre de usuario", "ユーザー名".
@@ -693,12 +766,42 @@ extension FieldDetector {
       !(f.type && f.type !== 'email' && f.type !== 'tel' && f.type !== 'username' && !(GROUP_OF[f.type] === 'contact' && saysUsername(f))) &&
       !isNameLike(f);
   }
-  function classifyLogin(form, fields, pageHasLogin) {
-    var passwords = fields.filter(function (f) { return f.ctrl === CTRL.password && f.visible && !f.type; });
-    var htmlPasswords = fields.filter(function (f) { return f.ctrl === CTRL.password && f.html && GROUP_OF[f.type] === 'login'; });
+  // Decoys: password boxes a sign-in keeps where nobody can see them (against password managers, or for bots), beside its
+  // one real box. Each reads as `confirm-password`, the type that's never offered, filled or saved, so the real box is
+  // read as if it were alone. A sign-up's or a password change's second box can be out of sight too, until the first has
+  // text, so an unlabeled one counts as a decoy only in a form that says it signs in, says nothing of signing up or of a
+  // new password; or when the box in sight says itself what it is (`autocomplete`). And only while its username can be
+  // seen: with none in sight, the form may be fading in, and the box in sight may be the decoy.
+  function setDecoysAside(form, fields, text, signup) {
+    var boxes = fields.filter(function (f) { return f.ctrl === CTRL.password && f.visible && (!f.type || (f.html && GROUP_OF[f.type] === 'login')); });
+    if (boxes.length < 2) return;
+    // Words first: only a form they leave open has its layout read.
+    var signsIn = !signup && (LOGIN.signin.test(text) || LOGIN.forgot.test(text)) && !LOGIN.change.test(formText(form, fields, true));
+    if (!signsIn && !boxes.some(function (f) { return f.html; })) return;
+    var shown = boxes.filter(function (f) { return inReach(f.el); });
+    if (shown.length !== 1) return;
+    var plain = function (f) { var t = loginText(f); return !LOGIN.confirm.test(t) && !LOGIN.current.test(t) && !LOGIN.fresh.test(t); };
+    var bare = function (f) { return f.name.replace(/[\W_]*\d+$/, ''); };
+    var real = shown[0], sets = real.type === 'new-password';
+    var users = fields.filter(function (f) { return f.visible && usernameCandidate(f); });
+    var userShown = users.some(function (f) { return inReach(f.el); });
+    if (real.html ? users.length && !userShown : !(signsIn && plain(real) && userShown)) return;
+    boxes.forEach(function (f) {
+      if (f === real || f.type === 'new-password' || (!f.html && !plain(f))) return;
+      // "password" and "password2" are a pair, and a box with text in it is one the form uses.
+      if (!f.html && !sets && (f.el.value !== '' || (f.name !== real.name && bare(f) === bare(real)))) return;
+      f.type = 'confirm-password';
+      f.decoy = true;
+    });
+  }
+  function classifyLogin(form, fields, pageHasLogin, unlaid) {
     var text = formText(form, fields);
     var signupWords = LOGIN.signup.test(text), nameField = fields.some(function (f) { return f.visible && isNameLike(f); });
     var signup = signupWords || nameField;
+    if (!unlaid) setDecoysAside(form, fields, text, signup);
+    var decoys = fields.some(function (f) { return f.decoy; });
+    var passwords = fields.filter(function (f) { return f.ctrl === CTRL.password && f.visible && !f.type; });
+    var htmlPasswords = fields.filter(function (f) { return f.ctrl === CTRL.password && f.html && !f.decoy && GROUP_OF[f.type] === 'login'; });
     // 1. Roles from labels.
     passwords.forEach(function (f) {
       var t = loginText(f);
@@ -732,7 +835,7 @@ extension FieldDetector {
         var passIdx = -1;
         for (var pi = 0; pi < fields.length; pi++) { if (fields[pi] === firstPass) { passIdx = pi; break; } }
         var before = [];
-        for (var bi = 0; bi < passIdx; bi++) { if (fields[bi].visible && usernameCandidate(fields[bi])) before[before.length] = fields[bi]; }
+        for (var bi = 0; bi < passIdx; bi++) { if (fields[bi].visible && usernameCandidate(fields[bi]) && (!decoys || inReach(fields[bi].el))) before[before.length] = fields[bi]; }
         var pick = null;
         for (var j = before.length - 1; j >= 0 && !pick; j--) if (LOGIN.user.test(loginText(before[j])) || before[j].ctrl === CTRL.email || before[j].type === 'email') pick = before[j];
         if (!pick && before.length) pick = before[before.length - 1];
@@ -741,7 +844,7 @@ extension FieldDetector {
         if (!pick) {
           for (var ni = passIdx - 1; ni >= 0; ni--) {
             var nf = fields[ni];
-            if (nf.visible && textLike(nf) && nf.type !== 'search' && nf.type !== 'one-time-code' && GROUP_OF[nf.type] !== 'card' && GROUP_OF[nf.type] !== 'address') {
+            if (nf.visible && textLike(nf) && (!decoys || inReach(nf.el)) && nf.type !== 'search' && nf.type !== 'one-time-code' && GROUP_OF[nf.type] !== 'card' && GROUP_OF[nf.type] !== 'address') {
               pick = nf;
               break;
             }
@@ -789,7 +892,7 @@ extension FieldDetector {
     if (formless.length) groups.push({ form: null, els: formless });
     return groups;
   }
-  function classifyGroup(group, pageHasLogin) {
+  function classifyGroup(group, pageHasLogin, unlaid) {
     var fields = [];
     for (var gi = 0; gi < group.els.length && gi < MAX_FIELDS; gi++) {
       var d = describe(group.els[gi]);
@@ -797,7 +900,7 @@ extension FieldDetector {
     }
     fields.forEach(applyAutocomplete);
     classifyAutofill(fields, inSubframe);
-    classifyLogin(group.form, fields, pageHasLogin);
+    classifyLogin(group.form, fields, pageHasLogin, unlaid);
     // Sections: autocomplete's, else a new one when an address / contact type repeats (Chromium's sectioning, simplified).
     var section = 1, seen = {};
     fields.forEach(function (f) {
@@ -893,14 +996,16 @@ extension FieldDetector {
     }
     return null;
   }
-  function classify(root) {
+  // `unlaid`: which password box is a decoy isn't asked (it reads layout), so a login's boxes may trade types. For a look
+  // at every page's other fields as it loads.
+  function classify(root, unlaid) {
     var scope = root && (root.nodeType === 9 || root.nodeType === 11) ? root
       : (root && root.getRootNode ? root.getRootNode() : (root && root.ownerDocument)) || document;
     if (!scope || typeof scope.querySelectorAll !== 'function') scope = (root && root.ownerDocument) || document;
     var groups = formsOf(scope), loginPage = hasPasswordLogin(groups), out = [];
     groups.forEach(function (g) {
       var own = g.els.some(function (e) { return controlOf(e) === CTRL.password; });
-      classifyGroup(g, loginPage && !own).forEach(function (f) {
+      classifyGroup(g, loginPage && !own, unlaid === true).forEach(function (f) {
         if (!root || root.nodeType === 9 || root.nodeType === 11 || root === f.el || (root.contains && root.contains(f.el))) out.push(result(f));
       });
     });
@@ -1139,7 +1244,7 @@ extension FieldDetector {
   // was ever built and whether it is attached now.
   function stats() { return { native: NATIVE, engineWakes: engineWakes, built: !!observer, observing: attached }; }
 
-  var api = { version: 1, field: field, formFields: formFields, classify: classify, watch: watch,
+  var api = { version: 1, field: field, formFields: formFields, classify: classify, inReach: inReach, watch: watch,
               engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats, follow: follow };
   try {
     Object.freeze(api);

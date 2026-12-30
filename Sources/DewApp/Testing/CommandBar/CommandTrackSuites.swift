@@ -1504,7 +1504,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       // A form drawn from its own state (a framework's controlled fields) answers the email at once: it enables the
       // password box only then, or draws a new one. A pick on the email after the ask fills both, and the page's state
-      // has both. So does a form that enables the box a moment later, or whose box is read-only until it has focus.
+      // has both. So does a form that enables the box a moment later, or whose box is read-only until it has focus,
+      // or one with a second password box off the page, which gets nothing.
       // Background: the field is focused by script and the row chosen through the controller.
       s.test("passwords: a pick on the email of a form that redraws its password box as the email changes fills both", timeout: 90,
              requires: web) { ctx in
@@ -1531,7 +1532,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
         let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
-        for mode in ["enable", "redraw", "enable-late", "readonly"] {
+        for mode in ["enable", "redraw", "enable-late", "readonly", "decoy"] {
           try await ctx.step("?mode=\(mode)") {
             if mode != "enable" {
               let next = try ctx.fixture("/passwords/redraw-login.html?mode=\(mode)").absoluteString
@@ -1549,6 +1550,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
               let page = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus()})").brief()) ?? "?"
               ctx.log("no list: page \(page), suggestion \(String(describing: passwords.controller.suggestions[tab]))")
             }
+            if mode == "decoy" {
+              _ = await ctx.poll(timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+              try await UISuites().windowAtRest(ctx, "decoy list settled", in: w)
+              ctx.capture(w, "passwords-redraw-decoy-list")
+            }
             try await ctx.waitUntil("suggestions visible", timeout: 2) { passwords.controller.suggestions[tab]?.visible == true }
             let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
             ctx.expectEqual(suggestion.field, .username, "offered on the email")
@@ -1563,6 +1569,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
               ctx.log("after the pick: \(page)")
             }
             ctx.expect(filled?.truthy == true, "both boxes filled, and the page's state has both")
+            if mode == "decoy" {
+              let trap = try await ctx.js(browser, "document.getElementById('trap').value === ''")
+              ctx.expect(trap.truthy == true, "the box off the page gets nothing")
+            }
             try await UISuites().windowAtRest(ctx, "redraw \(mode) filled settled", in: w)
             ctx.capture(w, "passwords-redraw-\(mode)-filled")
           }

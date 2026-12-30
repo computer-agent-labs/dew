@@ -18,7 +18,7 @@
 and the form is drawn again at once. <code>?mode=enable</code>: the password box takes typing only once the email has
 text. <code>?mode=redraw</code>: the password box is a new element each time the email changes.
 <code>?mode=enable-late</code>: as enable, a moment after the email. <code>?mode=readonly</code>: the password box is
-read-only until it has focus.</p>
+read-only until it has focus. <code>?mode=decoy</code>: a second password box sits off the page.</p>
 <form id="login" action="javascript:void(0)"></form>
 <script>
 (function () {
@@ -53,6 +53,11 @@ read-only until it has focus.</p>
   });
   draw();
   if (mode === 'enable-late') password.disabled = true;
+  if (mode === 'decoy') {
+    var trap = document.createElement('input');
+    trap.id = 'trap'; trap.type = 'password'; trap.name = 'trap'; trap.style.cssText = 'position:absolute;left:-9999px';
+    form.append(trap);
+  }
   if (mode === 'readonly') {
     password.readOnly = true;
     password.addEventListener('focus', function () { password.readOnly = false; });

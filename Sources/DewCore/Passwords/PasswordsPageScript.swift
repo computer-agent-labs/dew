@@ -1058,7 +1058,8 @@ public enum PasswordsPageScript {
     }
     return boxes.length === 1 ? boxes[0] : null;
   }
-  // The one password box the username's form shows, usable or not; null with none or more than one.
+  // The one password box the username's form shows, usable or not; null with none or more than one. Beside others, one
+  // out of the person's reach (a decoy) doesn't count.
   function onlyPasswordFor(userEl, form) {
     if (!userEl) return null;
     var rawBoxes = form ? allFormControls(form) : ((userEl.getRootNode ? userEl.getRootNode() : document).querySelectorAll('input[type=password]'));
@@ -1068,6 +1069,11 @@ public enum PasswordsPageScript {
       if (b.tagName === 'INPUT' && isPass(b) && b.isConnected && formOf(b) === form && visible(b) && !isCodeLikePass(b)) {
         boxes[boxes.length] = b;
       }
+    }
+    if (boxes.length > 1) {
+      var near = [];
+      for (var ni = 0; ni < boxes.length; ni++) if (fields.inReach(boxes[ni])) near[near.length] = boxes[ni];
+      boxes = near;
     }
     return boxes.length === 1 ? boxes[0] : null;
   }
@@ -1540,6 +1546,8 @@ public enum PasswordsPageScript {
     late.timer = null;
     if (!lateFillHolds(late, null)) { dropLateFill(); return false; }
     var box = onlyPasswordFor(late.user, late.form), tried = null;
+    // A box nobody can see (a decoy left alone while the page draws the real one) never gets it.
+    if (box && !fields.inReach(box)) box = null;
     if (box && box.value !== '') { dropLateFill(); return false; }
     // Read-only until it has focus: tried until one focus event reaches the page (one behind another window or Touch ID's
     // sheet may get none).
@@ -1549,6 +1557,7 @@ public enum PasswordsPageScript {
         tried = box;
         late.focusTried = focusQuietly(box);
         box = lateFill === late ? onlyPasswordFor(late.user, late.form) : null;
+        if (box && !fields.inReach(box)) box = null;
       }
     }
     if (box && box.value === '' && isValidLoginPass(box) && lateFillHolds(late, tried)) {
@@ -1690,6 +1699,9 @@ public enum PasswordsPageScript {
       if (fillFocusRoot) addEvent(fillFocusRoot, 'focusout', onFillFocusOut, true);
     }
     var passBeforeWrite = pass && pass.isConnected ? pass : null;
+    // Every box the form has by now, shown or not.
+    var boxesBeforeWrite = agent || !passBeforeWrite ? [] : origPassForm ? allFormControls(origPassForm)
+      : (passBeforeWrite.getRootNode ? passBeforeWrite.getRootNode() : document).querySelectorAll('input');
     // The late fill is for what the page does once the username is in: a form whose password box already isn't the one
     // the list showed for (added or swapped while it was open) gets only the username.
     var lateFillFits = !!(!agent && meta && meta.role === 'username' && !meta.pairedPass &&
@@ -1709,7 +1721,11 @@ public enum PasswordsPageScript {
         var stand = null;
         if (passBeforeWrite && !passBeforeWrite.isConnected && (!meta || meta.pairedPass === passBeforeWrite)) {
           stand = pairedPasswordFor(user, origPassForm);
-          if (stand && (formOf(stand) !== origPassForm || stand === passBeforeWrite ||
+          // Not a box the form had all along, shown or not, that nobody can reach: a decoy isn't the form's box once the
+          // real one is gone. A new box may still be fading in, so whether it can be seen isn't asked.
+          var had = false;
+          for (var hi = 0; stand && !had && hi < boxesBeforeWrite.length; hi++) had = boxesBeforeWrite[hi] === stand;
+          if (stand && (formOf(stand) !== origPassForm || stand === passBeforeWrite || (had && !fields.inReach(stand)) ||
               (origPassType === 'current-password' && typeOf(stand) !== 'current-password'))) stand = null;
         } else if (!pass && meta && meta.role === 'username' && !meta.pairedPass && meta.laterPass &&
                    meta.laterPass.isConnected && formOf(meta.laterPass) === meta.form) {

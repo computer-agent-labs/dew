@@ -274,7 +274,7 @@ public enum AutofillPageScript {
   // "shipping" and whose street doesn't is one address.
   function analyze(el) { return analyzeList(D.formFields(el)); }
   // Every classified field of this frame's document (the card fields a fill can reach here, and this frame's report).
-  function analyzeDocument() { return analyzeList(D.classify(document)); }
+  function analyzeDocument() { return analyzeList(D.classify(document, true)); }
   function analyzeList(list) {
     var kinds = {}, login = false, fields = [], card = false, formats = new Map();
     list.forEach(function (f) {
