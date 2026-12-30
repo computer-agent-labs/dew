@@ -115,6 +115,20 @@ extension UISuites {
         ctx.expect(app.sidebar.tabDrag == nil, "called off, the press carries nothing into the sidebar")
       }
       shown(plan, player, "called off: it goes back")
+      // To the sidebar and back over the other card before the two have settled: that card steps back once they have.
+      let mainCard = try ctx.unwrap(Self.find(PageCard.self, in: root), "the main card")
+      try await slide(player, "to the sidebar and quickly back", [(sidebar, 200, 0.3), (-across, 200, 0.08)]) {
+        ctx.log("back over the card, still settling: \(root.pageSlide.settling)")
+        try await ctx.waitUntil("the two have settled", timeout: 3) { !root.pageSlide.active }
+        ctx.expect(CardStepBack.card(app) == .main, "the page is over the main card")
+        ctx.expect(await ctx.poll(timeout: 1) { mainCard.layer?.opacity == Float(CardStepBack.opacity) }, "the main card steps back",
+                   "opacity \(mainCard.layer?.opacity ?? -1)")
+      }
+      shown(player, plan, "let go there: the pages traded places")
+      ctx.expect(mainCard.layer?.opacity == 1, "the main card is whole again")
+      app.undo()
+      await ctx.sleep(0.5)
+      shown(plan, player, "one Undo puts them back after the sidebar")
       ctx.expect(panel.width == width, "the divider never moved", "\(width) → \(panel.width)")
       if let film { ctx.log("film: \(try await film.finish()) frames") }
 

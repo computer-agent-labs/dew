@@ -100,6 +100,8 @@ final class PageSlide: NSView {
   var onFit: ((_ card: Place) -> Void)?
   /// All at rest: the pages trade places for real (`traded`), or nothing does. The copies go when it returns.
   var onRest: ((_ traded: Bool) -> Void)?
+  /// After that, the copies gone: nothing slides any more (`active`).
+  var onEnd: (() -> Void)?
 
   private var cards: [Place: Card] = [:]
   private var copies: [Place: Copy] = [:]
@@ -348,6 +350,7 @@ final class PageSlide: NSView {
     (active, settling, unfit) = (false, false, nil)
     isHidden = true
     CATransaction.commit()
+    onEnd?()
   }
 
   override func viewWillMove(toWindow newWindow: NSWindow?) {

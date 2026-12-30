@@ -346,11 +346,13 @@ final class PageMoveSnapshot {
     if focusBack { workspace.liveState.focusedOn = before.focusedOn }
     if panelBack, let panel = before.panel { actions.fx.restoreRightPanel(panel) }
     // The pairs as they were: the main page shown, its pair changed back, brings its side page (`followPair`), unless the
-    // undo put the right panel back as it was or the panel changed since (a split screen closed stays closed); a side
-    // page put back beside a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair
-    // does; and a main page shown with no pair keeps no panel to go back to (`beforePair`).
+    // undo put the right panel back as it was, the panel changed since (a split screen closed stays closed), or it was
+    // closed over this same page before the move; a side page put back beside a main page it isn't paired with (another
+    // page picked since) lets go of it, as leaving a pair does; and a main page shown with no pair keeps no panel to go
+    // back to (`beforePair`).
     if let main = workspace.primaryTab, mainsBack.contains(main.id) {
-      if !panelBack, panelUntouched {
+      let wasClosed = before.primary === main && before.panel?.showing == false
+      if !panelBack, panelUntouched, !wasClosed {
         actions.followPair(from: nil, to: main, in: workspace)
       } else if workspace.secondaryTab == nil, let side = workspace.attachedSide(of: main) {
         // Side empty: its pair's page goes back in, the panel left as it is.

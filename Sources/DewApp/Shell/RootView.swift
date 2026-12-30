@@ -210,6 +210,11 @@ final class RootView: NSView {
     pageSlide.onResize = { [weak self] card, size, motion in self?.resizeSlidCard(card, to: size, motion: motion) }
     pageSlide.onFit = { [weak self] card in (card == .main ? self?.mainCard : self?.sideCard)?.fitHeldPage() }
     pageSlide.onRest = { [weak self] traded in self?.endPageSlide(traded: traded) }
+    // No card steps back while the two settle: one the page came over meanwhile (from the sidebar and back) does now.
+    pageSlide.onEnd = { [weak self] in
+      guard let self else { return }
+      self.stepBack(CardStepBack.card(self.app))
+    }
     shell.addSubview(topBar)
     // Over the top bar: a slid page's row goes with its card.
     shell.addSubview(pageSlide)

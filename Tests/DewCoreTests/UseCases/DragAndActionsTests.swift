@@ -2587,6 +2587,25 @@ final class BrowserActionsTests: XCTestCase {
       XCTAssertTrue(s.displayInSideView && ws.secondaryTab === s, "on a page: \(onPage)")
       XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView), "on a page: \(onPage)")
     }
+    // Attached to the main page shown, the closed panel last on another view: the pair is back, and it stays closed.
+    actions.attach(s, to: a)
+    for onPage in [false, true] {
+      let closed = RightPanelShown(showing: false, view: .home)
+      effects.restoreRightPanel(closed)
+      let drag = TabDragSession(draggingTab: s)
+      if onPage {
+        _ = TabDropResolver.dropOnPage(b, session: drag, actions: actions)
+      } else {
+        drag.updateVertical(over: b, fractionY: 0.8)
+        drag.updateHorizontal(fractionX: 0.1)
+        TabDropResolver.dropOnList(drag, actions: actions)
+      }
+      XCTAssertFalse(s.displayInSideView, "attached, on a page: \(onPage)")
+      XCTAssertEqual(effects.panel, closed, "attached, on a page: \(onPage)")
+      effects.performUndo()
+      XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === s && ws.attachedSide(of: a) === s, "attached, on a page: \(onPage)")
+      XCTAssertEqual(effects.panel, closed, "attached, on a page: \(onPage)")
+    }
   }
 
   /// Lifting paired Side half P while fresh active New Page N is selected ([P, N]) and dropping level
