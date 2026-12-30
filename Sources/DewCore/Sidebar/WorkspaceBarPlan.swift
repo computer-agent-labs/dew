@@ -1,10 +1,11 @@
 import Foundation
 
-/// What the sidebar's bottom bar shows between its two corners: the current workspace with those around it
-/// (`WorkspaceRing.around`), then the person's own buttons, everything one even step apart from corner to corner, but two
-/// workspaces alone, which stand together in the middle (`lefts`). As the sidebar narrows the workspaces leave one at a
-/// time, before the icons get close (`roomyStep`), the farthest from the current one first and never the current one; then
-/// the person's buttons fold into the "…", the last first, only when the icons would touch (`leastStep`).
+/// What the sidebar's bottom bar shows between its two corners: every workspace in the person's order while they all fit,
+/// else the current one with those around it (`WorkspaceRing.bar`), then the person's own buttons, everything one even step
+/// apart from corner to corner, but two workspaces alone, which stand together in the middle (`lefts`). As the sidebar
+/// narrows the workspaces leave one at a time, before the icons get close (`roomyStep`), the farthest from the current one
+/// first and never the current one; then the person's buttons fold into the "…", the last first, only when the icons would
+/// touch (`leastStep`).
 public struct WorkspaceBarPlan: Equatable, Sendable {
   /// From one icon's middle to the next, at least, while a workspace beside the current one shows: half a 28 pt tile clear
   /// between two. Five fit at the default sidebar width, the current one and one more at the narrowest.
@@ -13,7 +14,7 @@ public struct WorkspaceBarPlan: Equatable, Sendable {
   /// icons beside it.
   public static let leastStep: CGFloat = 30
 
-  /// The workspaces shown, by how many steps from the current one, left to right.
+  /// The workspaces shown, each as its steps from the current one, left to right.
   public var workspaces: [Int]
   /// How many of the person's buttons show, from the first.
   public var own: Int
@@ -24,7 +25,8 @@ public struct WorkspaceBarPlan: Equatable, Sendable {
   public var count: Int { workspaces.count + own + (folds ? 1 : 0) }
 
   /// - Parameters:
-  ///   - offsets: the workspaces around the current one (0 is the current).
+  ///   - offsets: the workspaces around the current one (0 is the current), in the order they stand in while all of them
+  ///     fit. Once one leaves, the rest stand by their steps: the one before the current on its left, the next on its right.
   ///   - width: from the left corner's outer edge to the right one's, each `corner` wide.
   public init(offsets: [Int], own: Int, width: CGFloat, corner: CGFloat) {
     let roomy = Self.places(width: width, corner: corner, step: Self.roomyStep)
@@ -35,7 +37,7 @@ public struct WorkspaceBarPlan: Equatable, Sendable {
           let far = shown.filter({ $0 != 0 }).max(by: { (abs($0), $0 < 0 ? 1 : 0) < (abs($1), $1 < 0 ? 1 : 0) }) {
       shown.removeAll { $0 == far }
     }
-    workspaces = shown
+    workspaces = shown.count == offsets.count ? offsets : shown
     folds = shown.count + own > places
     self.own = folds ? max(0, places - shown.count - 1) : own
   }

@@ -1009,8 +1009,9 @@ final class PreviewWindow: NSView {
 
   /// The workspace row's foot of the sidebar (`sidebarFoot`, as `Sidebar.layoutBottomRow`'s): the picker's box (closed, 18 pt
   /// tall, the muted ink at 50 %) in the bottom-left corner, "+" (15 pt, as faint) in the bottom-right one, 8 pt above the
-  /// window's foot, across the page column; between them the workspaces around the current one (`WorkspaceRing`: up to two
-  /// each way, round and round), it on its lit cell and the others at 55 %, placed as the sidebar's (`WorkspaceBarPlan.lefts`).
+  /// window's foot, across the page column; between them the workspaces in their order, or with more than five those around
+  /// the current one (`WorkspaceRing.bar`: two each way, round and round), it on its lit cell and the others at 55 %, placed
+  /// as the sidebar's (`WorkspaceBarPlan.lefts`).
   private func sidebarFoot(_ d: PreviewDraw, _ t: PreviewTheme) {
     let cell = SidebarCornerButton.cell
     let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
@@ -1021,12 +1022,9 @@ final class PreviewWindow: NSView {
     let plus = d.group("foot.plus", in: g, frame: CGRect(x: frame.width - cell, y: 0, width: cell, height: cell), opacity: 0.5)
     d.ink("foot.plus.glyph", d.symbol("plus", size: SidebarCreateButton.plusSize, weight: .medium, color: t.muted), in: plus, center: CGPoint(x: cell / 2, y: cell / 2))
     let all = spec.workspaces
-    var around = all.isEmpty ? [] : [0]
-    for k in 1...WorkspaceRing.reach {
-      if k < all.count, !around.contains(k) { around.append(k) }
-      if all.count > 2, k < all.count, !around.contains(all.count - k) { around.insert(all.count - k, at: 0) }
-    }
-    for (i, x) in zip(around, WorkspaceBarPlan.lefts(workspaces: around.count, width: frame.width, corner: cell)) {
+    let reach = WorkspaceRing.reach
+    let bar = all.count <= 2 * reach + 1 ? Array(all.indices) : (-reach...reach).map { ($0 + all.count) % all.count }
+    for (i, x) in zip(bar, WorkspaceBarPlan.lefts(workspaces: bar.count, width: frame.width, corner: cell)) {
       let g = d.group("foot.ws.\(i)", in: g, frame: CGRect(x: x.rounded(), y: 0, width: cell, height: cell), opacity: i == 0 ? 1 : 0.55)
       let tile = WorkspaceRowSlots.cell
       if i == 0 {

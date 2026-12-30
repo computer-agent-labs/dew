@@ -5,13 +5,12 @@ import AppKit
 import DewCore
 
 /// Settings › Advanced › Experimental › "Classic sidebar" off (`WorkspaceRowController`): no workspace
-/// column; the workspaces are in a picker the box at the bottom left opens above itself, and the bottom bar shows the
-/// ones around the current one. The title only names the workspace, but opens the row under itself while that box is
-/// hidden (`workspaceTitleOpensRow`). A click on a tile
-/// goes there; the title's ⋯ edits the workspace without the row ever opening, and lists its extensions as tiles; ⌘ held
-/// opens it (a
-/// hidden sidebar slides in first) and a ⌘-click is no hold; a page dragged onto the box opens it and drops on a
-/// workspace; two fingers sideways on the sidebar switch one workspace over, round and round (`WorkspaceRing`).
+/// column; the workspaces are in a picker the box at the bottom left opens above itself, and the bottom bar shows
+/// them, or those around the current one when they don't all fit. The title only names the workspace, but opens the
+/// row under itself while that box is hidden (`workspaceTitleOpensRow`). A click on a tile goes there; the title's ⋯
+/// edits the workspace without the row ever opening, and lists its extensions as tiles; ⌘ held opens it (a hidden
+/// sidebar slides in first) and a ⌘-click is no hold; a page dragged onto the box opens it and drops on a workspace;
+/// two fingers sideways on the sidebar switch one workspace over, round and round (`WorkspaceRing`).
 extension UISuites {
   func addWorkspaceRowTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
@@ -2001,8 +2000,9 @@ extension UISuites {
                       "the bar's workspaces still take dropped pages after the setting is reapplied")
     }
 
-    // The bottom bar: the current workspace in the middle and those a swipe or ⌘↑ / ⌘↓ goes to around it.
-    s.test("workspace row: the bottom bar keeps the current workspace in the middle; a click goes to one, a page dropped on one moves there, a workspace dragged over one isn't reordered; narrow, they leave one at a time; the box opens the picker above itself, whose last line opens the Workspaces sheet",
+    // The bottom bar: every workspace in its place while they fit, else the current one in the middle and those a swipe or
+    // ⌘↑ / ⌘↓ goes to around it.
+    s.test("workspace row: the bottom bar keeps every icon in its place while all of them fit, else the current workspace in the middle; a click goes to one, a page dropped on one moves there, a workspace dragged over one isn't reordered; narrow, they leave one at a time; the box opens the picker above itself, whose last line opens the Workspaces sheet",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -2015,12 +2015,44 @@ extension UISuites {
         if let start, app.library.workspaces.contains(start) { app.actions.goToWorkspace(start, userInitiated: false) }
       }
       app.layout.leftPanelWidth = 315
+      /// The bar's workspaces left to right, as drawn.
+      @MainActor func bar() -> [UUID] {
+        E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w)
+          .compactMap { id in E2EViewFrames.frame(id, in: w).map { (id, $0.minX) } }.sorted { $0.1 < $1.1 }
+          .compactMap { UUID(uuidString: $0.0.replacingOccurrences(of: "sidebar.bottomWorkspace.tile.", with: "")) }
+      }
       var made: [E2ETree] = []
       for i in 1...6 {
         made.append(try await ctx.workspace(d, "Bar \(i)", tree: i == 3 ? [("dragme", []), ("stay", [])] : [("p\(i)", [])]))
+        let list = WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace)
+        // Three to five, all of them in the bar: a click lights its icon and moves none.
+        if (3...5).contains(list.count) {
+          let order = list.map(\.id)
+          try await ctx.waitUntil("\(list.count) in their order", timeout: 4) { bar() == order }
+          try await self.sidebarAtRest(ctx, "\(list.count) workspaces in the bar", in: w)
+          let places = order.map { E2EViewFrames.frame("sidebar.bottomWorkspace.\($0.uuidString)", in: w) }
+          for (n, target) in list.enumerated() {
+            let at = try ctx.unwrap(places[n], target.displayTitle)
+            await E2EInput.click(at: NSPoint(x: at.midX, y: at.midY), in: w)
+            try await ctx.waitUntil("on \(target.displayTitle)", timeout: 4) { app.currentWorkspace === target }
+            try await self.sidebarAtRest(ctx, "on \(target.displayTitle)", in: w)
+            ctx.expectEqual(order.map { E2EViewFrames.frame("sidebar.bottomWorkspace.\($0.uuidString)", in: w) }, places, "no icon moved")
+            if n == 0 || n == list.count - 1 {
+              try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-still-\(list.count)-on-\(n + 1)")
+            }
+          }
+          // Too narrow for five, on the last: the first two come after it, and are back in their places with the room.
+          if list.count == 5 {
+            app.layout.leftPanelWidth = 290
+            try await ctx.waitUntil("the first after the last", timeout: 4) { bar() == [order[3], order[4], order[0], order[1]] }
+            try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-still-5-narrower")
+            app.layout.leftPanelWidth = 315
+            try await ctx.waitUntil("in their order again", timeout: 4) { bar() == order }
+          }
+        }
         // With one more than it began with (two, on a fresh profile: side by side in the middle), each stands at its place.
         guard i == 1 else { continue }
-        let around = WorkspaceRing.around(app.currentWorkspace, in: app.library).sorted { $0.key < $1.key }.map(\.value.id.uuidString)
+        let around = WorkspaceRing.bar(app.currentWorkspace, in: app.library).map(\.workspace.id.uuidString)
         for width in [252, LayoutState.minLeftPanelWidth, 315] where around.count <= 2 || width == 315 {
           app.layout.leftPanelWidth = width
           try await ctx.waitUntil("\(around.count) at their places at \(Int(width))", timeout: 4) {
@@ -2034,12 +2066,6 @@ extension UISuites {
         }
       }
       let ws = try made.map { tree in try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "a made workspace") }
-      /// The bar's workspaces left to right, as drawn.
-      @MainActor func bar() -> [UUID] {
-        E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w)
-          .compactMap { id in E2EViewFrames.frame(id, in: w).map { (id, $0.minX) } }.sorted { $0.1 < $1.1 }
-          .compactMap { UUID(uuidString: $0.0.replacingOccurrences(of: "sidebar.bottomWorkspace.tile.", with: "")) }
-      }
       @MainActor func frame(_ ws: Workspace) throws -> CGRect {
         try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(ws.id.uuidString)", in: w), ws.displayTitle)
       }

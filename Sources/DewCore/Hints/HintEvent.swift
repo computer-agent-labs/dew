@@ -221,7 +221,7 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case clearButton
   /// The All workspaces button (the sheet "See every workspace" is about).
   case allWorkspacesButton
-  /// The sidebar's bottom bar, corner to corner: the picker's box, the workspaces around the current one and the "+".
+  /// The sidebar's bottom bar, corner to corner: the picker's box, the workspaces and the "+".
   case workspaceBar
   /// The workspace's name in a strip across the window: a click opens the picker from it. The walkthrough's only.
   case workspaceName

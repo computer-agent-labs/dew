@@ -265,8 +265,9 @@ final class Sidebar: NSView {
   /// on; shown while there's a workspace.
   private var cornerAllWorkspaces: AllWorkspacesButton?
   private var cornerCreate: SidebarCreateButton?
-  /// Between the two corners, left to right: the current workspace in the middle and up to two each way, where a swipe or
-  /// ⌘↑ / ⌘↓ goes (`WorkspaceRing.around`), each its own button (`SidebarBottomWorkspaceButton`).
+  /// Between the two corners, left to right: every workspace in the person's order while they all fit, else the current one
+  /// in the middle and up to two each way, where a swipe or ⌘↑ / ⌘↓ goes (`WorkspaceRing.bar`), each its own button
+  /// (`SidebarBottomWorkspaceButton`).
   private var bottomWorkspaces: [SidebarBottomWorkspaceButton] = []
   private var bottomObservation: StateObservation?
   /// The bottom row as the person set it (`ButtonLayout.Place.sidebarBottom`): which corners show, and the person's own
@@ -1165,7 +1166,7 @@ final class Sidebar: NSView {
   }
 
   private func readBottomWorkspaces() -> [BottomWorkspace] {
-    WorkspaceRing.around(app.currentWorkspace, in: app.library).sorted { $0.key < $1.key }.map { offset, ws in
+    WorkspaceRing.bar(app.currentWorkspace, in: app.library).map { offset, ws in
       BottomWorkspace(id: ws.id, offset: offset, title: ws.displayTitle, badge: ws.showBadge, needsYou: ws.agentsNeedYou,
                       working: ws.isAgents && !ws.isGrayedOut)
     }
@@ -1175,7 +1176,7 @@ final class Sidebar: NSView {
   private func syncBottomWorkspaces() {
     var old = Dictionary(bottomWorkspaces.map { ($0.workspace.id, $0) }, uniquingKeysWith: { first, _ in first })
     var next: [SidebarBottomWorkspaceButton] = []
-    for (offset, workspace) in WorkspaceRing.around(app.currentWorkspace, in: app.library).sorted(by: { $0.key < $1.key }) {
+    for (offset, workspace) in WorkspaceRing.bar(app.currentWorkspace, in: app.library) {
       let button = old.removeValue(forKey: workspace.id) ?? {
         let made = SidebarBottomWorkspaceButton(app: app, workspace: workspace)
         made.isHidden = true
@@ -1250,10 +1251,8 @@ final class Sidebar: NSView {
     // The spaces give up their room before anything goes.
     if !WorkspaceBarPlan.spacesFit(offsets: offsets, own: own.count, width: width, corner: side) { own.removeAll { $0.view == nil } }
     let plan = WorkspaceBarPlan(offsets: offsets, own: own.count, width: width, corner: side)
-    var views: [NSView?] = []
-    for button in bottomWorkspaces {
-      if plan.workspaces.contains(button.offset) { views.append(button) } else { button.isHidden = true }
-    }
+    for button in bottomWorkspaces where !plan.workspaces.contains(button.offset) { button.isHidden = true }
+    var views: [NSView?] = plan.workspaces.compactMap { offset in bottomWorkspaces.first { $0.offset == offset } }
     views += own.prefix(plan.own).map(\.view)
     let folded = own.dropFirst(plan.own)
     for entry in folded { entry.view?.isHidden = true }
@@ -1272,8 +1271,13 @@ final class Sidebar: NSView {
       let was = view.isHidden
       view.isHidden = false
       // Where a step goes, quieter than where the person is.
-      if let button = view as? SidebarBottomWorkspaceButton { button.alphaValue = button.offset == 0 ? 1 : 0.55 }
-      LayerMotion.set(view, frame: CGRect(x: (left + x).rounded(), y: y, width: side, height: side), animation: was ? nil : motion)
+      let place = CGRect(x: (left + x).rounded(), y: y, width: side, height: side)
+      if let button = view as? SidebarBottomWorkspaceButton {
+        button.alphaValue = button.offset == 0 ? 1 : 0.55
+        // Moved from under a still pointer; one that stays put keeps its hover through a switch.
+        if button.frame.minX != place.minX { button.resetHover() }
+      }
+      LayerMotion.set(view, frame: place, animation: was ? nil : motion)
     }
   }
 

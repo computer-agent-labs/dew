@@ -2,10 +2,10 @@ import AppKit
 import DewCore
 
 /// A workspace in the sidebar's bottom bar with the workspace row on, between the picker's button and the "+": the current
-/// one, or one a step or two from it (`WorkspaceRing.around`). The row's tile at the row's size (`WorkspaceRowTile` drawn as
+/// one, or one a step or two from it (`WorkspaceRing.bar`). The row's tile at the row's size (`WorkspaceRowTile` drawn as
 /// `WorkspaceRowIcon`, 28 pt), centered in a cell the corner buttons' size (`SidebarCornerButton.cell`) so the bar keeps one
 /// line. A click goes to it, a page dropped on it moves there (its frame is `SidebarDropFrames.bottomBarWorkspaces`), it has
-/// the tiles' menu, its name and keys in a tooltip above; it isn't dragged (its place follows the current workspace).
+/// the tiles' menu, its name and keys in a tooltip above; it isn't dragged (the picker's tiles are, to reorder them).
 /// Pressed as a tile in the row is.
 ///
 /// Agent hub's line at the end of the picker (`WorkspacePickerFooter`) is one too, drawn as the list's lines (`line`).
@@ -13,8 +13,8 @@ import DewCore
 final class SidebarBottomWorkspaceButton: NSView {
   let workspace: Workspace
   private let app: AppState
-  /// Steps from the current workspace (0: it is), left to right.
-  var offset = 0 { didSet { if offset != oldValue { resetHover() } } }
+  /// Steps from the current workspace (0: it is).
+  var offset = 0
   /// The tile's own box (`sidebar.bottomWorkspace.tile.<id>`): the row's 28 pt cell.
   private let tileBox = NSView()
   private let tile: WorkspaceRowTile
@@ -69,7 +69,7 @@ final class SidebarBottomWorkspaceButton: NSView {
     unregister()
   }
 
-  /// No exit comes when the sidebar slides away from under a still pointer.
+  /// No exit comes when the sidebar slides away from under a still pointer, or the button moves along the bar.
   func resetHover() { tile.bottomBarHovered = false }
 
   /// Nor when the picker closes under it.

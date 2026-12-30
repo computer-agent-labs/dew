@@ -41,4 +41,14 @@ public enum WorkspaceRing {
     }
     return out
   }
+
+  /// Those of `around`, left to right as the bottom bar shows them with room for all: every workspace there is, in the
+  /// person's order, so a switch moves no icon; with more than the bar can show, by their steps from the current one.
+  /// (Too narrow for all of them, `WorkspaceBarPlan` goes by the steps too.)
+  public static func bar(_ current: Workspace?, in library: BrowserLibrary) -> [(offset: Int, workspace: Workspace)] {
+    let steps = around(current, in: library).sorted { $0.key < $1.key }.map { (offset: $0.key, workspace: $0.value) }
+    let ring = workspaces(in: library, showing: current)
+    guard steps.count == ring.count else { return steps }
+    return ring.compactMap { ws in steps.first { $0.workspace === ws } }
+  }
 }

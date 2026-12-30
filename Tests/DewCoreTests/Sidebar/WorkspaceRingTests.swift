@@ -11,21 +11,50 @@ final class WorkspaceRingTests: XCTestCase {
 
   private func make(_ titles: String) -> [Workspace] { titles.map { Fixture.workspace(String($0), in: library) } }
 
-  /// The bar as text, left to right, the current workspace in brackets.
-  private func bar(_ current: Workspace) -> String {
+  /// The steps from the current workspace as text, one before it on its left, the current one in brackets.
+  private func steps(_ current: Workspace) -> String {
     library.currentWorkspace = current
     return WorkspaceRing.around(current, in: library).sorted { $0.key < $1.key }
       .map { $0.key == 0 ? "[\($0.value.title ?? "")]" : $0.value.title ?? "" }.joined()
   }
 
-  func testTheCurrentWorkspaceIsInTheMiddleAndNoneShowsTwice() {
+  /// The bar as text, left to right, `width` wide with `own` of the person's buttons, the current workspace in brackets.
+  private func bar(_ current: Workspace, _ width: CGFloat, own: Int = 0) -> String {
+    library.currentWorkspace = current
+    let bar = WorkspaceRing.bar(current, in: library)
+    return WorkspaceBarPlan(offsets: bar.map(\.offset), own: own, width: width, corner: 35).workspaces.map { offset in
+      let title = bar.first { $0.offset == offset }?.workspace.title ?? ""
+      return offset == 0 ? "[\(title)]" : title
+    }.joined()
+  }
+
+  /// While they all fit a switch moves no icon. With one that doesn't (too many, too narrow, or the person's own buttons in
+  /// the way) the current one is among its neighbors, the last before the first.
+  func testTheBarKeepsThePersonsOrderWhileEveryWorkspaceFits() {
+    for (titles, width, own, bars) in [("AB", 299, 0, ["[A]B", "A[B]"]), ("ABC", 299, 0, ["[A]BC", "A[B]C", "AB[C]"]),
+                                       ("ABCD", 299, 0, ["[A]BCD", "A[B]CD", "AB[C]D", "ABC[D]"]),
+                                       ("ABCDE", 287, 0, ["[A]BCDE", "A[B]CDE", "AB[C]DE", "ABC[D]E", "ABCD[E]"]),
+                                       ("ABCDE", 286, 0, ["E[A]BC", "A[B]CD", "B[C]DE", "C[D]EA", "D[E]AB"]),
+                                       ("ABC", 203, 0, ["[A]BC", "A[B]C", "AB[C]"]), ("ABC", 202, 0, ["[A]B", "[B]C", "[C]A"]),
+                                       ("ABCD", 299, 1, ["[A]BCD", "ABC[D]"]), ("ABCD", 299, 2, ["D[A]B", "C[D]A"]),
+                                       ("ABCDEF", 334, 0, ["EF[A]BC", "BC[D]EF", "DE[F]AB"])] as [(String, CGFloat, Int, [String])] {
+      library = Fixture.library()
+      let made = make(titles)
+      for expected in bars {
+        let current = made.first { expected.contains("[\($0.title ?? "")]") }!
+        XCTAssertEqual(bar(current, width, own: own), expected, "\(titles) at \(width) with \(own)")
+      }
+    }
+  }
+
+  func testAStepGoesRoundAndNoWorkspaceIsTwoStepsAtOnce() {
     for (titles, bars) in [("A", ["[A]"]), ("AB", ["[A]B", "A[B]"]), ("ABC", ["C[A]B", "A[B]C", "B[C]A"]),
                            ("ABCD", ["D[A]BC", "A[B]CD", "B[C]DA", "C[D]AB"]), ("ABCDEFG", ["FG[A]BC", "BC[D]EF", "EF[G]AB"])] {
       library = Fixture.library()
       let made = make(titles)
       for expected in bars {
         let current = made.first { expected.contains("[\($0.title ?? "")]") }!
-        XCTAssertEqual(bar(current), expected, titles)
+        XCTAssertEqual(steps(current), expected, titles)
       }
     }
   }
@@ -34,10 +63,11 @@ final class WorkspaceRingTests: XCTestCase {
   func testAgentHubJoinsOnlyWhileItsInFront() {
     let made = make("ABC")
     let hub = Fixture.workspace("H", in: library, id: Workspace.agentsWorkspaceId)
-    XCTAssertEqual(bar(made[2]), "B[C]A")
+    XCTAssertEqual(steps(made[2]), "B[C]A")
     made[0].liveState.lastAccessed = Date(timeIntervalSinceNow: -60)
     made[1].liveState.lastAccessed = Date(timeIntervalSinceNow: -5)
-    XCTAssertEqual(bar(hub), "B[H]CA")
+    XCTAssertEqual(steps(hub), "B[H]CA")
+    XCTAssertEqual(bar(hub, 299), "AB[H]C")
   }
 
   /// Each window's bar leaves out what the others show, whichever is active.
