@@ -10255,9 +10255,10 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
 // What both Picture in Picture scripts start with: the document's videos (shadow roots too), and whether the page blocks
 // one (its own mark, or its permissions policy). A script is a function of `float` and `takesBlocked`: with no `float`
 // (evaluated) it floats a video the page allows, and answers 'blocked' for one it doesn't when `takesBlocked`; Dew's
-// helper then runs it again with `float`, a function of the engine's that goes past the block (`floatBlockedVideoWith:`).
+// helper then runs it again with `float`, a function of the engine's that goes past the block (`floatVideoIn:with:`).
+// `embedded`: a frame's video is heard (`embeddedFrameHeard:`), so it answers 'embedded' unless one of its own is.
 #define DEW_PIP_SCRIPT_START \
-      "(async (float, takesBlocked) => {" \
+      "(async (float, takesBlocked, embedded) => {" \
        "  const all = [];" \
        "  const collect = (root) => { root.querySelectorAll('video').forEach(v => all.push(v));" \
        "    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };" \
@@ -10276,29 +10277,36 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
   // `disablePictureInPicture` (a muted hero loop marked so never beats a paused main video), playing before paused, then
   // the largest. A video the page blocks goes too with Chromium patch 0118: it's the person's own command. The page's own
   // requestPictureInPicture() needs transient user activation, hence CDP Runtime.evaluate with userGesture:true.
+  // A player in a frame (another site's, embedded) goes too: before the page's own when only the frame's is heard, else
+  // when the page has none (`embeddedFrameHeard:`).
   static NSString* const kScript =
       @DEW_PIP_SCRIPT_START
        "  if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return 'exited'; }"
        "  try { const w = window.documentPictureInPicture && documentPictureInPicture.window;"
        "    if (w) { w.close(); return 'exited-document'; } } catch (e) {}"
        "  const vids = all.filter(v => v.readyState > 0 && (takesBlocked || !blocked(v)));"
-       "  if (!vids.length) return 'no-video';"
+       "  if (!vids.length) return embedded ? 'embedded' : 'no-video';"
        "  const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };"
        "  const heard = v => !v.paused && !v.muted && v.volume > 0 ? 1 : 0;"
        "  const plain = v => v.disablePictureInPicture ? 0 : 1;"
        "  vids.sort((a, b) => heard(b) - heard(a) || plain(b) - plain(a) || (b.paused ? 0 : 1) - (a.paused ? 0 : 1)"
        "    || area(b) - area(a));"
+       "  if (embedded && !heard(vids[0])) return 'embedded';"
        "  if (document.fullscreenElement) { await document.exitFullscreen(); await new Promise(r => setTimeout(r, 500)); }"
        "  return await enter(vids[0]);"
        "})";
+  if (self.isInPictureInPicture) {
+    [self exitPictureInPicture];  // whichever frame has it, or the Document Picture-in-Picture window
+    return;
+  }
   [self runPictureInPictureScript:kScript named:"togglePictureInPicture" completion:nil];
 }
 
 - (void)enterPictureInPictureAutomaticallyWithCompletion:(void (^)(BOOL entered))completion {
-  // Automatic Picture in Picture, the page left playing: only the video heard now in the page's own document (playing,
-  // not muted, volume above 0), drawn at least 100 x 100, the largest of them; one the page blocks too with Chromium
-  // patch 0118, as for the toggle; never in the page's full screen, never over Picture in Picture the page has already.
-  // It only opens one.
+  // Automatic Picture in Picture, the page left playing: only the video heard now (in the page's own document, or else
+  // in a frame, `embeddedFrameHeard:`; playing, not muted, volume above 0), drawn at least 100 x 100, the largest of
+  // them; one the page blocks too with Chromium patch 0118, as for the toggle; never in the page's full screen, never
+  // over Picture in Picture the page has already. It only opens one.
   static NSString* const kScript =
       @DEW_PIP_SCRIPT_START
        "  if (document.pictureInPictureElement || document.fullscreenElement) return 'none';"
@@ -10306,7 +10314,7 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
        "  const area = v => { const r = v.getBoundingClientRect(); return r.width >= 100 && r.height >= 100 ? r.width * r.height : 0; };"
        "  const vids = all.filter(v => v.readyState > 0 && !v.paused && !v.ended && !v.muted && v.volume > 0"
        "    && (takesBlocked || !blocked(v)) && area(v) > 0);"
-       "  if (!vids.length) return 'none';"
+       "  if (!vids.length) return embedded ? 'embedded' : 'none';"
        "  vids.sort((a, b) => area(b) - area(a));"
        "  return await enter(vids[0]);"
        "})";
@@ -10314,7 +10322,39 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
     completion(NO);
     return;
   }
+  if (self.isInPictureInPicture) {
+    completion(NO);
+    return;
+  }
   [self runPictureInPictureScript:kScript named:"enterPictureInPictureAutomatically" completion:completion];
+}
+
+// A frame that plays a video the page's own document can't reach: a player embedded from another site (YouTube's in an
+// article). `heard`: only one that's heard, which goes when no video of the page's own is (a muted loop of its own never
+// beats it); the page's script judges that, as what the page reported can be a moment old. Without: any, for a page with no
+// video of its own (a muted ad never beats a paused one).
+// The media session's frame first, as the player card's pause acts on it. Null for none, and in an engine without Chromium
+// patch 0118, whose way in needs no gesture in that frame.
+- (CefRefPtr<CefFrame>)embeddedFrameHeard:(BOOL)heard {
+  CefRefPtr<CefFrame> main = _cefBrowser && !_discarded ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !FloatsBlockedVideos()) {
+    return nullptr;
+  }
+  const std::string mainId = main->GetIdentifier().ToString();
+  int best = 0;
+  CefRefPtr<CefFrame> chosen;
+  for (const auto& it : _mediaFrames) {
+    if (!it.second[1] || it.first == mainId || (heard && !it.second[0])) {
+      continue;
+    }
+    const int rank = 1 + (it.second[0] ? 2 : 0) + (it.first == _mediaSessionFrame ? 1 : 0);
+    CefRefPtr<CefFrame> frame = rank > best ? _cefBrowser->GetFrameByIdentifier(it.first) : nullptr;
+    if (frame && frame->IsValid()) {
+      best = rank;
+      chosen = frame;
+    }
+  }
+  return chosen;
 }
 
 // Runs one of the scripts above in the page's main frame; `completion`: whether a video floats now.
@@ -10322,7 +10362,8 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
   // A private page's answer stays out of the log (`IsOffTheRecord`): its error text is the page's own.
   const bool offTheRecord = IsOffTheRecord(self, _cefBrowser);
   const std::string label = name;
-  NSString* call = [NSString stringWithFormat:@"%@(null, %s)", script, FloatsBlockedVideos() ? "true" : "false"];
+  NSString* call = [NSString stringWithFormat:@"%@(null, %s, %s)", script, FloatsBlockedVideos() ? "true" : "false",
+                                              [self embeddedFrameHeard:YES] ? "true" : "false"];
   __weak DewBrowser* weakSelf = self;
   [self evaluateJavaScript:call
                userGesture:YES
@@ -10333,8 +10374,14 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
                     Log("%s -> %s %s", label.c_str(), json.UTF8String ?: "", error.UTF8String ?: "");
                   }
                   DewBrowser* s = weakSelf;
-                  if (s && [json isEqualToString:@"\"blocked\""]) {
-                    [s floatBlockedVideoWith:script completion:completion];
+                  CefRefPtr<CefFrame> embedded;
+                  if (s && ([json isEqualToString:@"\"embedded\""] || [json isEqualToString:@"\"no-video\""])) {
+                    embedded = [s embeddedFrameHeard:[json isEqualToString:@"\"embedded\""]];
+                  }
+                  if (embedded) {
+                    [s floatVideoIn:embedded with:script completion:completion];
+                  } else if (s && [json isEqualToString:@"\"blocked\""]) {
+                    [s floatVideoIn:s->_cefBrowser ? s->_cefBrowser->GetMainFrame() : nullptr with:script completion:completion];
                   } else if (completion) {
                     const BOOL entered = [json isEqualToString:@"\"entered\""];
                     dispatch_async(dispatch_get_main_queue(), ^{ completion(entered); });
@@ -10342,10 +10389,10 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
                 }];
 }
 
-// The video `script` picks floats though its page blocks it: the helper runs the script with the engine's own way in.
-- (void)floatBlockedVideoWith:(NSString*)script completion:(void (^)(BOOL entered))completion {
-  CefRefPtr<CefFrame> main = _cefBrowser && !_discarded ? _cefBrowser->GetMainFrame() : nullptr;
-  if (!main || !main->IsValid() || !AllowVideoFloat(main)) {
+// The video `script` picks in `frame` floats, though its page blocks it: the helper runs the script there with the
+// engine's own way in.
+- (void)floatVideoIn:(CefRefPtr<CefFrame>)frame with:(NSString*)script completion:(void (^)(BOOL entered))completion {
+  if (_discarded || !frame || !frame->IsValid() || !AllowVideoFloat(frame)) {
     if (completion) {
       dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
     }
@@ -10353,12 +10400,16 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
   }
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("dew.float");
   msg->GetArgumentList()->SetString(0, ToStd(script));
-  main->SendProcessMessage(PID_RENDERER, msg);
+  frame->SendProcessMessage(PID_RENDERER, msg);
   if (!completion) {
     return;
   }
-  // The window opens in the browser process: floating once the page has its element, looked at until 4 s are over (the
-  // event doesn't leave a shadow root).
+  // The window opens in the browser process: floating once the page has its element, looked at until 4 s are over.
+  if (!frame->IsMain()) {
+    [self lookForPictureInPictureIn:frame->GetIdentifier().ToString() until:CACurrentMediaTime() + 4 completion:completion];
+    return;
+  }
+  // (The event doesn't leave a shadow root.)
   static NSString* const kFloats =
       @"new Promise(r => { const end = Date.now() + 4000; const look = () => {"
        "  const on = !!document.pictureInPictureElement;"
@@ -10369,6 +10420,25 @@ static bool AllowVideoFloat(CefRefPtr<CefFrame> frame) {
                   const BOOL entered = [json isEqualToString:@"true"];
                   dispatch_async(dispatch_get_main_queue(), ^{ completion(entered); });
                 }];
+}
+
+// As kMediaObserver reports it for the frame `frameId`.
+- (void)lookForPictureInPictureIn:(std::string)frameId until:(CFTimeInterval)end completion:(void (^)(BOOL entered))completion {
+  const auto it = _mediaFrames.find(frameId);
+  const BOOL floats = it != _mediaFrames.end() && it->second[2];
+  if (floats || CACurrentMediaTime() >= end) {
+    dispatch_async(dispatch_get_main_queue(), ^{ completion(floats); });
+    return;
+  }
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (s) {
+      [s lookForPictureInPictureIn:frameId until:end completion:completion];
+    } else {
+      completion(NO);
+    }
+  });
 }
 
 - (void)exitPictureInPicture {

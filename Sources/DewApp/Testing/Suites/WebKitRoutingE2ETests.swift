@@ -2046,6 +2046,26 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("back in Dew it closes", timeout: 6) { !tab.liveState.isInPictureInPicture }
       }
 
+      s.test("auto picture in picture on a WebKit page: a player in another site's frame floats with Dew's toggle, and comes back",
+             timeout: 90, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let tree = try await ctx.workspace(d, "WebKit frame PiP", tree: [("page", []), ("other", [])],
+                                           urls: [try ctx.fixture("/media/session-frame.html", ["mode": "video", "src": "mp4", "auto": "1"]), try ctx.fixture("/tab", ["n": "other"])])
+        let id = tree["page"]
+        try await ctx.clickRow(d, w, id)
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        ctx.onCleanup { if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() } }
+        try await ctx.waitUntil("the frame's player plays by itself", timeout: 15) {
+          tab.liveState.mediaSession?.isPlaying == true && tab.liveState.hasVideo
+        }
+        b.togglePictureInPicture()
+        try await ctx.waitUntil("Dew's toggle floats it", timeout: 8) { tab.liveState.isInPictureInPicture }
+        b.togglePictureInPicture()
+        try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
+      }
+
       // FairPlay video (Netflix's kind in WebKit) in Picture in Picture, marked disablePictureInPicture as Netflix's is.
       // Picture in Picture shows a window on every desktop: only with the app in front.
       s.test("FairPlay: Dew's Picture in Picture takes a protected video the page marked disablePictureInPicture, and back (physical Mac)",

@@ -783,6 +783,7 @@ extension UISuites {
         p.browser.togglePictureInPicture()
         try await ctx.waitUntil("Dew's toggle floats it", timeout: 6) { p.tab.liveState.isInPictureInPicture }
         try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+        _ = await ctx.poll(timeout: 1) { await p.result("floating") == .string("a") }  // its event comes a moment after
         ctx.expectEqual(await p.result("floating"), .string("a"), "the main video, not the muted loop")
         ctx.expectEqual(await p.result("paused"), .bool(false), "and plays on")
         ctx.expectEqual(try await ctx.js(p.browser, "'__dewFloatVideo' in window"), .bool(false), "nothing of Dew's is left in the page")
@@ -802,6 +803,60 @@ extension UISuites {
         try await p.back()
         try await ctx.waitUntil("coming back closes it", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
       }
+    }
+
+    // A YouTube player in an article: the page's own document has no video, the frame of the other site does.
+    s.test("auto picture in picture: a player in another site's frame: Dew's toggle floats it and puts it back, and so does leaving the page and coming back, though the page plays a sound of its own",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      try ctx.requireChromiumPatch("0118", "0118 (Dew floats a video its page blocks)")
+      let p = try await NowPlayingScene(ctx, path: "/media/session-frame.html", query: ["mode": "video"])
+      let pips = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      _ = try await ctx.js(p.browser, "document.getElementById('own').click(), true", userGesture: true)
+      try await ctx.waitUntil("the page's own tone plays", timeout: 8) { await p.result("ownPaused") == .bool(false) }
+      try await ctx.waitUntil("the frame's page is ready", timeout: 8) { await p.result("frame.paused") == .bool(true) }
+      ctx.expectEqual(p.browser.runScript("document.getElementById('play').click()", inFramesWhere: { $0.path == "/media/session.html" }), 1,
+                      "play asked of the frame alone")
+      try await ctx.waitUntil("the frame's video is the page's", timeout: 8) {
+        p.tab.liveState.hasVideo && p.tab.liveState.mediaSession?.isPlaying == true
+      }
+
+      p.browser.togglePictureInPicture()
+      try await ctx.waitUntil("Dew's toggle floats it", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
+      ctx.expectEqual(await p.result("frame.paused"), .bool(false), "and plays on")
+      p.browser.togglePictureInPicture()
+      try await ctx.waitUntil("and back", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+
+      try await p.leave()
+      try await ctx.waitUntil("the video floats by itself", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      try await p.back()
+      try await ctx.waitUntil("coming back closes it", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+    }
+
+    // An article's own video floats and is paused while a player in a frame goes on: the button puts the article's back.
+    s.test("auto picture in picture: a player in another site's frame never takes the place of the page's own: out of Picture in Picture stays out, and the paused video goes before it",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, path: "/media/pip-blocked.html", query: ["frame": "1"])
+      ctx.onCleanup { if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() } }
+      try await p.play()
+      p.browser.togglePictureInPicture()
+      try await ctx.waitUntil("the page's own video floats", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      _ = await ctx.poll(timeout: 1) { await p.result("floating") == .string("a") }
+      ctx.expectEqual(await p.result("floating"), .string("a"), "the page's own")
+      _ = try await ctx.js(p.browser, "document.getElementById('a').pause(), true")
+      try await ctx.waitUntil("paused", timeout: 5) { await p.result("paused") == .bool(true) }
+      p.browser.togglePictureInPicture()
+      try await ctx.waitUntil("and back", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
+      let again = await ctx.poll(timeout: 1.5) { p.tab.liveState.isInPictureInPicture }
+      ctx.expect(!again, "nothing else floats")
+      // The frame's player muted, as an ad's: the page's own paused video goes.
+      _ = p.browser.runScript("document.querySelectorAll('video').forEach(v => { v.muted = true; v.play(); })", inFramesWhere: { $0.path == "/media/session.html" })
+      await ctx.sleep(0.5)  // the frame's report of what plays reaches the app
+      p.browser.togglePictureInPicture()
+      try await ctx.waitUntil("a video floats", timeout: 6) { p.tab.liveState.isInPictureInPicture }
+      _ = await ctx.poll(timeout: 1) { await p.result("floating") == .string("a") }
+      ctx.expectEqual(await p.result("floating"), .string("a"), "the page's own, though paused")
     }
 
     s.test("auto picture in picture: going to another workspace, minimizing the window or the page's mini-window, or hiding Dew floats it on screen, and quit takes it away with Dew; the page closed floats nothing",

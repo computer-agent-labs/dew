@@ -155,7 +155,7 @@ enum WebKitPageScripts {
   """
 
   /// Picture in Picture in or out (`WebKitBrowserHandle.togglePictureInPicture`), the way a Chromium page's toggle does
-  /// it: out when the document has one; else the main frame's videos (shadow roots too) that can go, heard first, then
+  /// it: out when the document has one; else its frame's videos (shadow roots too) that can go, heard first, then
   /// one the page didn't mark (a muted hero loop marked `disablePictureInPicture` never beats a paused main video), playing
   /// before paused, then the largest; out of the page's fullscreen first. Says what it did: 'exited',
   /// 'entered', 'no-video' or 'failed'. A video the page marked `disablePictureInPicture` goes too: that asks the page's
@@ -188,7 +188,7 @@ enum WebKitPageScripts {
   """
 
   /// Automatic Picture in Picture, the page left playing (`WebKitBrowserHandle.enterPictureInPictureAutomatically`): only
-  /// the main frame's video heard now (playing, not muted, volume above 0; shadow roots too), drawn at least 100 × 100,
+  /// its frame's video heard now (playing, not muted, volume above 0; shadow roots too), drawn at least 100 × 100,
   /// the largest of them; never in the page's fullscreen, never over a video already in Picture in Picture. It only opens
   /// one. Says 'entered' (only once the video floats) or 'none'. A video the page marked `disablePictureInPicture` goes
   /// too, as with Dew's toggle.

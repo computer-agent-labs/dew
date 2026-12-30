@@ -83,6 +83,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// go there.
   private var sessions = WebKitMediaSessions()
   private var sessionFrames: [String: WKFrameInfo] = [:]
+  /// The last frame but the main one that said it plays a video, muted ones too (which have no session).
+  private var embeddedVideoFrame: WKFrameInfo?
   /// The frames whose focused element is editable (their documents' keys, `WebKitFocusScript`): a field of any of them
   /// has the page's focus. A new main document starts them over, as a Chromium page's commit does.
   private var editableFrames: Set<String> = []
@@ -661,6 +663,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     // What the old documents told (their frames, media sessions, focus) goes with them, as at a new document.
     sessions = WebKitMediaSessions()
     sessionFrames.removeAll()
+    embeddedVideoFrame = nil
     editableFrames.removeAll()
     focusFrames.removeAll()
     // Its passkey requests end (Dew's passkey card with them) and its fields' tokens go, as at a new document.
@@ -900,24 +903,43 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     webView.evaluateJavaScript("(() => { const e = document.querySelector('video,audio'); e && e.\(call); })()", in: nil,
                                in: WebKitPageScripts.world) { _ in }
   }
+  /// The frame of the page's session, when it isn't the page's own document: a player embedded from another site (YouTube's
+  /// in an article), whose video only a script in that frame reaches.
+  private var embeddedPlayerFrame: WKFrameInfo? {
+    guard let document = sessions.current?.document, let frame = sessionFrames[document], !frame.isMainFrame else { return nil }
+    return frame
+  }
+
+  /// Runs a Picture in Picture script (`WebKitPageScripts`) in the embedded player's frame if the page's session is one's,
+  /// else, or when no video of that frame can go, in the page's own document, and for a page with no video of its own in
+  /// the frame that plays one muted: what it did.
+  private func runPictureInPicture(_ script: String) async -> String? {
+    func run(in frame: WKFrameInfo?) async -> String? {
+      guard !closed else { return nil }
+      return try? await webView.callAsyncJavaScript(script, arguments: [:], in: frame, contentWorld: WebKitPageScripts.world) as? String
+    }
+    if let frame = embeddedPlayerFrame, let answer = await run(in: frame), answer == "entered" || answer == "exited" { return answer }
+    let answer = await run(in: nil)
+    guard answer == "no-video", let frame = embeddedVideoFrame else { return answer }
+    return await run(in: frame)
+  }
+
   /// Out of the page's Picture in Picture when it has one, else the largest playing video into it (as a Chromium page's
   /// toggle chooses, `DewBrowser -togglePictureInPicture`). WebKit gives Dew's scripts a user gesture.
   func togglePictureInPicture() {
     guard !closed else { return }
     if state.isInPictureInPicture { return exitPictureInPicture() }
     // A frame's video in Picture in Picture is the page's too (`isInPictureInPicture`): out above, whatever frame.
-    webView.callAsyncJavaScript(WebKitPageScripts.togglePictureInPicture, arguments: [:], in: nil, in: WebKitPageScripts.world, completionHandler: nil)
+    Task { @MainActor [weak self] in _ = await self?.runPictureInPicture(WebKitPageScripts.togglePictureInPicture) }
   }
 
-  /// Automatic Picture in Picture, the page left playing: the main frame's heard video floats
+  /// Automatic Picture in Picture, the page left playing: its heard video floats, an embedded player's too
   /// (`WebKitPageScripts.enterPictureInPictureAutomatically`). WebKit gives Dew's scripts a user gesture.
   func enterPictureInPictureAutomatically(completion: @escaping @MainActor (Bool) -> Void) {
     guard !closed, !state.isInPictureInPicture else { return completion(false) }
     Task { @MainActor [weak self] in
       guard let self, !self.closed else { return completion(false) }
-      let answer = try? await self.webView.callAsyncJavaScript(WebKitPageScripts.enterPictureInPictureAutomatically, arguments: [:],
-                                                                in: nil, contentWorld: WebKitPageScripts.world)
-      completion(answer as? String == "entered")
+      completion(await self.runPictureInPicture(WebKitPageScripts.enterPictureInPictureAutomatically) == "entered")
     }
   }
 
@@ -1781,6 +1803,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       // The main frame says what plays; a frame (a player in an iframe) can only add to it.
       var s = state
       let main = frame.isMainFrame
+      if !main, o["v"] == true { embeddedVideoFrame = frame }
       s.hasVideo = (o["v"] ?? false) || (!main && s.hasVideo)
       s.hasProtectedVideo = (o["p"] ?? false) || (!main && s.hasProtectedVideo)
       s.isAudible = (o["a"] ?? false) || (!main && s.isAudible)
@@ -2403,6 +2426,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     // The old document's sessions, its frames' too, went with it.
     sessions.reset()
     sessionFrames.removeAll()
+    embeddedVideoFrame = nil
     s.mediaSession = nil
     // A main-frame commit: the documents that had a field focused are gone (one back from the cache says so again).
     editableFrames.removeAll()
@@ -2506,6 +2530,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isInPictureInPicture = false
     sessions.reset()
     sessionFrames.removeAll()
+    embeddedVideoFrame = nil
     s.mediaSession = nil
     set(s, [.crash, .loading, .focus, .media, .audio, .mediaSession])
     delegate?.browser(self, renderProcessTerminated: reason)
