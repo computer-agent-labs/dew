@@ -935,3 +935,23 @@ changes no feature default and touches neither os_crypt, the cookie store's code
   `chrome.windows.create` does, and the opener keeps its window. Every other opener without a CEF browser is still
   refused. No export: the app does nothing differently, and the E2E that covers it (`ui/offscreen windows*`) reads the
   patch's name from the engine. Release engines have it from `4C4C440A` on.
+
+0114 and 0115 joined the 158 release engine (2026-12-29): engine `4C4C44D2-5555-3144-A141-3EC722ABD8C2`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C443F-5555-3144-A13C-B671E160D011` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C440A`
+and `4C4C44CA`, built `--official` with all 89 patches applied in name order: `4C4C440A`'s 87 unchanged, and these two.
+They change no feature default and touch neither os_crypt, the cookie store's code nor profile storage. 0115 adds one
+line to a GN build file, a dependency on CEF's build flag header (`//cef/libcef/features:buildflags`), which sets no
+define or flag for any other file.
+
+- `0114-no-lens-preconnect-on-cef.patch` (one Chromium file and its unit tests): a right click on a picture or a video
+  no longer connects to `lens.google.com`. While Chromium prepares its context menu it opens a connection to Google Lens
+  ahead of time, before the embedder is asked for its own menu, and no feature switch stops it: with `LensStandalone`
+  off, the setting falls back to its default, which is on. With CEF the call is left out. A Lens search someone asks for
+  still works. No export: the app does nothing differently. Release engines have it from `4C4C44D2` on.
+- `0115-private-media-metadata.patch` (Chromium's media session, and the Mac's system media controls): what plays in a
+  private window no longer shows its title, artist, album, chapters or artwork in Control Center or the menu bar's Now
+  Playing; it reads "Dew". Chromium hides these only for its own incognito profile, which CEF's private profiles aren't.
+  They are hidden where the media session builds them, so the artwork isn't downloaded for this either, and a title or
+  picture still waiting to be sent goes when another session takes over. Play and pause work as before, and so do
+  ordinary windows. No export: the app does nothing differently. Release engines have it from `4C4C44D2` on.
