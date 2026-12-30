@@ -846,7 +846,7 @@ extension BrowserWindows: ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func showAllChats() { activeEffects.showAllChats() }
   func showChat(_ id: UUID) { activeEffects.showChat(id) }
-  func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
+  func openMiniWindows(for tabs: [BrowserTab], at point: CGPoint?) { activeEffects.openMiniWindows(for: tabs, at: point) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
   /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's
   /// default answers (nothing reopened), and a page moved out of an Agents thread's folder keeps that thread's
@@ -876,17 +876,12 @@ extension BrowserWindows: ActionEffects {
     controller(of: app)?.window?.close()
   }
 
-  /// Where a window torn off at `point` (screen) goes: the size of the window the page came from, its title bar under the
-  /// pointer, kept on the pointer's screen.
+  /// Where a window torn off at `point` (screen) goes: the size of the window the page came from, placed as a
+  /// mini-window let go there is (`WindowPlacement.droppedFrame`).
   func tearOffFrame(at point: CGPoint, from source: AppState) -> NSRect? {
     guard let size = controller(of: source).map(\.windowedFrame.size), size.width > 0,
-          let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) ?? NSScreen.main else { return nil }
-    let visible = screen.visibleFrame
-    let width = min(size.width, visible.width), height = min(size.height, visible.height)
-    // The pointer 120 pt in from the window's left and 14 pt down from its top: on its title bar, clear of the lights.
-    let x = min(max(point.x - 120, visible.minX), visible.maxX - width)
-    let y = min(max(point.y + 14 - height, visible.minY), visible.maxY - height)
-    return NSRect(x: x, y: y, width: width, height: height)
+          let screen = MiniWindowRegistry.screen(at: point) else { return nil }
+    return WindowPlacement.droppedFrame(size: size, at: point, in: screen.visibleFrame)
   }
 
   /// The browser window other than `source` that's in front at `point` (screen), passing over the drag's own `panel`.

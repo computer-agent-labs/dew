@@ -9,6 +9,23 @@ import DewCore
 /// go over another browser window, it moves into the workspace that window shows; over a private one it opens in a
 /// mini-window as before (`TabDropResolver.dropOutsideWindow`). The command bar's "Open page in new window" and the page
 /// menu's ⌥ alternate open the same window. Page drags from the strip (the sidebar at the top or bottom) do the same.
+extension E2EContext {
+  /// `window` opened where a page was let go at `point` (screen): its title bar there (14 pt under its top edge), centered
+  /// across, moved only as far as it takes to be whole on that screen.
+  func expectOpened(_ window: NSWindow, at point: NSPoint, _ what: String) {
+    guard let visible = (NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main)?.visibleFrame else {
+      expect(false, "\(what): a screen at \(point)")
+      return
+    }
+    let frame = window.frame
+    let x = min(max(point.x, visible.minX + frame.width / 2), visible.maxX - frame.width / 2)
+    let top = min(max(point.y + 14, visible.minY + frame.height), visible.maxY)
+    expect(abs(frame.midX - x) <= 1 && abs(frame.maxY - top) <= 1, "\(what) has its title bar where the page was let go, kept on screen",
+           "let go at \(point), frame \(frame), expected middle \(x) and top \(top), screen \(visible)")
+    log("\(what): let go at \(point), frame \(frame), screen \(visible)")
+  }
+}
+
 extension UISuites {
   func addDragNewWindowTests(_ s: E2ESuite) {
     let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .foreground]
@@ -63,7 +80,7 @@ extension UISuites {
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 14, y: g.position.y - 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-      await g.move(to: NSPoint(x: w.contentView!.bounds.maxX + 180, y: w.contentView!.bounds.maxY - 120), duration: 0.35)
+      await g.move(to: NSPoint(x: w.contentView!.bounds.maxX + 180, y: w.contentView!.bounds.maxY - 20), duration: 0.35)
       await g.hover(0.3)
       ctx.expect(d.e2eDragProjection()?.outsideWindow == true, "drag knows it left the window")
       ctx.expect(app.sidebar.tabDrag?.opensNewWindow == false, "no ⌥ yet: mini-window")
@@ -73,6 +90,7 @@ extension UISuites {
       ctx.expect(app.sidebar.tabDrag?.opensNewWindow == true, "⌥ held: a new window")
       if let panel = app.dragController.panel { ctx.capture(panel, "drag-card-option") }
       if let screen = w.screen { _ = ctx.captureScreen(screen, "drag-card-option-desktop") }
+      let letGo = w.convertPoint(toScreen: g.position)
       await g.release()
       try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
 
@@ -90,6 +108,7 @@ extension UISuites {
       try await ctx.waitUntil("the new window shows A", timeout: 5) { ctx.isDisplayed(d, w2, t["A"]) }
       ctx.expectEqual(d.e2eBrowser(tabID: t["A"])?.id, browserID, "same live browser (no recreation or reload)")
       ctx.log("new window frame \(w2.frame), first window \(w.frame)")
+      ctx.expectOpened(w2, at: letGo, "the new window")
       await ctx.sleep(0.8)
       ctx.capture(w2, "new-window")
       if let screen = w2.screen { _ = ctx.captureScreen(screen, "new-window-desktop") }
@@ -222,7 +241,7 @@ extension UISuites {
       let aPill = try pill(a)
       let g = await E2EDragGesture.begin(at: NSPoint(x: aPill.midX, y: aPill.midY), in: w)
       await g.move(to: NSPoint(x: aPill.midX + 14, y: aPill.midY), duration: 0.08)
-      await g.move(to: NSPoint(x: content.bounds.maxX + 180, y: content.bounds.midY), duration: 0.35)
+      await g.move(to: NSPoint(x: content.bounds.maxX + 180, y: content.bounds.maxY - 20), duration: 0.35)
       await g.hover(0.3)
       try await ctx.waitUntil("handed off, outside the window", timeout: 3) { app.sidebar.tabDrag?.isOutsideWindow == true }
       ctx.expect(app.sidebar.tabDrag?.opensNewWindow == false, "no ⌥ yet: mini-window")
@@ -232,6 +251,7 @@ extension UISuites {
       ctx.expect(app.sidebar.tabDrag?.opensNewWindow == true, "⌥ held: a new window")
       if let panel = app.dragController.panel { ctx.capture(panel, "strip-drag-card-option") }
       if let screen = w.screen { _ = ctx.captureScreen(screen, "strip-drag-card-option-desktop") }
+      let letGo = w.convertPoint(toScreen: g.position)
       await g.release()
       try await ctx.waitUntil("drag ended", timeout: 2) { !app.sidebar.isDragging }
       try await ctx.waitUntil("a new window shows a's new workspace", timeout: 4) {
@@ -240,7 +260,10 @@ extension UISuites {
       }
       let made = try ctx.unwrap(a.workspace, "a's new workspace")
       let second = try ctx.unwrap(windows.window(showing: made), "the new window")
-      if let w2 = second.window { ctx.env.registerOwnWindow(w2) }
+      if let w2 = second.window {
+        ctx.env.registerOwnWindow(w2)
+        ctx.expectOpened(w2, at: letGo, "the new window")
+      }
       ctx.expectEqual(made.tabs.map(\.id), [a.id], "the page alone")
       ctx.expect(a.liveState.miniWindowID == nil, "no mini-window")
       app.commandSystem?.env.run(.undoLastAction, keyboardShortcut: true)
@@ -250,6 +273,26 @@ extension UISuites {
       }
       w.makeKeyAndOrderFront(nil)
       await ctx.sleep(0.5)
+
+      // Let go outside before the pointer was seen there (a quick flick: the mouse-up is the first event out of the
+      // strip): its mini-window opens where that was too.
+      let flicked = try pill(b)
+      let from = NSPoint(x: flicked.midX, y: flicked.midY)
+      let out = NSPoint(x: content.bounds.maxX + 120, y: content.bounds.maxY - 20)
+      if let down = E2EInput.mouseEvent(.leftMouseDown, at: from, in: w, pressure: 1) { E2EInput.dispatch(down) }
+      await ctx.sleep(0.1)
+      if let lift = E2EInput.mouseEvent(.leftMouseDragged, at: NSPoint(x: from.x + 14, y: from.y), in: w, pressure: 1) { E2EInput.dispatch(lift) }
+      await ctx.sleep(0.1)
+      if let up = E2EInput.mouseEvent(.leftMouseUp, at: out, in: w, pressure: 0) { E2EInput.dispatch(up) }
+      try await ctx.waitUntil("b opened in a mini-window", timeout: 4) { b.liveState.miniWindowID != nil && !app.sidebar.isDragging }
+      let flickedMini = try ctx.unwrap(app.effects.miniWindows.window(for: b.id), "b's mini-window")
+      ctx.env.registerOwnWindow(flickedMini)
+      ctx.expectOpened(flickedMini, at: w.convertPoint(toScreen: out), "b's mini-window")
+      app.effects.returnFromMiniWindow(b)
+      try await ctx.waitUntil("b back from its mini-window", timeout: 4) { b.liveState.miniWindowID == nil }
+      app.actions.goToTab(a)
+      w.makeKeyAndOrderFront(nil)
+      await ctx.sleep(0.8)
 
       // Let go over another Dew window: into the workspace it shows.
       let other = windows.openWindow(showing: reading, frame: NSRect(x: w.frame.maxX + 40, y: w.frame.minY + 40, width: 560, height: 460),

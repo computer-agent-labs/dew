@@ -801,12 +801,16 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// `ActionEffects` requirement (sidebar drops outside the window): a method with an extra defaulted parameter would not
   /// witness it, and the protocol's no-op default would run instead.
-  func openMiniWindows(for tabs: [BrowserTab]) { openMiniWindows(for: tabs, external: false) }
+  func openMiniWindows(for tabs: [BrowserTab], at point: CGPoint?) { openMiniWindows(for: tabs, external: false, at: point) }
 
-  /// - Parameter external: links opened from another app: the mini-window shows "Open in
-  ///   <workspace>" instead of the window controls.
-  func openMiniWindows(for tabs: [BrowserTab], external: Bool) {
-    for (i, tab) in tabs.enumerated() { miniWindows.open(tab: tab, app: app, index: i, external: external) }
+  /// - Parameters:
+  ///   - external: links opened from another app: the mini-window shows "Open in <workspace>" instead of the window
+  ///     controls.
+  ///   - point: where the pages were let go (screen), dragged out of their window.
+  func openMiniWindows(for tabs: [BrowserTab], external: Bool, at point: CGPoint? = nil) {
+    for (i, tab) in tabs.enumerated() {
+      miniWindows.open(tab: tab, app: app, index: i, external: external, at: point, of: tabs.count)
+    }
     if !external, !tabs.isEmpty { app.actions.hints.signal(.pagePoppedOut) }
     app.refreshDisplayedTabs(immediately: true)
   }

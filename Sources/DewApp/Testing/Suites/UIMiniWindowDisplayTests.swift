@@ -11,6 +11,44 @@ import DewCore
 /// first pick. The checks are steps of their own once Dew is in front again (the other app was only before them).
 extension UISuites {
   func addMiniWindowDisplayTests(_ s: E2ESuite) {
+    s.test("mini-window: a page dragged out onto another display opens there, where it's let go, with the main window key on its own",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Displays", tree: [("A", []), ("B", [])])
+      try await ctx.clickRow(d, w, t["A"])
+      try await ctx.waitUntil("A displayed", timeout: 3) { ctx.isDisplayed(d, w, t["A"]) }
+      guard let display = E2EVirtualDisplay() else { try ctx.envBlocked("macOS made no virtual display (CGVirtualDisplay)") }
+      ctx.onCleanup {
+        if let page = app.library.allTabs.first(where: { $0.id.uuidString == t["B"] }), page.liveState.miniWindowID != nil {
+          app.effects.returnFromMiniWindow(page)
+        }
+        display.remove()
+        _ = await ctx.poll(timeout: 5) { display.screen == nil }
+      }
+      try await ctx.waitUntil("the second display is listed", timeout: 5) { display.screen != nil }
+      let external = try ctx.unwrap(display.screen, "second display")
+      try ctx.require(!MiniWindowRegistry.isOn(external, w.screen), "the main window is on another display")
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the main window is key", timeout: 3) { w.isKeyWindow }
+      await ctx.sleep(0.5)
+
+      let src = try ctx.unwrap(await ctx.rowFrame(d, t["B"]), "row B")
+      let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 14, y: g.position.y - 14), duration: 0.08)
+      try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+      let point = NSPoint(x: external.visibleFrame.midX + 40, y: external.visibleFrame.maxY - 60)
+      await g.move(to: w.convertPoint(fromScreen: point), duration: 0.35)
+      await g.hover(0.1)
+      ctx.expect(w.isKeyWindow, "the main window has the keyboard as it's let go")
+      await g.release()
+      try await ctx.waitUntil("mini-window opened for B", timeout: 3) { d.e2eMiniWindow(tabID: t["B"]) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: t["B"]), "B's mini-window")
+      ctx.env.registerOwnWindow(mini)
+      ctx.expect(MiniWindowRegistry.isOn(external, mini.screen), "on the display it was let go on", "mini-window \(mini.frame), display \(external.frame)")
+      ctx.expectOpened(mini, at: point, "B's mini-window")
+    }
+
     s.test("mini-window: ⌥⌘N's bar on another display opens what's picked on that display; back on the laptop's, there; a link from another app clicked again on the other display moves its mini-window there",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

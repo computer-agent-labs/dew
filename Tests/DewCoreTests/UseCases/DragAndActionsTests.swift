@@ -840,14 +840,21 @@ final class TabDragRulesTests: XCTestCase {
   func testDropOutsideWindowOpensMiniWindowsOrAsks() {
     let a = tab("a"); tab("a1", parent: a); tab("a2", parent: a); tab("a3", parent: a)
     let s = TabDragSession(draggingTab: a)
+    s.releasePoint = CGPoint(x: 300, y: 200)
     TabDropResolver.dropOutsideWindow(session: s, actions: actions, effects: effects)
     XCTAssertEqual(effects.miniWindowRequests.last?.map(\.title), ["a"], "children don't count toward the > 3 alert")
+    XCTAssertEqual(effects.miniWindowPoints, [CGPoint(x: 300, y: 200)], "where it was let go")
     let many = (0..<5).map { tab("m\($0)") }
     for t in many { actions.toggleSelection(t) }
     let s2 = TabDragSession(draggingTab: many[0])
+    s2.releasePoint = CGPoint(x: -400, y: 900)
     XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s2, actions: actions, effects: effects), .miniWindowConfirmationRequested)
     effects.confirmations.last?.buttons.first?.action()
     XCTAssertEqual(effects.miniWindowRequests.last?.count, 5, "“Open N pages” works after the drag ended (fixed bug)")
+    effects.confirmations.last?.buttons.last?.action()
+    XCTAssertEqual(effects.miniWindowRequests.last?.map(\.title), ["m0"], "or only the dragged one")
+    XCTAssertEqual(effects.miniWindowPoints.suffix(2), [CGPoint(x: -400, y: 900), CGPoint(x: -400, y: 900)],
+                   "both where the pages were let go, not where the button is")
     // An agent thread's chat stays in the hub: alone, nothing opens; with pages, only they go.
     let thread = Fixture.tab(DewPage.agentThreadURL(UUID()).absoluteString, title: "chat", in: ws)
     ws.liveState.selection = []

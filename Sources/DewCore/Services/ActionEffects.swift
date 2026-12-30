@@ -176,8 +176,9 @@ public protocol ActionEffects: AnyObject {
   func showAllChats()
   /// Chat `id` on the side: Ask Dew opens on it.
   func showChat(_ id: UUID)
-  /// Open these tabs as mini-windows (pop-outs), cascaded.
-  func openMiniWindows(for tabs: [BrowserTab])
+  /// Open these tabs as mini-windows (pop-outs), cascaded: from `point` (screen coordinates), where they were let go
+  /// outside their window; nil: from the middle of the display in use.
+  func openMiniWindows(for tabs: [BrowserTab], at point: CGPoint?)
   /// A browser window on `workspace`: the one showing it brought forward, else a new one at `frame` (Undo of ⌘W's close).
   func showWindow(on workspace: Workspace, frame: CGRect?)
   /// A new browser window on `workspace`, made for pages torn off into it (`BrowserActions.openInNewWindow`): at `frame`
@@ -240,7 +241,8 @@ public extension ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func showAllChats() {}
   func showChat(_ id: UUID) {}
-  func openMiniWindows(for tabs: [BrowserTab]) {}
+  func openMiniWindows(for tabs: [BrowserTab], at point: CGPoint?) {}
+  func openMiniWindows(for tabs: [BrowserTab]) { openMiniWindows(for: tabs, at: nil) }
   func showWindow(on workspace: Workspace, frame: CGRect?) {}
   func openNewWindow(on workspace: Workspace, frame: CGRect?) {}
   func closeNewWindow(openedFor workspace: Workspace) {}
@@ -287,7 +289,7 @@ final class UndoMutedEffects: ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
   func showAllChats() { base.showAllChats() }
   func showChat(_ id: UUID) { base.showChat(id) }
-  func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
+  func openMiniWindows(for tabs: [BrowserTab], at point: CGPoint?) { base.openMiniWindows(for: tabs, at: point) }
   func showWindow(on workspace: Workspace, frame: CGRect?) { base.showWindow(on: workspace, frame: frame) }
   func openNewWindow(on workspace: Workspace, frame: CGRect?) { base.openNewWindow(on: workspace, frame: frame) }
   func closeNewWindow(openedFor workspace: Workspace) { base.closeNewWindow(openedFor: workspace) }
@@ -331,6 +333,7 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var splitScreenOpen: Bool?
   public private(set) var activated: [BrowserTab] = []
   public private(set) var miniWindowRequests: [[BrowserTab]] = []
+  public private(set) var miniWindowPoints: [CGPoint?] = []
   /// Each `openNewWindow(on:frame:)`, and each `closeNewWindow(openedFor:)`.
   public private(set) var newWindowRequests: [(workspace: Workspace, frame: CGRect?)] = []
   public private(set) var closedWindows: [Workspace] = []
@@ -412,7 +415,10 @@ public final class RecordingEffects: ActionEffects {
     extensionSidePanelReturnUpdates.append(wantsSideOpen)
   }
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
-  public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }
+  public func openMiniWindows(for tabs: [BrowserTab], at point: CGPoint?) {
+    miniWindowRequests.append(tabs)
+    miniWindowPoints.append(point)
+  }
   public private(set) var windowRequests: [(workspace: Workspace, frame: CGRect?)] = []
   public func showWindow(on workspace: Workspace, frame: CGRect?) { windowRequests.append((workspace, frame)) }
   public func openCommandBarForNewPage(inSide: Bool) { newPageCommandBarRequests.append(inSide) }

@@ -282,24 +282,87 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after cancels")
       }
 
-      s.test("drag: dropping outside the window opens a mini-window with the same live page; closing brings it back", requires: shell) { ctx in
+      s.test("drag: dropping outside the window opens a mini-window where the page is let go, with the same live page; closing brings it back", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
-        let t = try await ctx.workspace(d, "Outside", tree: [("A", []), ("B", [])])
-        let ids = [t["A"], t["B"]]
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let t = try await ctx.workspace(d, "Outside", tree: [("A", []), ("B", []), ("C", [])])
+        let ids = [t["A"], t["B"], t["C"]]
         try await ctx.clickRow(d, w, ids[1])
         try await ctx.waitUntil("B displayed", timeout: 3) { ctx.isDisplayed(d, w, ids[1]) }
         let browserID = d.e2eBrowser(tabID: ids[1])?.id
-        let src = try ctx.unwrap(await ctx.rowFrame(d, ids[1]), "row B")
-        let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
-        await g.move(to: NSPoint(x: g.position.x + 14, y: g.position.y - 14), duration: 0.08)
-        try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-        await g.move(to: NSPoint(x: -120, y: w.contentView!.bounds.midY), duration: 0.35)
-        await g.hover(0.1)
-        ctx.expect(d.e2eDragProjection()?.outsideWindow == true, "drag knows it left the window")
-        await g.release()
-        try await ctx.waitUntil("mini-window opened for B", timeout: 3) { d.e2eMiniWindow(tabID: ids[1]) != nil }
-        let mini = d.e2eMiniWindow(tabID: ids[1])!
-        ctx.env.registerOwnWindow(mini)
+        // The window over the screen's right part, its sidebar open: room for a whole mini-window to its left.
+        let visible = try ctx.unwrap(w.screen?.visibleFrame, "the window's screen")
+        let priorFrame = w.frame, priorPlacement = app.sidebarPlacement
+        let (priorFloating, priorShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+        ctx.onCleanup {
+          w.setFrame(priorFrame, display: true)
+          app.setLeftPanel(showing: priorShown, floating: priorFloating)
+          app.sidebarPlacement = priorPlacement
+        }
+        w.setFrame(NSRect(x: visible.maxX - visible.width * 0.55, y: visible.minY + 40, width: visible.width * 0.55, height: visible.height * 0.8), display: true)
+        app.sidebarPlacement = .left
+        app.setLeftPanel(showing: true, floating: false)
+        await ctx.sleep(0.5)
+
+        /// Drags the page's row out of the window and lets it go at `point` (screen): the mini-window it opens.
+        @MainActor func dragOut(_ id: String, to point: NSPoint, _ name: String) async throws -> NSWindow {
+          var laidOut: NSRect?
+          for _ in 0..<30 where laidOut == nil {
+            laidOut = await ctx.rowFrame(d, id)
+            if laidOut == nil { await ctx.sleep(0.1) }
+          }
+          let src = try ctx.unwrap(laidOut, "row \(name)")
+          let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+          await g.move(to: NSPoint(x: g.position.x + 14, y: g.position.y - 14), duration: 0.08)
+          try await ctx.waitUntil("drag started (\(name))", timeout: 1.5) { d.e2eDragProjection() != nil }
+          await g.move(to: w.convertPoint(fromScreen: point), duration: 0.35)
+          await g.hover(0.1)
+          ctx.expect(d.e2eDragProjection()?.outsideWindow == true, "drag knows it left the window (\(name))")
+          if let screen = w.screen { _ = ctx.captureScreen(screen, "\(name)-before-release") }
+          await g.release()
+          try await ctx.waitUntil("mini-window opened for \(name)", timeout: 3) { d.e2eDragProjection() == nil && d.e2eMiniWindow(tabID: id) != nil }
+          let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "\(name)'s mini-window")
+          ctx.env.registerOwnWindow(mini)
+          return mini
+        }
+
+        // Halfway down the screen: under the pointer across, and as far up as it takes to fit under it.
+        let size = MiniWindowRegistry.initialSize(on: w.screen, defaults: app.defaults)
+        let halfway = NSPoint(x: visible.minX + size.width / 2 + 12, y: visible.midY)
+        let mini = try await dragOut(ids[1], to: halfway, "B")
+        ctx.expectOpened(mini, at: halfway, "B's mini-window")
+        await ctx.sleep(0.6)
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "B-mini-window-open") }
+        // Near the screen's corner: moved in just enough to be on it whole.
+        let corner = NSPoint(x: visible.minX + 60, y: visible.minY + 60)
+        let cornerMini = try await dragOut(ids[0], to: corner, "A")
+        ctx.expectOpened(cornerMini, at: corner, "A's mini-window, let go near a corner")
+        await ctx.sleep(0.6)
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "A-mini-window-open") }
+        cornerMini.performClose(nil)
+        try await ctx.waitUntil("A's mini-window closed", timeout: 3) { d.e2eMiniWindow(tabID: ids[0]) == nil }
+        // Dragged out again while it's in its mini-window, near the top, clear of every edge: that window comes to the
+        // drop, its title bar right under the pointer.
+        let clear = NSPoint(x: halfway.x + 40, y: visible.maxY - 60)
+        let again = try await dragOut(ids[1], to: clear, "B-again")
+        ctx.expect(again === mini, "the same mini-window")
+        ctx.expectOpened(again, at: clear, "B's mini-window, dragged out again")
+        await ctx.sleep(0.6)
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "B-again-mini-window-open") }
+        // Wider than the screen (macOS caps only the height), off its left edge, clear of the main window: made to fit as
+        // it moves, the size kept for new ones left alone.
+        let sizeKey = MiniWindowRegistry.sizeKey
+        let priorSize = app.defaults.string(forKey: sizeKey)
+        ctx.onCleanup { app.defaults.set(priorSize, forKey: sizeKey) }
+        let wide = visible.width + 80
+        mini.setFrame(NSRect(x: visible.minX + size.width + 40 - wide, y: visible.minY, width: wide, height: size.height), display: true)
+        let keptSize = app.defaults.string(forKey: sizeKey)
+        ctx.expect(mini.frame.width > visible.width, "B's mini-window is wider than the screen", "\(mini.frame) in \(visible)")
+        _ = try await dragOut(ids[1], to: clear, "B-wide")
+        ctx.expect(visible.contains(mini.frame), "a mini-window too wide for the screen fits it once dragged out again", "\(mini.frame) in \(visible)")
+        ctx.expectEqual(app.defaults.string(forKey: sizeKey), keptSize, "the size kept for new mini-windows")
+        app.defaults.set(priorSize, forKey: sizeKey)
+
         let b = try ctx.unwrap(d.e2eBrowser(tabID: ids[1]), "browser for B")
         ctx.expectEqual(b.id, browserID, "same live browser (no recreation/reload)")
         let moved = await ctx.poll(timeout: 3) { b.view.window === mini }
@@ -314,6 +377,30 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("page back in the main window", timeout: 3) { b.view.window === w || d.e2eBrowser(tabID: ids[1])?.view.window === w }
         ctx.expectEqual(d.e2eBrowser(tabID: ids[1])?.id, browserID, "still the same browser after bringing it back")
         ctx.checkTree(d, "after mini-window round trip")
+
+        // Three pages let go together, low on the right: moved in far enough for every title bar to show.
+        let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
+        w.setFrame(NSRect(x: visible.minX, y: visible.minY + 40, width: visible.width * 0.55, height: visible.height * 0.8), display: true)
+        await ctx.sleep(0.5)
+        ws.liveState.selection = try ids.map { id in try ctx.unwrap(ws.primaryTabs.first { $0.id.uuidString == id }, "page \(id)") }
+        ctx.onCleanup { ws.liveState.selection = [] }
+        let low = NSPoint(x: visible.maxX - 100, y: visible.minY + 160)
+        _ = try await dragOut(ids[0], to: low, "three-pages")
+        try await ctx.waitUntil("a mini-window for each page", timeout: 3) { ids.allSatisfy { d.e2eMiniWindow(tabID: $0) != nil } }
+        let minis = ids.compactMap { d.e2eMiniWindow(tabID: $0) }
+        for mini in minis { ctx.env.registerOwnWindow(mini) }
+        let frames = minis.map(\.frame)
+        ctx.log("three pages let go at \(low): \(frames), screen \(visible)")
+        ctx.expect(frames.allSatisfy(visible.contains), "each of the three is whole on the screen", "\(frames) in \(visible)")
+        for (above, below) in zip(frames, frames.dropFirst()) {
+          ctx.expect(abs(above.maxY - below.maxY - 44) <= 1 && abs(below.minX - above.minX - 20) <= 1,
+                     "each opens a step under the one before, whose title bar shows", "\(above) then \(below)")
+        }
+        await ctx.sleep(0.6)
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "three-pages-open") }
+        minis.forEach { $0.performClose(nil) }
+        try await ctx.waitUntil("the three mini-windows closed", timeout: 3) { ids.allSatisfy { d.e2eMiniWindow(tabID: $0) == nil } }
+        ctx.checkTree(d, "after three pages dragged out")
       }
 
       // Column regression guards: fresh pickup indent inside 300 ms, closed-panel loose Side

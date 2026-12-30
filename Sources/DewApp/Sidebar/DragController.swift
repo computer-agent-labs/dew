@@ -242,7 +242,7 @@ final class DragController {
     return reclaimed
   }
 
-  /// Where the pointer last was (screen), for the window a release with ⌥ opens (`commitTabDrag`).
+  /// Where the pointer last was (screen), for the windows a release outside opens (`commitTabDrag`).
   private var lastScreenPoint: CGPoint?
   /// Whether the pointer was last over another browser window (whether or not its workspace takes the drag).
   private var overOtherWindow = false
@@ -1038,6 +1038,10 @@ final class DragController {
   func commitAt(windowPoint point: CGPoint, outside: Bool) {
     releaseTime = CACurrentMediaTime()
     lastDragPoint = (point, outside)
+    // Let go before a move outside was tracked: this is the first the drag hears of where the pointer is.
+    if let window, let content = window.contentView {
+      lastScreenPoint = window.convertPoint(toScreen: CGPoint(x: point.x, y: content.bounds.height - point.y))
+    }
     track(at: point, outside: outside)
     isCommitting = true
     if let session = app.sidebar.tabDrag { commitTabDrag(session) }
@@ -1062,8 +1066,9 @@ final class DragController {
       }
     }
     if session.isOutsideWindow {
-      // A folder or divider doesn't become mini-windows, nor go to another window. With ⌥, the new window opens where
-      // the page was let go.
+      // A folder or divider doesn't become mini-windows, nor go to another window. The mini-windows open where the page
+      // was let go, and so does the new window with ⌥.
+      session.releasePoint = lastScreenPoint
       if session.opensNewWindow, let point = lastScreenPoint {
         session.newWindowFrame = app.services.windows?.tearOffFrame(at: point, from: app)
       }

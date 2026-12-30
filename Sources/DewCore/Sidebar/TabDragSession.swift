@@ -87,6 +87,8 @@ public final class TabDragSession {
   public private(set) var isOverOtherWindow = false
   /// ⌥ held: a release outside the window opens the pages in a new window instead of mini-windows.
   public var opensNewWindow = false
+  /// Where the page was let go outside its window (screen coordinates), set at the release: its mini-windows open there.
+  @ObservationIgnored public var releasePoint: CGPoint?
   /// Where that new window goes (screen coordinates), set at the release; nil: cascaded from the active window.
   @ObservationIgnored public var newWindowFrame: CGRect?
   public var hoveredTarget: SidebarDropTarget?

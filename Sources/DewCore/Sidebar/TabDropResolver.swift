@@ -620,8 +620,9 @@ public enum TabDropResolver {
 
   /// Released outside the main window: over another browser window, into the workspace it shows (as on its tile, then
   /// gone to there, that window forward); else with ⌥ held, into a new window (`BrowserActions.openInNewWindow`); else
-  /// mini-windows (alert when more than 3 roots), as also where the other window's workspace can't take them. An agent
-  /// thread's chat stays in the hub (`DewPage.canPopOut`): only the other pages go; with none, nothing happens.
+  /// mini-windows where they were let go (`TabDragSession.releasePoint`; alert when more than 3 roots), as also where the
+  /// other window's workspace can't take them. An agent thread's chat stays in the hub (`DewPage.canPopOut`): only the
+  /// other pages go; with none, nothing happens.
   @discardableResult
   public static func dropOutsideWindow(session: TabDragSession, actions: BrowserActions, effects: (any ActionEffects)?) -> Outcome {
     let roots = outsideRoots(session)
@@ -633,8 +634,10 @@ public enum TabDropResolver {
     if session.opensNewWindow, actions.openInNewWindow(roots, frame: session.newWindowFrame) != nil {
       return .openedWindow
     }
+    // Read now: the alert's buttons are pressed after the drag ended, with the pointer on them.
+    let point = session.releasePoint
     guard roots.count > 3 else {
-      effects?.openMiniWindows(for: roots)
+      effects?.openMiniWindows(for: roots, at: point)
       workspace?.liveState.selection = []
       return .miniWindows(count: roots.count)
     }
@@ -645,12 +648,12 @@ public enum TabDropResolver {
       icon: "pip",
       buttons: [
         .init(title: "Open \(roots.count) pages", style: .main) { [weak effects] in
-          effects?.openMiniWindows(for: roots)
+          effects?.openMiniWindows(for: roots, at: point)
           workspace?.liveState.selection = []
           effects?.dismissModal()
         },
         .init(title: "Open \(dragged.userFacingTitle ?? "dragged page") in mini-window", style: .secondary) { [weak effects] in
-          effects?.openMiniWindows(for: [dragged])
+          effects?.openMiniWindows(for: [dragged], at: point)
           workspace?.liveState.selection = []
           effects?.dismissModal()
         }

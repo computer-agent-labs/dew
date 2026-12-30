@@ -80,11 +80,14 @@ final class MiniWindowRegistry {
   ///   - alreadyOpen: a link from another app showing the page it found open: another workspace
   ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
   ///   - screen: the display it opens on (⌥⌘N's bar's); nil: `screenInUse`.
+  ///   - point: where its page was let go (screen), dragged out of the window: it opens there, on that display
+  ///     (`WindowPlacement.droppedFrame`), and one already open moves there.
+  ///   - count: how many pages were let go there together.
   ///   - ordersFront: false: neither an existing nor a newly created mini-window is ordered front here; callers passing
   ///     `ordersFront: false` must call `bringForward(tabID:)` immediately afterward (which moves from another desktop
   ///     if needed and orders front once).
   func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, alreadyOpen: Bool = false,
-            screen: NSScreen? = nil, ordersFront: Bool = true, deferSwiftUIChrome: Bool = false,
+            screen: NSScreen? = nil, at point: NSPoint? = nil, of count: Int = 1, ordersFront: Bool = true, deferSwiftUIChrome: Bool = false,
             linkHeadStart: Bool = false) {
     // Only the cold-link launch can preview with the preloaded session, while the backend's gate is still being wired.
     let pendingGate = linkHeadStart && app.backend == nil && external && deferSwiftUIChrome && !ordersFront
@@ -95,9 +98,16 @@ final class MiniWindowRegistry {
       // The same link again while its page shows here: still the link's own page (or still the one found open). Asked
       // for on another display (⌥⌘N's bar there, or a link with the display in use there), it moves there — not out of
       // full screen or the Dock. Left on another desktop, `bringForward` brings it to the one showing.
-      if let screen, let window = existing.window, !Self.isOn(screen, window.screen),
-         !window.styleMask.contains(.fullScreen), !window.isMiniaturized {
-        window.setFrameOrigin(Self.centeredOrigin(for: window.frame.size, on: screen))
+      if let window = existing.window, !window.styleMask.contains(.fullScreen), !window.isMiniaturized {
+        if let point, let screen = Self.screen(at: point) {
+          // Made smaller to fit that display, it leaves the size kept for new ones alone (`windowDidResize` saves it).
+          let keptSize = app.defaults.string(forKey: Self.sizeKey)
+          window.setFrame(WindowPlacement.droppedFrame(size: window.frame.size, at: point, in: screen.visibleFrame, index: index, of: count),
+                          display: true)
+          app.defaults.set(keptSize, forKey: Self.sizeKey)
+        } else if let screen, !Self.isOn(screen, window.screen) {
+          window.setFrameOrigin(Self.centeredOrigin(for: window.frame.size, on: screen))
+        }
       }
       if ordersFront { existing.window?.makeKeyAndOrderFront(nil) }
       return
@@ -108,9 +118,12 @@ final class MiniWindowRegistry {
     tab.liveState.miniWindowID = id
     // On screen as it opens (macOS tells when it's covered): no player card shows for the moment it takes.
     tab.liveState.miniWindowOnScreen = true
-    let screen = screen ?? Self.screenInUse
+    let screen = screen ?? point.flatMap { Self.screen(at: $0) } ?? Self.screenInUse
     let initialOrigin: NSPoint?
-    if external, let screen {
+    if let point, let screen {
+      let size = Self.initialSize(on: screen, defaults: app.defaults)
+      initialOrigin = WindowPlacement.droppedFrame(size: size, at: point, in: screen.visibleFrame, index: index, of: count).origin
+    } else if external, let screen {
       let size = Self.initialSize(on: screen, defaults: app.defaults)
       initialOrigin = freeOrigin(for: size, on: screen)
     } else {
@@ -186,8 +199,12 @@ final class MiniWindowRegistry {
   /// the laptop's).
   static var screenInUse: NSScreen? {
     if NSApp.isActive, let screen = NSApp.keyWindow?.screen { return screen }
-    let mouse = NSEvent.mouseLocation
-    return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    return screen(at: NSEvent.mouseLocation)
+  }
+
+  /// The display `point` (screen coordinates) is on; the main one when it's on none.
+  static func screen(at point: NSPoint) -> NSScreen? {
+    NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
   }
 
   /// Where a link's new mini-window of `size` goes on `screen`: centered, or the first spot down the cascade from there
@@ -727,8 +744,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   private let titlebarBackdrop = MaxGlassTitlebarBackdrop()
 
   /// - Parameter screen: the display it's centered on (`MiniWindowRegistry.screenInUse`); nil: the main one.
-  /// - Parameter initialOrigin: precomputed frame origin (e.g. `freeOrigin` for external links) to place the window
-  ///   once.
+  /// - Parameter initialOrigin: precomputed frame origin (e.g. `freeOrigin` for external links, where a dragged page was
+  ///   let go) to place the window once.
   /// - Parameter deferSwiftUIChrome: cold-launch external link optimization: mount a bare page container first so
   ///   Chromium starts and paints without waiting for the window's content to be built, then swap in `makeRootView`.
   init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, screen: NSScreen?,
