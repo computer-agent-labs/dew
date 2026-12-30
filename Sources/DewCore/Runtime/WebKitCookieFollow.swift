@@ -78,6 +78,8 @@ public final class WebKitCookieFollow {
   private var warmUpTask: Task<Void, Never>?
   var warmUpDelay: Duration = .seconds(1)
   var warmUpStarted: Bool { warmUpTask != nil }
+  /// Each check under way, and the warm-up: tests wait for these rather than for a time.
+  var workUnderWay: (checks: [Task<Void, Never>], warmUp: Task<Void, Never>?) { (inFlight.values.map(\.work), warmUpTask) }
   /// Bumped at each change WebKit's store reports or Dew makes there: a check's write into WebKit takes its own read as
   /// still current only when none came since.
   private var webKitChanges = 0
