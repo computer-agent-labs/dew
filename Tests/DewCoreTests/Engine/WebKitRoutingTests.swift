@@ -45,9 +45,19 @@ final class WebKitRoutingTests: XCTestCase {
     runtime.webKitRouting.follow.hiddenPageTries = 30
   }
 
-  private func settle() async {
-    for _ in 0..<5 { await Task.yield() }
-    try? await Task.sleep(for: .milliseconds(20))
+  /// Waits for the follow's checks under way and runs what's queued, until no check is under way, no load is held and no
+  /// page's request waits on the follow: it counts no time, so a busy Mac can't outlast it. Not the warm-up
+  /// (`settleFollow`), and not while the test holds a check: it would wait for it (`drainWork` then).
+  private func settle(file: StaticString = #filePath, line: UInt = #line) async {
+    let follow = runtime.webKitRouting.follow
+    for _ in 0..<100 {
+      await drainWork()
+      for check in follow.workUnderWay.checks { await check.value }
+      await drainWork()
+      let requestsHeld = [chromium, webKit].contains { $0.browsers.values.contains { $0.heldRequests > 0 } }
+      if follow.workUnderWay.checks.isEmpty, runtime.heldLoads.isEmpty, !requestsHeld { return }
+    }
+    XCTFail("the follow's work didn't settle", file: file, line: line)
   }
 
   /// Waits for the follow's work: each check under way and the warm-up, then what it let go (a held load's page), with
