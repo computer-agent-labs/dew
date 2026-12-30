@@ -336,7 +336,7 @@ extension UISuites {
 
     // In front: the intro takes the focus and gives it back, and its glass covers the screen (captured whole).
     s.test("developer mode: Replay intro plays over a card of its own and leaves the account, setup and the played flag",
-           timeout: 240, requires: [.shellDriver, .foreground]) { ctx in
+           timeout: 300, requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem, "command system").env
@@ -368,6 +368,18 @@ extension UISuites {
         NSApp.sendEvent(event)
       }
       @MainActor func story() -> Double { IntroReplayWindow.current?.storyTime ?? -.infinity }
+      @MainActor func skipButton() -> IntroSkipButton? {
+        NSApp.windows.lazy.filter(\.isVisible).compactMap { $0.contentView as? IntroSkipButton }.first
+      }
+      /// A real click at `point` (screen points), as the mouse's: through the window server, to whichever window is there.
+      @MainActor func click(at point: NSPoint, hovering: (@MainActor () -> Void)? = nil) async {
+        let at = CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.height ?? 0) - point.y)
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+          E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left))
+          await ctx.sleep(type == .mouseMoved ? 0.3 : 0.06)
+          if type == .mouseMoved { hovering?() }
+        }
+      }
       ctx.expect(!app.requiresSignIn, "signed in")
       let before = untouched()
 
@@ -400,6 +412,8 @@ extension UISuites {
           let card = replay.cardWindow
           try await ctx.waitUntil("the card's window shows", timeout: 3) { card.isVisible }
           ctx.expect(card !== w && card.contentView is SignInCard, "a card window of its own")
+          try await ctx.waitUntil("Skip intro shows", timeout: 10) { skipButton()?.alphaValue == 1 }
+          ctx.captureScreen(screen, "developer/replay-intro-\(scheme.rawValue)-0-skip")
           try await ctx.waitUntil("the glass plays", timeout: 10) { story() >= 1.2 }
           ctx.expect(NSApp.windows.contains { $0.isVisible && $0.level.rawValue > NSWindow.Level.screenSaver.rawValue },
                      "the glass over everything")
@@ -409,6 +423,7 @@ extension UISuites {
           try await ctx.waitUntil("the welcome waits", timeout: 10) { story() >= IntroTiming.current.holdAt }
           await ctx.sleep(2.5)
           ctx.expectEqual(story(), IntroTiming.current.holdAt, "held at the welcome")
+          ctx.expect(skipButton()?.takesClicks == false && skipButton()?.alphaValue == 0, "Skip intro is gone at the welcome")
           ctx.captureScreen(screen, "developer/replay-intro-\(scheme.rawValue)-3-welcome")
           try press(36, "\r", in: card)
           try await ctx.waitUntil("the card at rest, the windows back", timeout: 40) { replay.isAtRest }
@@ -423,6 +438,38 @@ extension UISuites {
         }
       }
       NSApp.appearance = nil
+
+      for way in ["Skip intro", "Escape"] {
+        try await ctx.step("\(way) goes to the welcome; a click elsewhere doesn't") {
+          env.run(.developerReplayIntro)
+          let replay = try ctx.unwrap(IntroReplayWindow.current, "a replay")
+          try await ctx.waitUntil("Skip intro takes clicks", timeout: 10) { skipButton()?.takesClicks == true }
+          let button = try ctx.unwrap(skipButton(), "Skip intro"), skipWindow = try ctx.unwrap(button.window, "its window")
+          ctx.expect(abs(skipWindow.frame.maxX - (screen.frame.maxX - 40)) < 1 && abs(skipWindow.frame.minY - (screen.frame.minY + 40)) < 1,
+                     "at the screen's bottom right", "\(skipWindow.frame) on \(screen.frame)")
+          // On the glass beside the card, then on the card's window, still clear.
+          await click(at: NSPoint(x: screen.frame.minX + 60, y: screen.frame.midY))
+          await click(at: NSPoint(x: replay.cardWindow.frame.midX, y: replay.cardWindow.frame.minY + 60))
+          await ctx.sleep(0.5)
+          ctx.expect(button.takesClicks && story() < IntroTiming.current.holdAt, "a click elsewhere skips nothing")
+          if way == "Escape" {
+            try press(53, "\u{1b}", in: replay.cardWindow)
+          } else {
+            await click(at: NSPoint(x: skipWindow.frame.midX, y: skipWindow.frame.midY)) {
+              ctx.captureScreen(screen, "developer/replay-intro-skip-hover")
+            }
+          }
+          try await ctx.waitUntil("at the welcome", timeout: 1) { story() == IntroTiming.current.holdAt }
+          try await ctx.waitUntil("Skip intro goes", timeout: 2) { button.alphaValue == 0 && !button.takesClicks }
+          await ctx.sleep(1)
+          ctx.expectEqual(story(), IntroTiming.current.holdAt, "it waits there for Get started")
+          ctx.captureScreen(screen, "developer/replay-intro-skipped-\(way == "Escape" ? "escape" : "button")")
+          try press(13, "w", .command, in: replay.cardWindow)
+          try await ctx.waitUntil("it ends, the windows back", timeout: 30) { IntroReplayWindow.current == nil }
+          ctx.expect(skipButton() == nil, "nothing of Skip intro is left")
+          ctx.expectEqual(untouched(), before, "nothing changed")
+        }
+      }
 
       try await ctx.step("at Speed 4× slower its clock runs 4× slower, and ⌘W ends it at once") {
         app.setDeveloperSpeed(.fourTimesSlower)

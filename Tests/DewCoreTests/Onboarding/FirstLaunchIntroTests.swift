@@ -321,6 +321,28 @@ final class FirstLaunchIntroTests: XCTestCase {
     }
   }
 
+  func testSkipIntroShowsOnlyWhileThereIsSomethingToSkip() {
+    let getStarted = timing.signStart + timing.welcome
+    var clock = FirstLaunchIntroClock(timing: timing)
+    XCTAssertEqual(clock.skip(at: 0), 0)
+    XCTAssertEqual(clock.frame(rippleTime: 1).skip, 1, accuracy: 1e-9)
+    XCTAssertEqual(clock.skip(at: getStarted - 0.3), 1, accuracy: 1e-9)
+    XCTAssertEqual(clock.skip(at: getStarted), 0, accuracy: 1e-9, "gone before Get started comes")
+    XCTAssertEqual(clock.skip(at: 60), 0)
+    // Skipped early it goes at once; late (Escape as Get started comes in) it doesn't come back.
+    for start in [2.0, getStarted + 0.2] {
+      clock = FirstLaunchIntroClock(timing: timing)
+      XCTAssertTrue(clock.jumpToWelcome(at: start))
+      XCTAssertEqual(clock.skip(at: start), start < getStarted ? 1 : 0, accuracy: 1e-9)
+      XCTAssertEqual(clock.skip(at: start + 0.3), 0, accuracy: 1e-9)
+      XCTAssertEqual(clock.skip(at: start + 20), 0, accuracy: 1e-9)
+    }
+    // No welcome to go to: nothing to press.
+    var straight = timing
+    straight.holdAt = -1
+    XCTAssertEqual(FirstLaunchIntroClock(timing: straight).skip(at: 2), 0)
+  }
+
   func testSkipGoesStraightToTheEnd() {
     var clock = FirstLaunchIntroClock(timing: timing)
     XCTAssertFalse(clock.frame(rippleTime: 3).isFinished)

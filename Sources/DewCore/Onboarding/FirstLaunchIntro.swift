@@ -397,6 +397,8 @@ public struct IntroFrame: Equatable, Sendable {
   public var welcome: Double
   /// Waiting for Get started: the welcome is held.
   public var holding: Bool
+  /// Skip intro: how much of it shows (0…1).
+  public var skip: Double
   /// The card's own glass, and dark's frost ahead of it.
   public var glass: Double
   public var frost: Double
@@ -410,12 +412,13 @@ public struct IntroFrame: Equatable, Sendable {
   public var isFinished: Bool
 
   public init(rippleTime: Double, signTime: Double, writeTime: Double? = nil, welcome: Double = 0, holding: Bool = false,
-              glass: Double, frost: Double, ink: Double?, sheet: Double, showsRipple: Bool, isFinished: Bool) {
+              skip: Double = 0, glass: Double, frost: Double, ink: Double?, sheet: Double, showsRipple: Bool, isFinished: Bool) {
     self.rippleTime = rippleTime
     self.signTime = signTime
     self.writeTime = writeTime ?? signTime
     self.welcome = welcome
     self.holding = holding
+    self.skip = skip
     self.glass = glass
     self.frost = frost
     self.ink = ink
@@ -456,8 +459,8 @@ public enum IntroNameMask: Equatable, Sendable {
   }
 }
 
-/// The card's side of the one clock: the glass intro's (seconds since its first frame on screen) gives each frame, and a
-/// click or Escape can advance to the welcome without losing the ending.
+/// The card's side of the one clock: the glass intro's (seconds since its first frame on screen) gives each frame, and
+/// Skip intro or Escape can advance to the welcome without losing the ending.
 public struct FirstLaunchIntroClock: Sendable {
   public let timing: IntroTiming
   /// Sign-in time when the card is at rest (`IntroTiming.settled`).
@@ -469,11 +472,13 @@ public struct FirstLaunchIntroClock: Sendable {
   @discardableResult
   public mutating func jumpToWelcome(at tr: Double) -> Bool {
     guard !skipped, timing.holdAt >= 0, resumedAt == nil, lead == 0 else { return false }
-    let ready = max(timing.holdAt, timing.signStart + timing.welcome + timing.welcomeDur)
-    guard tr < ready else { return false }
-    lead = ready - tr
+    guard tr < welcomeReady else { return false }
+    lead = welcomeReady - tr
     return true
   }
+
+  /// When the welcome waits with its button all the way in.
+  private var welcomeReady: Double { max(timing.holdAt, timing.signStart + timing.welcome + timing.welcomeDur) }
 
   /// When Get started was pressed (the glass's clock), with a welcome that waits (`IntroTiming.holdAt`).
   public private(set) var resumedAt: Double?
@@ -491,7 +496,7 @@ public struct FirstLaunchIntroClock: Sendable {
     let t = story - timing.signStart
     guard !skipped, t < settledAt else { return .settled }
     return IntroFrame(rippleTime: story, signTime: t, writeTime: tr + lead - timing.signStart, welcome: welcome(at: tr),
-                      holding: holding(at: tr), glass: timing.glass(at: story), frost: timing.frost(at: story),
+                      holding: holding(at: tr), skip: skip(at: tr), glass: timing.glass(at: story), frost: timing.frost(at: story),
                       ink: timing.ink(at: story), sheet: timing.sheet(at: story), showsRipple: story < timing.rippleEnd,
                       isFinished: false)
   }
@@ -514,6 +519,16 @@ public struct FirstLaunchIntroClock: Sendable {
     let shown = IntroEase.easeOutCubic(IntroEase.progress(tr + lead - timing.signStart, timing.welcome, timing.welcomeDur))
     guard let resumedAt else { return shown }
     return shown * (1 - IntroEase.easeOutCubic(IntroEase.progress(tr, resumedAt, timing.welcomeOut)))
+  }
+
+  /// How much of Skip intro shows at `tr`: in as the screen darkens, gone by the time Get started comes, or at once when
+  /// the intro is skipped. None without a welcome to skip to.
+  public func skip(at tr: Double) -> Double {
+    guard timing.holdAt >= 0, !skipped, resumedAt == nil else { return 0 }
+    let out = 0.3
+    var goes = timing.signStart + timing.welcome - out
+    if lead > 0 { goes = min(goes, welcomeReady - lead) }
+    return IntroEase.easeOutCubic(IntroEase.progress(tr, 0.4, 0.6)) * (1 - IntroEase.easeOutCubic(IntroEase.progress(tr, goes, out)))
   }
 
   /// Get started is pressed at `tr` (the glass's clock): the story runs on. Only once, and only while it's waiting for it

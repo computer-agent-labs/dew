@@ -883,6 +883,8 @@ final class SignInIntro: NSObject {
   private static let glassLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
   private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
   private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
+  /// Skip intro, over the card too: on a small screen the card's window, clear till its glass comes, can reach it.
+  private static let skipLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 4)
   /// The room around the card for its shadow.
   private static let shadowRoom: CGFloat = 48
 
@@ -903,6 +905,8 @@ final class SignInIntro: NSObject {
   private var glass: GlassIntro?
   /// The card's shadow while it plays (`SignInIntroShadow`).
   private var shadow: NSWindow?
+  /// Skip intro, in its own window (`IntroSkipButton`); none in a capture.
+  private var skipButton: (window: NSWindow, button: IntroSkipButton)?
   /// Host time of the glass's first frame on screen: the card's clock once the glass is gone runs on from it.
   private var origin: CFTimeInterval?
   /// The story's time at the last frame (`IntroFrame.rippleTime`: held while the welcome waits).
@@ -1105,7 +1109,7 @@ final class SignInIntro: NSObject {
     if capture == nil {
       glass.onAside = { [weak self] in
         guard let self, !isFinished else { return }
-        IntroStage.slideAside(keeping: [window] + (shadow.map { [$0] } ?? []))
+        IntroStage.slideAside(keeping: [window] + [shadow, skipButton?.window].compactMap { $0 })
       }
     }
     model.reveal = SignInCardReveal(frame: .hidden)
@@ -1124,6 +1128,9 @@ final class SignInIntro: NSObject {
     window.hasShadow = false
     shadow = makeShadowWindow()
     window.level = Self.cardLevel
+    if capture == nil, let screen = window.screen ?? NSScreen.main {
+      skipButton = IntroSkipButton.window(on: screen, level: Self.skipLevel) { [weak self] in self?.skipToWelcome() }
+    }
     // A prompt up already isn't among them: it's a pop-up at the end, as one that comes while it plays.
     windowsAtStart = FirstLaunchIntro.windowsAtStart(Self.otherAppsWindows().map { ($0.number, $0.owner) },
                                                      promptOwners: IntroStage.heldOwners)
@@ -1213,6 +1220,7 @@ final class SignInIntro: NSObject {
     guard !frame.isFinished else { return finish(playedThrough: true) }
     // A replay plays over its own card, whoever is signed in.
     guard isReplay || app.requiresSignIn else { return finish() }
+    skipButton?.button.show(frame.skip)
     // Until the name starts and the glass comes, nothing on the card changes: no updates (each one redraws it).
     let ringNamesIt = IntroTiming.current.nameByRing > 0 && frame.rippleTime >= (model.ring?.start ?? .infinity)
     if frame.signTime >= 0 || frame.glass > 0 || ringNamesIt || capture != nil {
@@ -1392,7 +1400,15 @@ final class SignInIntro: NSObject {
   fileprivate var cardWindow: NSWindow { window }
   fileprivate var glassForCapture: GlassIntro? { glass }
 
-  /// Click or Escape advances to Welcome. The press must not also activate Get started.
+  /// Skip intro and Escape: on to the welcome, waiting for Get started. False once it's there.
+  @discardableResult
+  private func skipToWelcome() -> Bool {
+    guard !isFinished, model.reveal.frame.welcome <= 0.5 else { return false }
+    return clock.jumpToWelcome(at: max(0, lastClock))
+  }
+
+  /// Escape goes on to the welcome; Skip intro takes its own click, and a click anywhere else does nothing. The press
+  /// must not also activate Get started.
   private func intercept(_ event: NSEvent) -> Bool {
     guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
     // A replay: ⌘W or ⌘. ends it, ⌘Q quits as ever, and Dew's other shortcuts wait (they'd act on a window under it).
@@ -1404,11 +1420,8 @@ final class SignInIntro: NSObject {
     }
     if event.type == .keyDown, event.modifierFlags.contains(.command) { return false }
     if event.type == .keyDown { watch?.key() }
-    let click = event.type == .leftMouseDown
-    let escape = event.type == .keyDown && event.keyCode == 53
-    if (click || escape), model.reveal.frame.welcome <= 0.5, clock.jumpToWelcome(at: max(0, lastClock)) {
-      return true
-    }
+    if event.type == .leftMouseDown, let skipButton, event.window === skipButton.window { return false }
+    if event.type == .keyDown, event.keyCode == 53, skipToWelcome() { return true }
     // Waiting at the welcome: Get started takes its click (nothing else on the card takes one yet: not its hidden
     // stoplights, nor a drag of its title bar off the glass), and Return, Enter or Space press it.
     if model.reveal.frame.holding {
@@ -1447,6 +1460,8 @@ final class SignInIntro: NSObject {
     window.hasShadow = true
     shadow?.orderOut(nil)
     shadow = nil
+    skipButton?.window.orderOut(nil)
+    skipButton = nil
     (NSApp as? DewApplication)?.interceptsEvent = nil
     // Played to the end, the sign-in card now at rest: only then is it the profile's one intro.
     if playedThrough { store?.markPlayed() }

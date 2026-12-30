@@ -26,7 +26,7 @@ final class DewApplication: DewEngineApplication {
   @MainActor var keyDownDispatched: ((NSEvent) -> Void)?
 
   /// Sees every event but the quit key before it's dispatched; true: it goes no further (the sign-in card's intro
-  /// skipping on a click or a key, `SignInIntro`).
+  /// taking every press while it plays, `SignInIntro`).
   @MainActor var interceptsEvent: ((NSEvent) -> Bool)?
 
   private static let pictureInput: [NSEvent.EventType: PageComebacks.Input] = [
