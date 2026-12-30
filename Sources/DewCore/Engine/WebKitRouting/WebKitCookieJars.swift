@@ -22,24 +22,33 @@ public enum WebKitCookieJars {
     public var loaded: PageEngine?
     /// Chromium had a Secure cookie of the site (one whose copy into WebKit DevTools' read checks) when last read.
     public var secure: Bool
+    /// `PageEngine.rawValue` → that store's protected (HttpOnly) persistent cookies of the site (`Protected`): which
+    /// store leads when both changed. Empty: a mark from before these, which leaves that to the rule without them.
+    public var protected: [String: Protected]
+    /// The same for protected session cookies, this run only (as `session`).
+    public var protectedSession: [String: Protected]?
 
     public init(lead: PageEngine, persistent: [String: String] = [:], session: [String: String]? = nil, loaded: PageEngine? = nil,
-                secure: Bool = false) {
+                secure: Bool = false, protected: [String: Protected] = [:], protectedSession: [String: Protected]? = nil) {
       self.lead = lead
       self.persistent = persistent
       self.session = session
       self.loaded = loaded
       self.secure = secure
+      self.protected = protected
+      self.protectedSession = protectedSession
     }
 
-    private enum CodingKeys: String, CodingKey { case lead, persistent, loaded, secure }
+    private enum CodingKeys: String, CodingKey { case lead, persistent, loaded, secure, protected }
     public init(from decoder: any Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
       lead = try c.decode(PageEngine.self, forKey: .lead)
       persistent = try c.decodeIfPresent([String: String].self, forKey: .persistent) ?? [:]
       loaded = try c.decodeIfPresent(PageEngine.self, forKey: .loaded)
       secure = try c.decodeIfPresent(Bool.self, forKey: .secure) ?? false
+      protected = try c.decodeIfPresent([String: Protected].self, forKey: .protected) ?? [:]
       session = nil
+      protectedSession = nil
     }
     public func encode(to encoder: any Encoder) throws {
       var c = encoder.container(keyedBy: CodingKeys.self)
@@ -47,7 +56,24 @@ public enum WebKitCookieJars {
       try c.encode(persistent, forKey: .persistent)
       try c.encodeIfPresent(loaded, forKey: .loaded)
       if secure { try c.encode(secure, forKey: .secure) }
+      if !protected.isEmpty { try c.encode(protected, forKey: .protected) }
     }
+  }
+
+  /// A store's protected (HttpOnly) cookies of a site, as hashes: their set (`keys`: domain, path and name), and the
+  /// cookies with their values and flags but no expiry (`values`: a server renewing one's lifetime doesn't change it). A
+  /// site's server sets these, a sign-in or a sign-out among them; a page's script can't. No cookie can be told from
+  /// either.
+  public struct Protected: Codable, Sendable, Equatable {
+    public let keys: String
+    public let values: String
+  }
+
+  public static func protected(_ cookies: [CookieRecord], session: Bool) -> Protected {
+    let mine = cookies.filter { $0.isHTTPOnly && $0.isSession == session }.map(comparable)
+    return Protected(keys: digest(mine.map { [$0.domain, $0.path, $0.name].joined(separator: "\u{1F}") }),
+                     values: digest(mine.map { [$0.domain, $0.path, $0.name, $0.value, $0.secure ? "s" : "", $0.sameSite.rawValue]
+                                         .joined(separator: "\u{1F}") }))
   }
 
   /// The site's cookies of a store: its registrable domain's, never a partitioned one (it belongs to another site's
@@ -110,11 +136,14 @@ public enum WebKitCookieJars {
   /// A hash of a site's persistent or session cookies (`cookies(of:in:)`) in the comparable form: no cookie can be told
   /// from it.
   public static func hash(_ cookies: [CookieRecord], session: Bool) -> String {
-    let lines = cookies.filter { $0.isSession == session }.map(comparable).map {
+    digest(cookies.filter { $0.isSession == session }.map(comparable).map {
       [$0.domain, $0.path, $0.name, $0.value, $0.secure ? "s" : "", $0.httpOnly ? "h" : "", $0.sameSite.rawValue, $0.day.map(String.init) ?? ""]
         .joined(separator: "\u{1F}")
-    }.sorted()
-    return SHA256.hash(data: Data(lines.joined(separator: "\u{1E}").utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    })
+  }
+
+  private static func digest(_ lines: [String]) -> String {
+    SHA256.hash(data: Data(lines.sorted().joined(separator: "\u{1E}").utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
   /// The keys of a store's cookies of a site that changed between two reads (set, changed or gone).
@@ -129,7 +158,10 @@ public enum WebKitCookieJars {
     Mark(lead: lead,
          persistent: [PageEngine.chromium.rawValue: hash(chromium, session: false), PageEngine.webkit.rawValue: hash(webKit, session: false)],
          session: [PageEngine.chromium.rawValue: hash(chromium, session: true), PageEngine.webkit.rawValue: hash(webKit, session: true)],
-         loaded: loaded, secure: chromium.contains(where: \.isSecure))
+         loaded: loaded, secure: chromium.contains(where: \.isSecure),
+         protected: [PageEngine.chromium.rawValue: protected(chromium, session: false), PageEngine.webkit.rawValue: protected(webKit, session: false)],
+         protectedSession: [PageEngine.chromium.rawValue: protected(chromium, session: true),
+                            PageEngine.webkit.rawValue: protected(webKit, session: true)])
   }
 
   /// What a check does for a joined site.
@@ -151,7 +183,8 @@ public enum WebKitCookieJars {
                           opensIn: @autoclosure () -> PageEngine, prints: [PageEngine: Prints] = [:]) -> Step {
     let sets: [PageEngine: [CookieRecord]] = [.chromium: chromium, .webkit: webKit]
     if Set(chromium.map(comparable)) == Set(webKit.map(comparable)) { return .level }
-    let moved = PageEngine.allCases.filter { changed(prints[$0] ?? Self.prints(sets[$0] ?? []), in: $0, since: mark) }
+    let now = Dictionary(uniqueKeysWithValues: PageEngine.allCases.map { engine in (engine, prints[engine] ?? Self.prints(sets[engine] ?? [])) })
+    let moved = PageEngine.allCases.filter { engine in now[engine].map { changed($0, in: engine, since: mark) } ?? true }
     switch moved.count {
     case 0:
       // Neither changed, yet they differ: a run's first look at session cookies (WebKit lost them at quit) or a write that
@@ -160,10 +193,28 @@ public enum WebKitCookieJars {
     case 1:
       return .copy(from: moved[0])
     default:
+      if let protected = protectedLead(now, since: mark) { return .copy(from: protected) }
       if livePages.count == 1, let open = livePages.first { return .copy(from: open) }
       let lead = mark.loaded ?? opensIn()
       return livePages.isEmpty ? .copy(from: lead) : .wait(lead: lead)
     }
+  }
+
+  /// When both stores changed since `mark`: the one engine whose protected cookies changed (`Protected`), by their set
+  /// first (one gained or lost a cookie: a sign-in or sign-out), then by their values; nil when both or neither did, or
+  /// the mark has none of these hashes. Each store's set is copied whole, so a sign-in reaches the other engine's open page
+  /// at once and a script's cookie on the other side doesn't undo it.
+  static func protectedLead(_ prints: [PageEngine: Prints], since mark: Mark) -> PageEngine? {
+    var keys: [PageEngine] = [], values: [PageEngine] = []
+    for engine in PageEngine.allCases {
+      guard let kept = mark.protected[engine.rawValue], let now = prints[engine] else { return nil }
+      var pairs = [(kept, now.protected)]
+      if let session = mark.protectedSession?[engine.rawValue] { pairs.append((session, now.protectedSession)) }
+      if pairs.contains(where: { $0.0.keys != $0.1.keys }) { keys.append(engine) }
+      if pairs.contains(where: { $0.0.values != $0.1.values }) { values.append(engine) }
+    }
+    if keys.count == 1 { return keys[0] }
+    return values.count == 1 ? values[0] : nil
   }
 
   /// Whether `engine`'s set of a site (`cookies(of:in:)`) changed since `mark`: its persistent cookies, and its session
@@ -177,10 +228,13 @@ public enum WebKitCookieJars {
   public struct Prints: Sendable, Equatable {
     public let persistent: String
     public let session: String
+    public let protected: Protected
+    public let protectedSession: Protected
   }
 
   public static func prints(_ set: [CookieRecord]) -> Prints {
-    Prints(persistent: hash(set, session: false), session: hash(set, session: true))
+    Prints(persistent: hash(set, session: false), session: hash(set, session: true), protected: protected(set, session: false),
+           protectedSession: protected(set, session: true))
   }
 
   public static func changed(_ prints: Prints, in engine: PageEngine, since mark: Mark) -> Bool {

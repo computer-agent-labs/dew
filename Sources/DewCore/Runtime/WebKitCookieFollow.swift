@@ -168,7 +168,10 @@ public final class WebKitCookieFollow {
   /// Forgets what this run did, as a new run starts with: no site topped up or loaded, no warm-up
   /// (tests of a run's first loads; the marks stay, without their session cookies' part, as a relaunch reads them).
   public func startOverAsANewRun() {
-    for key in marks.keys { marks[key]?.session = nil }
+    for key in marks.keys {
+      marks[key]?.session = nil
+      marks[key]?.protectedSession = nil
+    }
     lastEngine = [:]
     toppedUp = []
     dueTopUps = [:]
