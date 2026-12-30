@@ -831,7 +831,8 @@ final class TitlePill: NSView {
     // a mini-window, not on a private page (its incognito tag's place); a report, or a page with summaries on.
     s.showsSummary = Self.summaryButtonShown && !miniWindow && !s.isPrivate
       && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
-    // Translate's button: the page is in another language than the Mac's (`TopBarExtras.showsTranslator`).
+    // Translate's button: the page is in neither the Mac's language nor the one it would be translated into
+    // (`TopBarExtras.showsTranslator`).
     s.showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
     s.hasVideo = live.hasVideo
     s.inPictureInPicture = live.isInPictureInPicture

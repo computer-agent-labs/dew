@@ -12,7 +12,8 @@ extension AppExtras {
 protocol TopBarExtras: AnyObject {
   /// The summary's button before the title (`TitlePill.summaryButtonShown`).
   func summaryButton(app: AppState, side: Bool) -> (any TitleSummaryButton)?
-  /// Whether Translate's button shows for `tab`: its language isn't the Mac's, and Reword and translate may run on it.
+  /// Whether Translate's button shows for `tab`: its language is neither the Mac's nor the one pages are translated into,
+  /// and Reword and translate may run on it.
   func showsTranslator(on tab: BrowserTab, app: AppState) -> Bool
   /// Translate's button pressed: Translate page, on `tab`.
   func translate(_ tab: BrowserTab, app: AppState)
