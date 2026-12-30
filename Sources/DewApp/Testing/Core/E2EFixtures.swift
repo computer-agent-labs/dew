@@ -15,6 +15,8 @@ final class E2EFixtures {
   /// The alt pages over TLS with a self-signed certificate (`https://localhost:<port>`): a certificate warning with no
   /// internet. Nil when the server couldn't make one.
   private(set) var badCertOrigin: URL?
+  /// The bad-certificate pages from a server that also asks for a client certificate nobody has. Nil without it.
+  private(set) var certificateAskingOrigin: URL?
   /// The bad-certificate server behind one still starting (`https://localhost:<port>`): while `setStarting(ms:)` runs,
   /// every handshake is refused (ERR_SSL_VERSION_OR_CIPHER_MISMATCH); after it, the certificate warning. Nil without it.
   private(set) var startingOrigin: URL?
@@ -52,6 +54,7 @@ final class E2EFixtures {
     comebackOrigin = cfg["comebackOrigin"].string.flatMap(URL.init(string:))
     invalidHostURL = cfg["invalidHostURL"].string.flatMap(URL.init(string:))
     badCertOrigin = cfg["badCertOrigin"].string.flatMap { $0.isEmpty ? nil : URL(string: $0 + "/") }
+    certificateAskingOrigin = cfg["certificateAskingOrigin"].string.flatMap { $0.isEmpty ? nil : URL(string: $0 + "/") }
     startingOrigin = cfg["startingOrigin"].string.flatMap { $0.isEmpty ? nil : URL(string: $0 + "/") }
     return true
   }

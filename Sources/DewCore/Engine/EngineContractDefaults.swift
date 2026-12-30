@@ -73,6 +73,9 @@ public extension BrowserEngine {
   func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool { false }
   func httpAllowed(host: String, profile: ProfileKind) -> Bool? { nil }
   @discardableResult
+  func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int { 0 }
+  func interruptedByChoosing(for server: ClientCertificateChoices.Server, on page: any BrowserHandle) -> ClientCertificateInterruption? { nil }
+  @discardableResult
   func allowHttp(host: String, profile: ProfileKind) -> Bool { false }
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     await setCookies(cookies.compactMap(\.httpCookie), profile: profile)

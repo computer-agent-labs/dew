@@ -20,11 +20,16 @@ public struct AgentErrorCard: Equatable, Sendable {
   /// The card still shows while its page loads again (Continue anyway, Try Again, a reload, the card's own retries): its
   /// answer is under way, so it's waited for, not given again (a second Continue anyway restarts the load).
   public let loading: Bool
+  /// The site asked for a certificate (`TabRuntime.clientCertificateStatus`): its card, whose Choose a certificate is the
+  /// person's.
+  public let clientCertificate: ClientCertificateChoices.Status?
 
-  public init(error: LoadError, leaving: Bool = false, loading: Bool = false) {
+  public init(error: LoadError, leaving: Bool = false, loading: Bool = false,
+              clientCertificate: ClientCertificateChoices.Status? = nil) {
     self.error = error
     self.leaving = leaving
     self.loading = loading
+    self.clientCertificate = clientCertificate
   }
 
   /// Dew shows its card for `error`: any load error but ERR_ABORTED (`TabRuntime` keeps that one out of the page's load
@@ -67,7 +72,8 @@ public struct AgentErrorCard: Equatable, Sendable {
         + "(dismiss is Go back, accept is Continue anyway)"
     }
     let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: true, seed: Self.seed,
-                                        httpsFirst: error.httpsFirst, securityWarning: error.securityWarning)
+                                        httpsFirst: error.httpsFirst, securityWarning: error.securityWarning,
+                                        clientCertificate: clientCertificate)
     let title = content.map { " (\($0.title))" } ?? ""
     let way: String
     switch content?.action {
@@ -75,6 +81,7 @@ public struct AgentErrorCard: Equatable, Sendable {
     case .editURL?: way = "dew navigate <url> loads another address"
     case .openSuggestedSite?:
       way = "dew navigate \(error.securityWarning?.suggestedURL?.absoluteString ?? "<url>") opens the site it looks like"
+    case .chooseCertificate?: way = "only the person can choose a certificate, in Dew"
     default: way = "dew reload tries again"
     }
     return "the page shows Dew's error card for \(host)\(title), so nothing was done: \(way)"
@@ -123,7 +130,7 @@ public struct AgentErrorCard: Equatable, Sendable {
     let game = offersGame && RaccoonGame.replacesTryAgain(error)
     let content = ErrorPageContent.make(code: error.code, url: url, canGoBack: canGoBack, seed: Self.seed, noWayPast: noWayPast,
                                         clock: ServerClock.shared.skew(), reloadsByItself: game, httpsFirst: error.httpsFirst,
-                                        securityWarning: error.securityWarning)
+                                        securityWarning: error.securityWarning, clientCertificate: clientCertificate)
     if isCertificate { return certificateReadout(content, noWayPast: noWayPast, personOnly: personOnly) }
     if error.httpsFirst || error.securityWarning != nil { return insecureSiteReadout(content, extras: extras) }
     let local = extras.local
@@ -136,6 +143,8 @@ public struct AgentErrorCard: Equatable, Sendable {
       ways.append(.init(button: ErrorPageContent.Action.goBack.rawValue, command: "dew back", note: nil))
     case .editURL?:
       ways.append(.init(button: ErrorPageContent.Action.editURL.rawValue, command: "dew navigate <url>", note: nil))
+    case .chooseCertificate?:
+      ways.append(.init(button: ErrorPageContent.Action.chooseCertificate.rawValue, command: nil, note: "only the person can, in Dew"))
     case _ where game:
       // The card's button is the game, which is the person's; it has no Try Again, but ⌘R still tries at once.
       ways.append(.init(button: RaccoonGame.playTitle, command: nil, note: "only the person can, in Dew"))

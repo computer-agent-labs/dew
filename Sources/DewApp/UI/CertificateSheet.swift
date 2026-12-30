@@ -42,6 +42,28 @@ struct PageConnectionReadout {
 
 /// Names read from a certificate (DER).
 enum CertificateNames {
+  /// Whose it is, as Keychain Access names it.
+  static func subject(of der: Data) -> String? {
+    guard let certificate = SecCertificateCreateWithData(nil, der as CFData),
+          let name = SecCertificateCopySubjectSummary(certificate) as String?, !name.isEmpty else { return nil }
+    return name
+  }
+
+  /// The authority that issued it by its own name ("Acme Employee CA"), else its organization: what tells one person's
+  /// certificates apart.
+  static func issuingAuthority(of der: Data) -> String? {
+    guard let certificate = SecCertificateCreateWithData(nil, der as CFData),
+          let values = SecCertificateCopyValues(certificate, [kSecOIDX509V1IssuerName] as CFArray, nil) as? [String: Any],
+          let parts = (values[kSecOIDX509V1IssuerName as String] as? [String: Any])?[kSecPropertyKeyValue as String] as? [[String: Any]]
+    else { return nil }
+    func part(_ oid: CFString) -> String? {
+      parts.first { $0[kSecPropertyKeyLabel as String] as? String == oid as String }?[kSecPropertyKeyValue as String] as? String
+    }
+    return part(kSecOIDCommonName) ?? part(kSecOIDOrganizationName)
+  }
+
+  static func expiry(of der: Data) -> Date? { ClientCertificateFacts(der: der)?.notAfter }
+
   /// Who issued it: the issuer's organization ("Let's Encrypt"), else its common name.
   static func issuer(of der: Data) -> String? {
     guard let certificate = SecCertificateCreateWithData(nil, der as CFData),

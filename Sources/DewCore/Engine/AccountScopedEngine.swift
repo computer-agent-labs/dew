@@ -81,6 +81,17 @@ public final class AccountScopedEngine: BrowserEngine {
     return wrapped.allowHttp(host: host, profile: profile)
   }
 
+  @discardableResult
+  public func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int {
+    guard !refuse() else { return 0 }
+    return wrapped.forgetClientCertificates(profile: profile, choosingFor: server)
+  }
+
+  public func interruptedByChoosing(for server: ClientCertificateChoices.Server, on page: any BrowserHandle) -> ClientCertificateInterruption? {
+    guard !refuse() else { return nil }
+    return wrapped.interruptedByChoosing(for: server, on: page)
+  }
+
   public func clearCookies(profile: ProfileKind) async -> Bool {
     guard !refuse() else { return false }
     return await wrapped.clearCookies(profile: profile)

@@ -106,6 +106,20 @@ public final class MockBrowserEngine: BrowserEngine {
     didClearData?()
     return .cleared
   }
+  /// `forgetClientCertificates` calls, oldest first.
+  public private(set) var forgottenClientCertificates: [(profile: ProfileKind, choosingFor: ClientCertificateChoices.Server?)] = []
+  /// What `forgetClientCertificates` says it stopped.
+  public var downloadsStoppedByForgetting = 0
+  @discardableResult
+  public func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int {
+    forgottenClientCertificates.append((profile, server))
+    return server == nil ? 0 : downloadsStoppedByForgetting
+  }
+  /// What `interruptedByChoosing` answers.
+  public var interruption: ClientCertificateInterruption?
+  public func interruptedByChoosing(for server: ClientCertificateChoices.Server, on page: any BrowserHandle) -> ClientCertificateInterruption? {
+    interruption
+  }
   public func clearCookies(profile: ProfileKind) async -> Bool {
     cookieStores[profile] = nil
     didClearData?()

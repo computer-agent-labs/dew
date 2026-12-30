@@ -103,6 +103,9 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var heldDialogs: [any JSDialogRequest] = []
   var httpAuthCredentials: (username: String, password: String)?
   var certificateProceed = false
+  private(set) var clientCertificateRequests: [any ClientCertificateRequest] = []
+  /// What each question for a certificate is answered (nil: none).
+  var clientCertificateAnswer: (any ClientCertificateRequest) -> Int? = { _ in nil }
   /// On: certificate questions are taken and left unanswered (`heldCertificateDecisions`), as a card still on screen.
   var holdsCertificateDecisions = false
   private(set) var heldCertificateDecisions: [any CertificateErrorRequest] = []
@@ -171,6 +174,10 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
     certificateRequests.append((request.url, request.errorCode, request.canProceed))
     if holdsCertificateDecisions { heldCertificateDecisions.append(request); return }
     request.respond(proceed: certificateProceed)
+  }
+  func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) {
+    clientCertificateRequests.append(request)
+    request.respond(selectedIndex: clientCertificateAnswer(request))
   }
   func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
     fileChooserRequests += 1

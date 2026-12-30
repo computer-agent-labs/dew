@@ -12,9 +12,11 @@
 //
 // Dynamic routes (all no-store):
 //   /__config.js                 window.FIXTURE = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL,
-//                                badCertOrigin, startingOrigin}
+//                                badCertOrigin, certificateAskingOrigin, startingOrigin}
 //   badCertOrigin                https://localhost:<port>, the alt pages over TLS with a self-signed certificate made at
 //                                start (openssl): a certificate warning with no internet. Empty when openssl fails.
+//   certificateAskingOrigin      https://localhost:<port>, the bad-certificate pages from a server that asks for a client
+//                                certificate of an authority nobody has one from, and answers without. Empty without it.
 //   startingOrigin               https://localhost:<port>, the bad-certificate server behind a server still starting:
 //                                while /__starting?ms=N runs, every handshake is refused (a TLS protocol_version alert,
 //                                Chromium's ERR_SSL_VERSION_OR_CIPHER_MISMATCH); after it, connections pass through to
@@ -114,7 +116,7 @@ const reports = new Map();
 const hits = new Map();
 const requestLog = new Map();
 const hanging = new Set();
-let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '', badCertOrigin = '', startingOrigin = '';
+let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '', badCertOrigin = '', certificateAskingOrigin = '', startingOrigin = '';
 let startingUntil = 0, startingRefused = 0;  // /__starting: refusing handshakes until then; how many it has refused
 let comebackPort = 0, comeback = null;
 const gates = new Map();  // key → requests held while the gate is closed
@@ -526,7 +528,7 @@ async function route(req, res, url, isAlt) {
 
   if (p === '/__config.js') {
     const cfg = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', badCertOrigin,
-                 startingOrigin, servedFrom: isAlt ? 'alt' : 'primary'};
+                 certificateAskingOrigin, startingOrigin, servedFrom: isAlt ? 'alt' : 'primary'};
     return send(res, 200, `window.FIXTURE = ${JSON.stringify(cfg)};\n`, {'Content-Type': 'text/javascript; charset=utf-8'});
   }
   if (p === '/__health') return send(res, 200, 'ok', {'Content-Type': 'text/plain'});
@@ -839,6 +841,7 @@ altOrigin = `http://${host}:${altPort}`;
 refusedOrigin = `http://${host}:${refusedPort}`;
 comebackOrigin = `http://${host}:${comebackPort}`;
 badCertOrigin = badCert ? `https://localhost:${badCert.port}` : '';
+certificateAskingOrigin = badCert?.askingPort ? `https://localhost:${badCert.askingPort}` : '';
 const starting = badCert ? await startStartingServer(badCert.port) : null;
 startingOrigin = starting ? `https://localhost:${starting.port}` : '';
 const info = {ready: true, url: origin, altURL: altOrigin, refusedURL: refusedOrigin, badCertURL: badCertOrigin, port, altPort, root,
@@ -871,7 +874,11 @@ async function startBadCertServer() {
       await new Promise((resolve, reject) => { v6.once('error', reject); v6.listen(port, '::1', resolve); });
       servers.push(v6);
     } catch (e) { log(`bad-certificate server: no ::1 (${e.message})`); }
-    return {port, servers};
+    // The same pages from a server that asks for a client certificate too; the authority it names is its own certificate.
+    const asking = https.createServer({...options, ca: [options.cert], requestCert: true, rejectUnauthorized: false, keepAliveTimeout: 60000}, handler(true));
+    const askingPort = await listen(asking, 0);
+    servers.push(asking);
+    return {port, askingPort, servers};
   } catch (e) {
     log(`bad-certificate server not started: ${e.message}`);
     return null;

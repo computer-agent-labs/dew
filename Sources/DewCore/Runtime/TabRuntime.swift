@@ -60,6 +60,8 @@ public protocol TabRuntimeHost: AnyObject {
   func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
+  /// A server asks for a certificate: the ones that match, for the person to choose from.
+  func present(clientCertificate: ClientCertificateQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?)
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?)
   /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth) and its questions about files on the Mac.
@@ -73,6 +75,12 @@ public protocol TabRuntimeHost: AnyObject {
   func chooseDownloadFolder(for suggestedFilename: String, completion: @escaping @MainActor (URL?) -> Void)
   func downloadStarted(_ item: any DownloadItem)
   func downloadUpdated(_ item: any DownloadItem)
+  /// Choosing a certificate again on `browser`'s page interrupts something: ask first, and `goOn` only on a yes.
+  /// `isAnother`: one was sent.
+  func confirmChoosingCertificate(interrupting interruption: ClientCertificateInterruption, isAnother: Bool, for tab: BrowserTab?,
+                                  asking browser: any BrowserHandle, goOn: @escaping @MainActor @Sendable () -> Void)
+  /// Choosing a certificate again for `tab`'s site stopped `count` downloads (at least one), all told at once.
+  func downloadsStoppedByCertificate(_ count: Int, for tab: BrowserTab?)
   func linkHovered(_ url: URL?, in tab: BrowserTab?)
   /// A link from another app redirected before its first page loaded (`TabLiveState.openingFromExternalLink`).
   func externalLinkDidRedirect(_ tab: BrowserTab)
@@ -104,6 +112,9 @@ public protocol TabRuntimeHost: AnyObject {
 
 public extension TabRuntimeHost {
   func paneTookKeyboard(_ tab: BrowserTab) {}
+  func confirmChoosingCertificate(interrupting interruption: ClientCertificateInterruption, isAnother: Bool, for tab: BrowserTab?,
+                                  asking browser: any BrowserHandle, goOn: @escaping @MainActor @Sendable () -> Void) { goOn() }
+  func downloadsStoppedByCertificate(_ count: Int, for tab: BrowserTab?) {}
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {}
   func extensionWindowDidOpen() {}
   func peekWentFullScreen(_ popup: any BrowserHandle) {}
@@ -122,6 +133,7 @@ public extension TabRuntimeHost {
   func present(permission: any PermissionRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { permission.dismissUnseen() }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { mediaCapture.respond(allowed: [], remember: false) }
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { httpAuth.respond(username: nil, password: nil) }
+  func present(clientCertificate: ClientCertificateQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { clientCertificate.dismissUnseen() }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { externalProtocol.respond(open: false, remember: false) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) { deviceChooser.dismiss() }
@@ -794,6 +806,142 @@ public final class TabRuntime {
     mainDocumentsStarted[id] = nil
   }
 
+  // MARK: Client certificates
+
+  /// What the person sends each server that asks who they are (`ClientCertificateChoices`), for both engines' pages.
+  public let clientCertificates = ClientCertificateChoices()
+  /// Pages loaded ahead whose load waits on a certificate: asked once they're shown, or by the page that goes to the same
+  /// server first (`lendClientCertificate`). Never answered "none" meanwhile: the engine keeps an answer for the server.
+  private var heldClientCertificates: [ObjectIdentifier: [ClientCertificateQuestion]] = [:]
+  /// Whether each page's navigation under way sends a form, and the pages whose document came from one: choosing a
+  /// certificate again never sends it twice (`chooseClientCertificate`).
+  private var sendingForm: [ObjectIdentifier: Bool] = [:]
+  private var formDocuments: Set<ObjectIdentifier> = []
+
+  func answerClientCertificate(_ request: any ClientCertificateRequest, browser: any BrowserHandle) {
+    let id = ObjectIdentifier(browser)
+    guard let question = clientCertificates.ask(request, profile: browser.profile, browser: id) else { return }
+    let isSpare = spareBrowser?.handle === browser
+    guard isSpare || tab(for: browser).map({ loadedAhead.contains($0.id) && !visibleTabIDs.contains($0.id) }) == true else {
+      return present(question, of: browser)
+    }
+    if isSpare { spareBrowser?.preloadTainted = true }
+    heldClientCertificates[id, default: []].append(question)
+    // A page on screen may be on its way there already.
+    for page in visibleTabIDs.compactMap({ browsers[$0] }) + popupHandles.values {
+      lendClientCertificate(to: page, for: .init(profile: page.profile, url: page.addresses.pending))
+    }
+  }
+
+  /// Nothing for a question another page's card answered while it was held.
+  private func present(_ question: ClientCertificateQuestion, of browser: any BrowserHandle) {
+    guard question.isOpen else { return }
+    guard let host else { question.dismissUnseen(); return }
+    host.present(clientCertificate: question, for: askingTab(for: browser), asking: browser)
+  }
+
+  /// `browser` goes to a server a page loaded ahead holds a question for: its card shows here. WebKit has the page wait for
+  /// that connection, 10 s or more, before it asks for itself.
+  private func lendClientCertificate(to browser: any BrowserHandle, for server: ClientCertificateChoices.Server?) {
+    guard let server, spareBrowser?.handle !== browser,
+          tab(for: browser).map({ !loadedAhead.contains($0.id) || visibleTabIDs.contains($0.id) }) ?? true,
+          !clientCertificates.isAsking(ObjectIdentifier(browser), for: server),
+          let question = heldClientCertificates.values.joined().first(where: { $0.server == server && $0.isOpen && $0.borrower == nil })
+    else { return }
+    question.lend(to: ObjectIdentifier(browser))
+    host?.present(clientCertificate: question, for: askingTab(for: browser), asking: browser)
+  }
+
+  private func takeHeldClientCertificates(of browser: any BrowserHandle) -> [ClientCertificateQuestion] {
+    heldClientCertificates.removeValue(forKey: ObjectIdentifier(browser)) ?? []
+  }
+
+  /// A page's main-frame navigation goes ahead: the cards of the page it leaves go, and the engine forgets a "none" the
+  /// person never chose, so the server asks this time.
+  private func clientCertificatesNavigate(_ browser: any BrowserHandle, _ request: NavigationRequest) {
+    sendingForm[ObjectIdentifier(browser)] = !EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody)
+    let next = ClientCertificateChoices.Server(profile: browser.profile, url: request.url)
+    if !request.isRedirect {
+      let id = ObjectIdentifier(browser)
+      heldClientCertificates[id]?.removeAll { $0.server != next }
+      clientCertificates.pageGone(id, for: next)
+    }
+    if clientCertificates.mustForget(before: request.url, profile: browser.profile) {
+      engine.forgetClientCertificates(profile: browser.profile, choosingFor: nil)
+    }
+    lendClientCertificate(to: browser, for: next)
+  }
+
+  /// A page's document started: its server let it in with the answer it got.
+  private func clientCertificatesDocumentStarted(_ browser: any BrowserHandle) {
+    let id = ObjectIdentifier(browser)
+    if let form = sendingForm.removeValue(forKey: id) {
+      if form { formDocuments.insert(id) } else { formDocuments.remove(id) }
+    }
+    ClientCertificateChoices.Server(profile: browser.profile, url: browser.addresses.document).map(clientCertificates.pageOpened)
+  }
+
+  private func clientCertificatePageClosed(_ browser: any BrowserHandle) {
+    sendingForm[ObjectIdentifier(browser)] = nil
+    formDocuments.remove(ObjectIdentifier(browser))
+    _ = takeHeldClientCertificates(of: browser)
+    clientCertificates.pageGone(ObjectIdentifier(browser))
+    let profile = browser.profile
+    guard profile.isIncognito, !browsers.values.contains(where: { $0 !== browser && $0.profile == profile }),
+          !popupHandles.values.contains(where: { $0 !== browser && $0.profile == profile }) else { return }
+    clientCertificates.sessionEnded(profile)
+  }
+
+  /// The certificate `tab`'s page sent its server, for its site menu and error page; nil for one that never asked.
+  public func clientCertificateStatus(of tab: BrowserTab) -> ClientCertificateChoices.Status? {
+    browsers[tab.id].flatMap(clientCertificateServer).flatMap { clientCertificates.status(of: $0) }
+  }
+
+  public func clientCertificateStatus(of browser: any BrowserHandle) -> ClientCertificateChoices.Status? {
+    clientCertificateServer(browser).flatMap { clientCertificates.status(of: $0) }
+  }
+
+  private func clientCertificateServer(_ browser: any BrowserHandle) -> ClientCertificateChoices.Server? {
+    ClientCertificateChoices.Server(profile: browser.profile, url: browser.state.lastError?.failedURL ?? browser.state.url)
+  }
+
+  /// The site menu's Change or Choose, and the error page's button: the server's answer is forgotten and the page loads
+  /// again, so its card comes back. When that interrupts something it asks first, with nothing touched yet: on a Chromium
+  /// page too, when a WebKit page sent the same server a certificate, as then its WebKit pages lose their connections.
+  public func chooseClientCertificate(_ browser: any BrowserHandle) {
+    guard let server = clientCertificateServer(browser) else { return }
+    guard let host, let interruption = engine.interruptedByChoosing(for: server, on: browser) else {
+      return chooseClientCertificate(browser, for: server)
+    }
+    var isAnother = false
+    if case .certificate? = clientCertificates.status(of: server)?.answer { isAnother = true }
+    host.confirmChoosingCertificate(interrupting: interruption, isAnother: isAnother, for: askingTab(for: browser), asking: browser) {
+      [weak self, weak browser] in
+      // The page may have closed or gone elsewhere meanwhile.
+      guard let self, let browser, self.askingTab(for: browser) != nil, self.clientCertificateServer(browser) == server else { return }
+      self.chooseClientCertificate(browser, for: server)
+    }
+  }
+
+  private func chooseClientCertificate(_ browser: any BrowserHandle, for server: ClientCertificateChoices.Server) {
+    clientCertificates.forget(server)
+    let stopped = engine.forgetClientCertificates(profile: browser.profile, choosingFor: server)
+    if stopped > 0 { host?.downloadsStoppedByCertificate(stopped, for: askingTab(for: browser)) }
+    let error = browser.state.lastError
+    if error?.isPost ?? formDocuments.contains(ObjectIdentifier(browser)), let url = error?.failedURL ?? browser.state.url {
+      browser.load(url)  // a reload would send the form again
+    } else if error != nil {
+      browser.retryFailedLoad()  // it never committed on a WebKit page: its address again
+    } else {
+      browser.reload(ignoringCache: false)
+    }
+  }
+
+  public func chooseClientCertificate(_ tab: BrowserTab) {
+    guard let browser = browsers[tab.id] else { return }
+    chooseClientCertificate(browser)
+  }
+
   // MARK: Error cards for agents
 
   /// The error card each browser last showed (`AgentErrorCard`), how many main documents it had started by then (a
@@ -822,7 +970,7 @@ public final class TabRuntime {
         return AgentErrorCard(error: error, leaving: true)
       }
       let seenIdle = errorCardsSeen[id].map { $0.error == error && $0.idle } ?? false
-      return AgentErrorCard(error: error, loading: state.isLoading && seenIdle)
+      return AgentErrorCard(error: error, loading: state.isLoading && seenIdle, clientCertificate: clientCertificateStatus(of: browser))
     }
     guard state.isLoading, let seen = errorCardsSeen[id], seen.documents == mainDocumentsStarted[id, default: 0] else { return nil }
     return AgentErrorCard(error: seen.error, leaving: true)
@@ -2562,8 +2710,10 @@ public final class TabRuntime {
       guard loadedAhead.remove(tab.id) != nil else { continue }
       let ended = loadEndedAhead.removeValue(forKey: tab.id) == tab.liveState.documentGeneration
       guard let handle = browsers[tab.id] else { continue }
+      let heldCertificates = takeHeldClientCertificates(of: handle)
       // It was answered no while hidden: loaded again now, where its question shows over its own page (its history kept).
       if asked {
+        clientCertificates.pageGone(ObjectIdentifier(handle))
         // A page refused before its first document committed (a certificate) has nothing to reload: loaded at its address.
         // (Nor one whose only document is the blank page a browser starts on.)
         if let url = tab.url, handle.state.documentURL.map({ $0.scheme?.lowercased() == "about" }) ?? true {
@@ -2572,6 +2722,11 @@ public final class TabRuntime {
           handle.reload(ignoringCache: false)
         }
         continue
+      }
+      // Its load still waits on these: shown now, over its own page.
+      for question in heldCertificates {
+        question.giveBack()  // another page's card for it goes
+        present(question, of: handle)
       }
       if ended { documentLoaded(tab, state: handle.state) }
     }
@@ -2622,6 +2777,11 @@ public final class TabRuntime {
     // Only a page freed in place before had a place to keep: any history it has now is its own load ahead's (a redirect,
     // a route), and a page that can't be freed in place would never go.
     let keepsPlace = freedBeforeAhead.contains(tab.id)
+    // A load waiting on a certificate would never end: let go without one.
+    if let handle = browsers[tab.id] {
+      _ = takeHeldClientCertificates(of: handle)
+      clientCertificates.pageGone(ObjectIdentifier(handle))
+    }
     if keepsPlace, !free(tab, orClose: false), !tab.liveState.isCrashed, !crashedWhileHidden.contains(tab.id),
        browsers[tab.id]?.capabilities.canDiscard == true { return false }
     if !keepsPlace { unload(tab) }
@@ -5224,6 +5384,7 @@ public final class TabRuntime {
       spareBrowser = nil
       spareDisarmTask?.cancel()
       spareDisarmTask = nil
+      clientCertificatePageClosed(browser)
       return
     }
     lastActivatedHandle = nil
@@ -5251,6 +5412,7 @@ public final class TabRuntime {
     signedInPages[registered] = nil
     peekFinds[registered] = nil
     forgetCertificateWarning(registered)
+    clientCertificatePageClosed(browser)
     if let sourceID = cookieNudgePopups.removeValue(forKey: registered) { cookieNudge.popupClosed(page: sourceID, at: Date()) }
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
@@ -5567,6 +5729,7 @@ public final class TabRuntime {
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
     let policy = decideNavigation(browser, request)
+    if policy == .allow, request.isMainFrame, spareBrowser?.handle !== browser { clientCertificatesNavigate(browser, request) }
     // Whether a main-frame navigation that goes ahead moves in the history (`historyMoves`); one canceled or opened
     // elsewhere adds nothing. A reload keeps what the navigation before it said (a frozen page brought back reloads its
     // entry); a WebKit page names a history step by its transition alone.
@@ -6428,6 +6591,7 @@ public final class TabRuntime {
     }
     func browserDidStartMainDocument(_ browser: any BrowserHandle) {
       runtime?.errorCardMainDocumentStarted(browser)
+      runtime?.clientCertificatesDocumentStarted(browser)
       // A Peek's new document: the last one's icon goes from its page's row until this one's comes.
       runtime?.updatePeekFace(browser, newDocument: true)
       let id = runtime?.registeredID(of: browser) ?? browser.id
@@ -6553,7 +6717,9 @@ public final class TabRuntime {
       // A page loaded ahead asks again when it's shown (`asksWhileLoadedAhead`): its warning is that one's.
       if runtime?.asksWhileLoadedAhead(browser) == false, let runtime { runtime.answerCertificateQuestion(request, browser: browser) } else { request.respond(proceed: false) }
     }
-    func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }
+    func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) {
+      if let runtime { runtime.answerClientCertificate(request, browser: browser) } else { request.respond(selectedIndex: nil) }
+    }
     func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host {
         host.present(fileChooser: request, for: runtime?.tab(for: browser))

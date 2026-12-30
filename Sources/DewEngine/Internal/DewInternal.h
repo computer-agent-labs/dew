@@ -999,6 +999,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
                  serverCertificateChain:(NSArray<NSData*>*)serverCertificateChain
                                callback:(CefRefPtr<CefCallback>)callback;
 + (instancetype)clientCertificateForHost:(NSString*)host
+                                    port:(NSInteger)port
                                  isProxy:(BOOL)isProxy
                             certificates:(const std::vector<CefRefPtr<CefX509Certificate>>&)certs
                                 callback:(CefRefPtr<CefSelectClientCertificateCallback>)callback;

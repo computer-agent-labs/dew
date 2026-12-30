@@ -909,7 +909,11 @@ bool Client::OnSelectClientCertificate(CefRefPtr<CefBrowser> browser,
   if (!b) {
     return false;
   }
-  DewPromptRequest* req = [DewPromptRequest clientCertificateForHost:ToNS(host) isProxy:isProxy certificates:certificates callback:callback];
+  DewPromptRequest* req = [DewPromptRequest clientCertificateForHost:ToNS(host)
+                                                                 port:port
+                                                              isProxy:isProxy
+                                                         certificates:certificates
+                                                             callback:callback];
   [b onPrompt:req];
   return true;
 }

@@ -163,6 +163,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  /// Chromium lets each connection it forgets for finish its loads, and uses it for no new one.
+  @discardableResult
+  func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int {
+    let (kind, id) = Self.coreProfile(profile)
+    core.forgetClientCertificates(forProfile: kind, profileID: id)
+    return 0
+  }
+
   func clearCookies(profile: ProfileKind) async -> Bool {
     let (kind, id) = Self.coreProfile(profile)
     return await withCheckedContinuation { c in

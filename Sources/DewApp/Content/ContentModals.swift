@@ -13,6 +13,8 @@ enum PagePromptCards {
       return HTTPAuthModal(app: app, request: request, onDismiss: dismiss)
     case .externalProtocol(let request):
       return ExternalProtocolModal(app: app, request: request, onDismiss: dismiss)
+    case .clientCertificate(let question):
+      return ClientCertificateModal(app: app, question: question, onDismiss: dismiss)
     case .deviceChooser(let request):
       return DeviceChooserModal(app: app, request: request, onDismiss: dismiss)
     case .fileAccess(let question):
@@ -545,6 +547,7 @@ final class DeviceChooserModal: SizedModal {
     private let scroll = NSScrollView()
     private let list = FlippedView()
     private var rows: [Row] = []
+    private var rowHeight: CGFloat = Row.height
     private let spinner = NSProgressIndicator()
     private let scanning = wrappingLabel("", size: 12, color: .textTertiary, lines: 1)
     private let again = NSButton(title: "Look again", target: nil, action: nil)
@@ -593,6 +596,7 @@ final class DeviceChooserModal: SizedModal {
       for (index, option) in state.options.enumerated() {
         rows[index].show(option, selected: selected.contains(index), prompt: state.isPrompt)
       }
+      rowHeight = state.options.contains { $0.detail != nil || $0.detailEnd != nil } ? Row.twoLineHeight : Row.height
       scanning.stringValue = state.scanningLabel
       scroll.isHidden = !mode.list
       spinner.isHidden = !(mode.spinner || mode.scanningRow)
@@ -602,8 +606,15 @@ final class DeviceChooserModal: SizedModal {
       needsLayout = true
     }
 
+    /// Scrolls row `index` into view (the arrow keys' pick, in a list longer than fits).
+    func reveal(_ index: Int) {
+      guard rows.indices.contains(index) else { return }
+      layoutSubtreeIfNeeded()
+      rows[index].scrollToVisible(rows[index].bounds)
+    }
+
     /// The rows stacked 2 pt apart.
-    private var rowsHeight: CGFloat { rows.isEmpty ? 0 : CGFloat(rows.count) * (Row.height + 2) - 2 }
+    private var rowsHeight: CGFloat { rows.isEmpty ? 0 : CGFloat(rows.count) * (rowHeight + 2) - 2 }
     /// The list's: its rows' up to 180 pt (`.frame(maxHeight: 180)`), then it scrolls.
     private var listHeight: CGFloat { min(rowsHeight, 180) }
 
@@ -629,8 +640,8 @@ final class DeviceChooserModal: SizedModal {
         scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: listHeight)
         var ry: CGFloat = 0
         for row in rows {
-          row.frame = CGRect(x: 0, y: ry, width: bounds.width, height: Row.height)
-          ry += Row.height + 2
+          row.frame = CGRect(x: 0, y: ry, width: bounds.width, height: rowHeight)
+          ry += rowHeight + 2
         }
         list.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, ry - 2))
         y = listHeight + 8
@@ -662,10 +673,13 @@ final class DeviceChooserModal: SizedModal {
       /// The first click into a window that isn't key (or with Dew behind) presses it.
       override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       static var height: CGFloat { DewType.height(16 + 8) }
+      static var twoLineHeight: CGFloat { DewType.height(44) }
       private let app: AppState
       private let circle = StillLayer()
       private let name = wrappingLabel("", size: 13, lines: 1)
       private let badge = wrappingLabel("", size: 10, color: .textTertiary, lines: 1)
+      private let detail = wrappingLabel("", size: 12, color: .textSecondary, lines: 1)
+      private var detailStart = "", detailEnd = ""
       var tap: (() -> Void)?
       private var picked = false
       private var prompt = false
@@ -679,6 +693,8 @@ final class DeviceChooserModal: SizedModal {
         layer?.addSublayer(circle)
         addSubview(name)
         addSubview(badge)
+        detail.lineBreakMode = .byTruncatingTail
+        addSubview(detail)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("modal.deviceChooser.option.\(index)")
@@ -695,7 +711,10 @@ final class DeviceChooserModal: SizedModal {
         badge.stringValue = option.isConnected ? "Connected" : option.isPaired ? "Paired" : ""
         picked = selected
         self.prompt = prompt
-        setAccessibilityLabel(option.name)
+        detailStart = option.detail ?? ""
+        detailEnd = option.detailEnd ?? ""
+        let second = detailStart + detailEnd
+        setAccessibilityLabel(second.isEmpty ? option.name : "\(option.name), \(second)")
         setAccessibilitySelected(selected)
         needsLayout = true
       }
@@ -718,6 +737,18 @@ final class DeviceChooserModal: SizedModal {
         let n = name.intrinsicContentSize
         let room = bounds.width - 6 - (b.width > 0 ? b.width + 4 : 0) - x
         name.frame = CGRect(x: x - 2, y: (bounds.height - n.height) / 2, width: max(0, min(n.width, room + 4)), height: n.height)
+        guard !(detailStart + detailEnd).isEmpty else { detail.frame = .zero; return }
+        // Cut by hand: an end that must stay whole (an expiry) follows whatever fits of the start.
+        detail.stringValue = detailStart + detailEnd
+        var start = detailStart
+        while detail.intrinsicContentSize.width > room + 4, !start.isEmpty {
+          start.removeLast()
+          detail.stringValue = start.trimmingCharacters(in: .whitespaces) + "…" + detailEnd
+        }
+        let d = detail.intrinsicContentSize
+        let top = (bounds.height - n.height - d.height - 1) / 2
+        name.frame.origin.y = top
+        detail.frame = CGRect(x: x - 2, y: top + n.height + 1, width: min(d.width, room + 4), height: d.height)
       }
 
       // Pointer action: none — a button
@@ -728,5 +759,89 @@ final class DeviceChooserModal: SizedModal {
       }
       override func accessibilityPerformPress() -> Bool { tap?(); return true }
     }
+  }
+}
+
+// MARK: - Client certificates
+
+/// A server asks for a certificate to confirm who the person is: the ones in their keychain that match, on the device
+/// chooser's list, the first picked. Up and down move the pick.
+@MainActor
+final class ClientCertificateModal: SizedModal {
+  private let question: ClientCertificateQuestion
+  private let onDismiss: () -> Void
+  private let state: DeviceChooserState
+  private(set) var selected = 0
+  private let content: DeviceChooserModal.DeviceContent
+  private var host: ModalCardHost!
+  private var monitor: Any?
+
+  init(app: AppState, question: ClientCertificateQuestion, onDismiss: @escaping () -> Void) {
+    self.question = question
+    self.onDismiss = onDismiss
+    var state = DeviceChooserState(title: "")
+    state.options = question.certificates.map { der in
+      let expiry = CertificateNames.expiry(of: der).map { $0.formatted(.dateTime.month(.abbreviated).year()) }
+      let issuer = CertificateNames.issuingAuthority(of: der)
+      return .init(name: CertificateNames.subject(of: der) ?? "Unnamed certificate", detail: issuer,
+                   detailEnd: expiry.map { issuer == nil ? "Expires \($0)" : ", expires \($0)" })
+    }
+    self.state = state
+    content = DeviceChooserModal.DeviceContent(app: app)
+    super.init(frame: .zero)
+    let text = Self.text(question.server)
+    content.toggle = { [weak self] index in self?.pick(index) }
+    host = ModalCardHost(app: app, identifier: "modal.clientCertificate", content: content) { [weak self] in
+      ModalCardHost.Spec(title: "Choose a certificate", icon: .symbol("person.text.rectangle.fill"), text: text,
+                         buttons: [PromptCard.Button(title: "Use certificate", role: .mainAction) { self?.answer(true) },
+                                   PromptCard.Button(title: "Cancel", role: .cancelAction) { self?.answer(false) }])
+    }
+    addSubview(host)
+    pick(0)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// "portal.example.com asks for one to confirm it's you.", with the port when it isn't https's own.
+  static func text(_ server: ClientCertificateChoices.Server) -> String {
+    let host = server.host.contains(":") ? "[\(server.host)]" : server.host
+    let name = server.port == 443 ? host : "\(host):\(server.port)"
+    return "\(server.isProxy ? "The proxy \(name)" : name) asks for one to confirm it's you."
+  }
+
+  var optionCount: Int { state.options.count }
+
+  func answer(_ use: Bool) {
+    onDismiss()
+    question.choose(use ? selected : nil)
+  }
+
+  func pick(_ index: Int) {
+    selected = index
+    content.show(state: state, selected: [index], message: nil, note: nil)
+    content.reveal(index)
+    sizeChanged()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard window != nil else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor, PageCardsLayerView.takesKeys(self),
+            event.keyCode == 125 || event.keyCode == 126,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return event }
+      self.pick(min(max(self.selected + (event.keyCode == 125 ? 1 : -1), 0), self.optionCount - 1))
+      return nil
+    }
+  }
+
+  override var promptCard: PromptCard? { host.promptCard }
+  override var fittingSize: NSSize { host.fittingSize }
+  override func layout() {
+    super.layout()
+    host.frame = bounds
   }
 }

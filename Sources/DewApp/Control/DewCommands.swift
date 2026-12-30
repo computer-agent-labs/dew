@@ -1135,6 +1135,7 @@ extension DewCommands {
     case .mediaCapture(let r, _, _): return "\(r.origin?.host ?? "a page") wants \(DewPermissionPrompts.wants(r.kinds))"
     case .httpAuth(let r): return "sign-in for \(r.origin?.host ?? "a site")"
     case .externalProtocol(let r): return "open \(r.url.scheme ?? "an app") link"
+    case .clientCertificate(let q): return "\(q.server.host) asks for a certificate; only the person can choose one, dew dialog dismiss goes on without"
     case .deviceChooser(let r):
       let s = r.state
       return "\(s.title) [\(s.options.isEmpty ? (s.isScanning ? s.scanningLabel : s.noOptionsText) : s.options.map(\.name).joined(separator: " | "))]"
@@ -2116,8 +2117,8 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
-      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth, .popup, .whatsNew, .agentPermission,
-           .agentSwitch, .agentFiles, .agentSetting, .setupPreview:
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth, .clientCertificate, .popup, .whatsNew,
+           .agentPermission, .agentSwitch, .agentFiles, .agentSetting, .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }
@@ -2127,8 +2128,9 @@ extension DewCommands {
       // That one, by id: after the wait something else may be on top (another agent's question).
       modals = try current()
       modals.remove(id: top.id)
-      // A permission is turned down for this time (Chrome's dismiss): nothing is kept for the site.
-      ModalPresenter.answerDefault(top)
+      // A permission is turned down for this time (Chrome's dismiss): nothing is kept for the site, nor for a server that
+      // asks for a certificate, whose Cancel is the person's.
+      if case .clientCertificate(let question) = top { question.dismissUnseen() } else { ModalPresenter.answerDefault(top) }
       return Output("dismissed: \(name)")
     case "button":
       guard case .confirmation(let request) = top, let title = args.rest(from: 1) else { throw Failure("usage: dew dialog button <title> (for a confirmation)", code: 2) }

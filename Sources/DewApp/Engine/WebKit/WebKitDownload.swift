@@ -101,14 +101,28 @@ final class WebKitDownload: NSObject, DownloadItem {
 
   // MARK: DownloadItem
 
-  func cancel() {
+  func cancel() { stop(.cancelled) }
+
+  private(set) var stoppedByDew = false
+  var hasConnection: Bool { download != nil && (state == .inProgress || state == .paused) }
+
+  /// Its connection is about to go (`WebKitBrowserEngine.forgetClientCertificates`): it ends as failed, the app says why.
+  /// False when it had none, or was over.
+  func connectionGoes() -> Bool {
+    guard hasConnection else { return false }
+    stoppedByDew = true
+    stop(.failed("The connection was closed."))
+    return true
+  }
+
+  private func stop(_ outcome: DownloadState) {
     guard state == .inProgress || state == .paused else { return }
     // WebKit may write a last chunk before it stops: once it has, its file goes if WebKit wrote into it (judged then, so
     // a chunk after the cancel counts too).
     download?.cancel { [download, destination] _ in
       if (download?.progress.completedUnitCount ?? 0) > 0, let destination { try? FileManager.default.removeItem(at: destination) }
     }
-    end(.cancelled)
+    end(outcome)
   }
   func pause() {}
   func resume() {}

@@ -1017,6 +1017,9 @@ extension BrowserWindows: TabRuntimeHost {
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
     effects(for: tab).present(httpAuth: httpAuth, for: tab, asking: browser)
   }
+  func present(clientCertificate: ClientCertificateQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+    effects(for: tab).present(clientCertificate: clientCertificate, for: tab, asking: browser)
+  }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { effects(for: tab).present(fileChooser: fileChooser, for: tab) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
     effects(for: tab).present(deviceChooser: deviceChooser, for: tab, asking: browser)
@@ -1041,6 +1044,11 @@ extension BrowserWindows: TabRuntimeHost {
 
   func downloadStarted(_ item: any DownloadItem) { activeEffects.downloadStarted(item) }
   func downloadUpdated(_ item: any DownloadItem) { effects(showingDownload: item).downloadUpdated(item) }
+  func confirmChoosingCertificate(interrupting interruption: ClientCertificateInterruption, isAnother: Bool, for tab: BrowserTab?,
+                                  asking browser: any BrowserHandle, goOn: @escaping @MainActor @Sendable () -> Void) {
+    effects(for: tab).confirmChoosingCertificate(interrupting: interruption, isAnother: isAnother, for: tab, asking: browser, goOn: goOn)
+  }
+  func downloadsStoppedByCertificate(_ count: Int, for tab: BrowserTab?) { effects(for: tab).downloadsStoppedByCertificate(count, for: tab) }
   func linkHovered(_ url: URL?, in tab: BrowserTab?) { effects(for: tab).linkHovered(url, in: tab) }
   func externalLinkDidRedirect(_ tab: BrowserTab) { activeEffects.externalLinkDidRedirect(tab) }
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) { activeEffects.miniWindowPageDidNavigate(tab, clicked: clicked) }

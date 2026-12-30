@@ -165,7 +165,9 @@ final class CEFClientCertificateRequest: ClientCertificateRequest {
   let core: DewPromptRequest
   init(core: DewPromptRequest) { self.core = core }
   var host: String { core.host }
-  var certificateSubjects: [String] { core.certificateSubjects }
+  var port: Int { core.port }
+  var isProxy: Bool { core.forProxy }
+  var certificates: [Data] { core.clientCertificates }
   func respond(selectedIndex: Int?) { core.respondSelectedIndex(selectedIndex ?? -1) }
 }
 

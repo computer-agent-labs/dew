@@ -1201,7 +1201,7 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
     _realm = @"";
     _errorDescription = @"";
     _host = @"";
-    _certificateSubjects = @[];
+    _clientCertificates = @[];
     _title = @"";
     _defaultPath = @"";
     _acceptTypes = @[];
@@ -1241,18 +1241,19 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
 }
 
 + (instancetype)clientCertificateForHost:(NSString*)host
+                                    port:(NSInteger)port
                                  isProxy:(BOOL)isProxy
                             certificates:(const std::vector<CefRefPtr<CefX509Certificate>>&)certs
                                 callback:(CefRefPtr<CefSelectClientCertificateCallback>)callback {
   DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindClientCertificate];
   r->_host = [host copy] ?: @"";
   r->_forProxy = isProxy;
-  NSMutableArray* subjects = [NSMutableArray array];
+  r->_port = port;
+  NSMutableArray<NSData*>* certificates = [NSMutableArray array];
   for (const auto& c : certs) {
-    CefRefPtr<CefX509CertPrincipal> subject = c->GetSubject();
-    [subjects addObject:subject ? ToNS(subject->GetDisplayName()) : @""];
+    [certificates addObject:DewBinaryData(c->GetDEREncoded()) ?: [NSData data]];
   }
-  r->_certificateSubjects = subjects;
+  r->_clientCertificates = certificates;
   r->_certs = certs;
   r->_clientCert = callback;
   return r;

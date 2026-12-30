@@ -125,6 +125,18 @@ public final class RoutingEngine: BrowserEngine {
   @discardableResult
   public func allowHttp(host: String, profile: ProfileKind) -> Bool { primary.allowHttp(host: host, profile: profile) }
 
+  /// Both: a page of either engine may be on the server.
+  @discardableResult
+  public func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int {
+    primary.forgetClientCertificates(profile: profile, choosingFor: server)
+      + (webKit?.forgetClientCertificates(profile: profile, choosingFor: server) ?? 0)
+  }
+
+  /// Chromium's connections go on.
+  public func interruptedByChoosing(for server: ClientCertificateChoices.Server, on page: any BrowserHandle) -> ClientCertificateInterruption? {
+    webKit?.interruptedByChoosing(for: server, on: page)
+  }
+
   public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     let generation = accountGeneration
     let primaryResult = await primary.clearWebsiteData(profile: profile)

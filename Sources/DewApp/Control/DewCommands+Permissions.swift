@@ -179,7 +179,7 @@ extension DewCommands {
     case .externalProtocol(let r): origin = r.origin
     case .fileAccess(let r): origin = r.origin
     // Picking a device gives the page's site the device.
-    case .deviceChooser: origin = nil
+    case .deviceChooser, .clientCertificate: origin = nil
     // Canceling a site's passkey request acts on the page it's over.
     case .passkey, .fillAsk: origin = nil
     case .confirmation, .popup, .whatsNew: return
@@ -188,7 +188,7 @@ extension DewCommands {
     }
     let asksForItsPage: Bool
     switch modal {
-    case .externalProtocol, .deviceChooser, .passkey: asksForItsPage = true
+    case .externalProtocol, .deviceChooser, .passkey, .clientCertificate: asksForItsPage = true
     default: asksForItsPage = false
     }
     if case .deviceChooser = modal, presenter.asker(of: modal).flatMap({ try? app.tab($0) }) == nil {

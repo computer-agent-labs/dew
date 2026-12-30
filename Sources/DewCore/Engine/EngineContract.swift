@@ -478,6 +478,12 @@ public enum DownloadDanger: Sendable, Equatable { case none, dangerous, uncommon
   func resume()
   /// Keeps a flagged download; false if there was nothing to keep.
   @discardableResult func keepDangerous() -> Bool
+  /// Dew ended it for something the person did, and says so once for all of them: no message of its own as it ends.
+  var stoppedByDew: Bool { get }
+}
+
+public extension DownloadItem {
+  var stoppedByDew: Bool { false }
 }
 
 public enum JSDialogKind: Sendable { case alert, confirm, prompt, beforeUnload }
@@ -619,9 +625,16 @@ public extension CertificateErrorRequest {
   var certificateChain: [Data] { certificate.map { [$0] } ?? [] }
 }
 
+/// A server (or a proxy, `isProxy`) asks who the person is by a certificate. `TabRuntime` answers it: with what the
+/// person chose for that server before (`ClientCertificateChoices`), or with their answer on the card.
 @MainActor public protocol ClientCertificateRequest: AnyObject {
+  /// The server's own (a frame's or a proxy's), not the page's.
   var host: String { get }
-  var certificateSubjects: [String] { get }
+  var port: Int { get }
+  var isProxy: Bool { get }
+  /// The ones in the keychain that match (DER), in the order to show them. Both engines offer the same
+  /// (`ClientCertificateFilter`).
+  var certificates: [Data] { get }
   func respond(selectedIndex: Int?)   // nil → continue without certificate
 }
 
@@ -660,8 +673,13 @@ public struct DeviceChooserState: Sendable, Equatable {
     public var isPaired: Bool
     /// Bluetooth signal strength, 0–4 (nil: not shown).
     public var signal: Int?
-    public init(name: String, isConnected: Bool = false, isPaired: Bool = false, signal: Int? = nil) {
+    /// A second line under the name: words cut to fit, then ones that never are ("Acme Employee CA", ", expires Oct 2027").
+    public var detail: String?
+    public var detailEnd: String?
+    public init(name: String, isConnected: Bool = false, isPaired: Bool = false, signal: Int? = nil, detail: String? = nil,
+                detailEnd: String? = nil) {
       self.name = name; self.isConnected = isConnected; self.isPaired = isPaired; self.signal = signal
+      self.detail = detail; self.detailEnd = detailEnd
     }
   }
   /// Chromium's title, which names the site ("example.com wants to connect").
@@ -1946,6 +1964,15 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// can't keep it.
   @discardableResult
   func allowHttp(host: String, profile: ProfileKind) -> Bool
+  /// Forgets which certificate (or none) the engine sends each server that asks for one in `profile`: the next load asks
+  /// again. Every server's: `ClientCertificateChoices` answers for the ones the person didn't change. `server`: the one
+  /// they're choosing for again, whose open connections (made with the last answer) mustn't be used anymore; nil when
+  /// nobody chose, so nothing else in the profile may be disturbed. Returns how many downloads that stopped.
+  @discardableResult
+  func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int
+  /// What choosing again for `server` from `page` would interrupt now (`forgetClientCertificates(choosingFor:)`, then the
+  /// page loading again); nil for nothing.
+  func interruptedByChoosing(for server: ClientCertificateChoices.Server, on page: any BrowserHandle) -> ClientCertificateInterruption?
   /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
   func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.

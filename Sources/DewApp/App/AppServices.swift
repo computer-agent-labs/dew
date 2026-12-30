@@ -566,6 +566,7 @@ final class AppServices {
                                                                 queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.sweepAgentThreads()
+        self?.runtime.clientCertificates.keychainMayHaveChanged()
         // Runs paused for credits: credits added elsewhere show up when Dew comes to the front.
         if let backend = self?.backend { AppExtras.core?.creditsMayHaveChanged(backend) }
       }

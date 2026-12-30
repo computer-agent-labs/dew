@@ -16,6 +16,8 @@ final class ModalPresenter {
     /// `isPrivate`: asked by a private page (an Allow lasts as long as the page).
     case mediaCapture(any MediaCaptureRequest, tabTitle: String?, isPrivate: Bool)
     case httpAuth(any HTTPAuthRequest)
+    /// A server asks who the person is by a certificate: the ones in the keychain that match.
+    case clientCertificate(ClientCertificateQuestion)
     case externalProtocol(any ExternalProtocolRequest)
     /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth).
     case deviceChooser(any DeviceChooserRequest)
@@ -74,6 +76,7 @@ final class ModalPresenter {
       case .permission(let r, _): return "perm.\(ObjectIdentifier(r).hashValue)"
       case .mediaCapture(let r, _, _): return "media.\(ObjectIdentifier(r).hashValue)"
       case .httpAuth(let r): return "auth.\(ObjectIdentifier(r).hashValue)"
+      case .clientCertificate(let q): return "clientCertificate.\(ObjectIdentifier(q).hashValue)"
       case .externalProtocol(let r): return "ext.\(ObjectIdentifier(r).hashValue)"
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
@@ -196,6 +199,7 @@ final class ModalPresenter {
     let id = modal.id
     switch modal {
     case .jsDialog(let request, _): request.onEngineCancel = { [weak self] in self?.remove(id: id) }
+    case .clientCertificate(let question): question.onClose = { [weak self] in self?.remove(id: id) }
     case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
     case .permission(let request, _): request.onClose = { [weak self] in self?.remove(id: id) }
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
@@ -264,7 +268,8 @@ final class ModalPresenter {
     // A fill's card goes with its page too: over the next page it would fill nothing (`FillAsk`).
     // A sign-in box too: credentials typed over the next document (or a crashed page) would go nowhere, and a Log In
     // there would be offered for saving (`KeychainHTTPAuthRequest`); ended, it's answered Cancel, which notes nothing.
-    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth: break
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth,
+         .clientCertificate: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
@@ -279,13 +284,17 @@ final class ModalPresenter {
     guard !gone.isEmpty else { return }
     all.removeAll { modal in gone.contains { $0.id == modal.id } }
     prune()
-    gone.forEach(Self.answerDefault)
+    // The person didn't answer a certificate's: the next page there asks again.
+    for modal in gone { if case .clientCertificate(let question) = modal { question.dismissUnseen() } else { Self.answerDefault(modal) } }
   }
 
   /// The alert, confirm or prompt `tabID`'s page is waiting on.
   func jsDialog(of tabID: UUID) -> Modal? {
     all.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
   }
+
+  /// The page question `id` was asked for.
+  func asker(_ id: String) -> UUID? { askers[id] }
 
   /// The page that asked (a popup's: its opener).
   func asker(of modal: Modal) -> UUID? {
@@ -403,6 +412,7 @@ final class ModalPresenter {
     case .mediaCapture(let r, _, _): r.respond(allowed: [], remember: false)
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
+    case .clientCertificate(let q): q.choose(nil)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
     case .passkey(let r): r.perform(.cancel)
@@ -1348,6 +1358,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     ask(.httpAuth(app.passwords?.keychainHTTPAuth(httpAuth, pageID: pageID) ?? httpAuth), for: tab, asking: browser)
   }
 
+  /// A page Dew Agent runs by itself never asks: it goes without a certificate, or with the one chosen for that server
+  /// before, which never comes here (`ClientCertificateChoices`).
+  func present(clientCertificate: ClientCertificateQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
+    if let tab, turnedDownForJob(tab, "ask for a certificate", personSignsIn: true) { clientCertificate.dismissUnseen(); return }
+    ask(.clientCertificate(clientCertificate), for: tab, asking: browser)
+  }
+
   /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser
   /// closed, its process ended): Chromium no longer waits on them, and a card left up answered nothing. Not while a
   /// pop-up of the page is up (`ModalPresenter.endPageQuestions`: its questions are the pop-up's). Its file panel goes
@@ -1510,10 +1527,29 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       endDownloadProgress(toastID: id)
       app.toasts.dismiss(id: id)
       app.toasts.dismiss(id: id + ".danger")
-      if case .failed = item.state {
+      if case .failed = item.state, !item.stoppedByDew {
         app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: entry.filename, icon: "rays", iconColorRole: .failure))
       }
     }
+  }
+
+  /// Esc, Cancel or a click beside it: nothing changes.
+  func confirmChoosingCertificate(interrupting interruption: ClientCertificateInterruption, isAnother: Bool, for tab: BrowserTab?,
+                                  asking browser: any BrowserHandle, goOn: @escaping @MainActor @Sendable () -> Void) {
+    let page = tab?.id
+    let request = CertificateWarningCopy.confirmation(interruption, isAnother: isAnother, on: browser) { [weak app] id, yes in
+      // Its card may have moved with its page (a mini-window, a Peek kept).
+      if let app { ModalCards.allPresenters(app).filter { $0.owns(id) && $0.asker(id) == page }.forEach { $0.remove(id: id) } }
+      if yes { goOn() }
+    }
+    ask(.confirmation(request), for: tab, asking: browser)
+  }
+
+  /// Up before the certificate's card is: it says what the press just did, at the window's bottom, clear of the card.
+  func downloadsStoppedByCertificate(_ count: Int, for tab: BrowserTab?) {
+    app.toasts.post(Toast(id: "downloads.stoppedByCertificate", title: count == 1 ? "Download stopped" : "\(count) downloads stopped",
+                          text: "Choosing a certificate restarted this profile's connections.",
+                          icon: "exclamationmark.triangle.fill", iconColorRole: .failure))
   }
 
   // MARK: Download toast progress

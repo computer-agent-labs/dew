@@ -247,6 +247,25 @@ std::string dew::MediaSiteURL(NSURL* url) {
   }
 }
 
+// Chrome keeps each server's answer in the network context, and flushes them all, with those servers' sessions and
+// connections, when the policy that answers for a site changes (`ProfileNetworkContextService::OnContentSettingChanged`,
+// AUTO_SELECT_CERTIFICATE). Dew sets no such policy: one for a name that can't exist (RFC 2606) is set and taken back,
+// which leaves nothing behind.
+- (void)forgetClientCertificatesForProfile:(DewProfileKind)kind profileID:(NSString*)profileID {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  if (!context) {
+    return;
+  }
+  const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_AUTO_SELECT_CERTIFICATE;
+  const CefString site("https://client-certificates.invalid");
+  CefRefPtr<CefDictionaryValue> filters = CefDictionaryValue::Create();
+  filters->SetList("filters", CefListValue::Create());
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetDictionary(filters);
+  context->SetWebsiteSetting(site, CefString(), type, value);
+  context->SetWebsiteSetting(site, CefString(), type, nullptr);
+}
+
 - (void)reconcileContentSetting:(DewContentSetting)setting
                          origin:(NSURL*)origin
                           value:(DewContentSettingValue)value

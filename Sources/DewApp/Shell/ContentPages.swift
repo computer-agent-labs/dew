@@ -229,13 +229,15 @@ final class ErrorPage: NSView {
       return ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
                                    noWayPast: app.runtime.certificateErrorHasNoWayPast(popup, url: error.failedURL),
                                    clock: ServerClock.shared.skew(), httpsFirst: error.httpsFirst,
-                                   securityWarning: error.securityWarning)
+                                   securityWarning: error.securityWarning,
+                                   clientCertificate: app.runtime.clientCertificateStatus(of: popup))
     }
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url),
                                  clock: ServerClock.shared.skew(), reloadsByItself: RaccoonGame.replacesTryAgain(error),
-                                 httpsFirst: error.httpsFirst, securityWarning: error.securityWarning)
+                                 httpsFirst: error.httpsFirst, securityWarning: error.securityWarning,
+                                 clientCertificate: app.runtime.clientCertificateStatus(of: tab))
   }
 
   /// A refused local page's card: the project it names.
@@ -465,6 +467,7 @@ final class ErrorPage: NSView {
       case .continueAnyway: app.runtime.continuePastCertificate(popup, url: error.failedURL)
       case .continueToSite where error.securityWarning != nil, .sendAnyway:
         app.runtime.answerSecurityWarning(popup, url: error.failedURL, proceed: true)
+      case .chooseCertificate: app.runtime.chooseClientCertificate(popup)
       case .openSuggestedSite: app.runtime.answerSecurityWarning(popup, url: error.failedURL, proceed: false)
       case .continueToSite: app.runtime.continueToInsecureSite(popup, url: error.failedURL)
       default: app.runtime.leaveCertificateWarning(popup)
@@ -477,6 +480,7 @@ final class ErrorPage: NSView {
     case .continueAnyway: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
     case .continueToSite where error.securityWarning != nil, .sendAnyway:
       app.runtime.answerSecurityWarning(tab, url: error.failedURL, proceed: true)
+    case .chooseCertificate: app.runtime.chooseClientCertificate(tab)
     case .openSuggestedSite: app.runtime.answerSecurityWarning(tab, url: error.failedURL, proceed: false)
     case .continueToSite: app.runtime.continueToInsecureSite(tab, url: error.failedURL ?? tab.url)
     case .editURL: app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))

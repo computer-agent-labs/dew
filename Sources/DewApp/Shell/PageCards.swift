@@ -159,13 +159,13 @@ enum PageCards {
     layers.values.joined().compactMap(\.view).filter { $0.window === window }
   }
 
-  /// A site's question (a permission, the camera or microphone, opening another app, a device, files): its answers wait
+  /// A site's question (a permission, the camera or microphone, opening another app, a device, files, a certificate): its answers wait
   /// out a double-click interval after its card comes up or moves (`PageCardsLayerView.filter`), as main's cards at the
   /// window's top right did and Chromium's bubbles do. An alert, a sign-in or a passkey card asks for typing or a click
   /// the page can't stage, and keeps no grant.
   static func answerWaits(_ modal: ModalPresenter.Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess: return true
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .clientCertificate: return true
     default: return false
     }
   }

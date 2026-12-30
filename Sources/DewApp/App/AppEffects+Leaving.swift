@@ -91,9 +91,11 @@ enum LeaveCopy {
 
   /// The sites that asked, by host: "docs.google.com", "docs.google.com and mail.google.com", "docs.google.com,
   /// mail.google.com and 2 more".
-  static func names(_ pages: [BrowserTab]) -> String {
+  static func names(_ pages: [BrowserTab]) -> String { names(pages.map(\.url)) }
+
+  static func names(_ urls: [URL?]) -> String {
     var seen = Set<String>()
-    let hosts = pages.map { PromptCopy.host($0.url) }.filter { seen.insert($0).inserted }.map { "**\($0)**" }
+    let hosts = urls.map { PromptCopy.host($0) }.filter { seen.insert($0).inserted }.map { "**\($0)**" }
     switch hosts.count {
     case 0: return "this page"
     case 1: return hosts[0]
@@ -106,5 +108,44 @@ enum LeaveCopy {
   static func pageDialog(isReload: Bool, origin: URL?) -> (title: String, message: String, verb: String) {
     let message = "Changes you made on **\(PromptCopy.host(origin))** may not be saved."
     return isReload ? ("Reload this page?", message, "Reload") : ("Leave this page?", message, "Leave")
+  }
+}
+
+/// The words of the question before Change or Choose interrupts other pages (`ClientCertificateInterruption`): only what
+/// applies now, by name.
+@MainActor
+enum CertificateWarningCopy {
+  /// `answer`: the card's id, to take it down (it never closes itself), and whether to go on.
+  static func confirmation(_ interruption: ClientCertificateInterruption, isAnother: Bool, on page: any BrowserHandle,
+                           answer: @escaping @MainActor @Sendable (String, Bool) -> Void) -> ConfirmationRequest {
+    let title = isAnother ? "Choose a different certificate?" : "Choose a certificate?", id = "confirm.\(title)"
+    return ConfirmationRequest(
+      title: title, message: message(interruption, on: page), icon: LeaveCopy.icon,
+      buttons: [
+        .init(title: "Choose certificate", style: .danger, keyboardShortcut: ["return"]) { answer(id, true) },
+        .init(title: "Cancel", style: .cancel) { answer(id, false) },
+      ],
+      personOnly: true, buttonsShareRow: true, iconIsDanger: true)
+  }
+
+  // Design exception W6: up to three kinds of loss, the other pages' in two sentences; each only when it applies.
+  static func message(_ interruption: ClientCertificateInterruption, on page: any BrowserHandle) -> String {
+    var lines: [String] = []
+    switch interruption.downloads.count {
+    case 0: break
+    // The site names the file: without its asterisks it can't end the bold and add a link of its own.
+    case 1: lines.append("**\(interruption.downloads[0].replacingOccurrences(of: "*", with: ""))** will stop downloading.")
+    default: lines.append("**\(interruption.downloads.count) downloads** will stop.")
+    }
+    if !interruption.pages.isEmpty {
+      // A Chromium page isn't one of them: no "other" there. Only this site's own pages: nothing but this site to name.
+      let every = page.pageEngine == .webkit ? "every other" : "every"
+      let here = page.state.lastError?.failedURL ?? page.state.url
+      let onlyThisSite = Set(interruption.pages.map { PromptCopy.host($0) }) == [PromptCopy.host(here)]
+      lines.append("This disconnects \(every) WebKit page open in this profile\(onlyThisSite ? "" : ", not just this site"): \(LeaveCopy.names(interruption.pages)).")
+      lines.append("Uploads will stop, and calls, chats or videos may cut out.")
+    }
+    if interruption.thisPage { lines.append("This page will load again, so anything you entered or are uploading here may be lost.") }
+    return lines.joined(separator: " ")
   }
 }

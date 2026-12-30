@@ -426,6 +426,23 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     // Chromium's (`ErrorAutoRetry`: no flashing card, and the try's failure counts, so the next gap is longer).
     load(url)
   }
+  /// Loading this page again may lose something: a click or a key press in it since it opened, or a form opened it.
+  var mayLoseWork: Bool { personInteracted || documentIsPost }
+  /// The profile's connections went while the page may have been loading (`WebKitBrowserEngine.forgetClientCertificates`),
+  /// and WebKit doesn't always say its load ended: it loads again. A form is never sent twice, and a page the person
+  /// clicked or typed in is never replaced: those stop where they are, as with Stop.
+  func connectionsClosed() {
+    guard !closed, !state.isDiscarded, webView.isLoading else { return }
+    if provisional {
+      guard !pendingIsPost, let url = state.pendingNavigationURL else { webView.stopLoading(); return }
+      guard let item = pendingHistoryItem, position(of: item) != nil else { load(url); return }
+      if item === webView.backForwardList.currentItem { reload(ignoringCache: false) } else { webView.go(to: item) }
+    } else if documentIsPost || personInteracted {
+      webView.stopLoading()
+    } else {
+      reload(ignoringCache: false)
+    }
+  }
   func continueToInsecureSite(_ url: URL) {
     guard state.lastError?.httpsFirst == true, let host = url.host(), let decisions = engine?.siteDecisions else { return }
     decisions.allowHttp(host: host, profile: profile)
@@ -2009,6 +2026,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       net = (-202, "ERR_CERT_AUTHORITY_INVALID")
     case (NSURLErrorDomain, NSURLErrorServerCertificateHasBadDate), (NSURLErrorDomain, NSURLErrorServerCertificateNotYetValid):
       net = (-201, "ERR_CERT_DATE_INVALID")
+    case (NSURLErrorDomain, NSURLErrorClientCertificateRejected): net = (-117, "ERR_BAD_SSL_CLIENT_AUTH_CERT")
+    case (NSURLErrorDomain, NSURLErrorClientCertificateRequired): net = (-110, "ERR_SSL_CLIENT_AUTH_CERT_NEEDED")
     case (NSURLErrorDomain, NSURLErrorBadURL), (NSURLErrorDomain, NSURLErrorUnsupportedURL): net = (-300, "ERR_INVALID_URL")
     default: net = (-2, "ERR_FAILED")
     }
@@ -2016,6 +2035,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   }
 
   private var pendingIsPost = false
+  /// The document on the page came from a sent form.
+  private var documentIsPost = false
 
   /// The http address of the main-frame load being tried over https first (`tryHttpsFirst`), until it commits or fails.
   private var httpsUpgrade: URL?
@@ -2400,6 +2421,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     provisional = false
+    documentIsPost = pendingIsPost
     if #available(macOS 15.4, *) { extensionHost(of: webView)?.pageNavigationEnded(self, committed: true) }
     // A new document: its stand-in loads the placeholder at its address (one extension, Chromium's).
     if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageChanged(self, newDocument: true) }

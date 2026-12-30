@@ -307,9 +307,31 @@ extension WebKitBrowserHandle {
       }
       guard let credentials else { return (.performDefaultHandling, nil) }
       return (.useCredential, URLCredential(user: credentials.0, password: credentials.1, persistence: .forSession))
+    case NSURLAuthenticationMethodClientCertificate:
+      return await clientCertificate(for: space)
     default:
       return (.performDefaultHandling, nil)
     }
+  }
+
+  /// A server (or proxy) asks for a certificate: the person's choice (`requestsClientCertificate`), from the ones in the
+  /// keychain a Chromium page would offer (`ClientCertificateFilter`). Without one the connection goes on with none:
+  /// macOS's own handling could send one the person didn't choose. WebKit keeps no answer: `ClientCertificateChoices` does.
+  private func clientCertificate(for space: URLProtectionSpace) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    let host = space.host, authorities = space.distinguishedNames ?? []
+    let identities = await Task.detached { WebKitClientIdentity.matching(host: host, authorities: authorities) }.value
+    guard let delegate, !closed else { return (.useCredential, nil) }
+    let port = space.port == 0 ? 443 : space.port, isProxy = space.isProxy()
+    engine?.certificateServers.insert(.init(profile: profile, host: host, port: port, isProxy: isProxy))
+    let picked: Int? = await answer(ifClosed: nil) { answered in
+      delegate.browser(self, requestsClientCertificate: WebKitClientCertificateRequest(
+        host: host, port: port, isProxy: isProxy, certificates: identities.map(\.der), answer: answered))
+      return nil
+    }
+    guard let picked, identities.indices.contains(picked) else { return (.useCredential, nil) }
+    let identity = identities[picked]
+    return (.useCredential, URLCredential(identity: identity.identity, certificates: identity.intermediates.isEmpty ? nil : identity.intermediates,
+                                          persistence: .none))
   }
 
   /// The server's certificate (DER) of a failed load's error: its trust, or its certificate chain.
@@ -535,6 +557,76 @@ final class WebKitHTTPAuthRequest: HTTPAuthRequest {
     let answer = self.answer
     self.answer = nil
     answer?(username, password)
+  }
+}
+
+@MainActor
+final class WebKitClientCertificateRequest: ClientCertificateRequest {
+  let host: String
+  let port: Int
+  let isProxy: Bool
+  let certificates: [Data]
+  private var answer: ((Int?) -> Void)?
+  init(host: String, port: Int, isProxy: Bool, certificates: [Data], answer: @escaping (Int?) -> Void) {
+    self.host = host; self.port = port; self.isProxy = isProxy; self.certificates = certificates; self.answer = answer
+  }
+  func respond(selectedIndex: Int?) {
+    let answer = self.answer
+    self.answer = nil
+    answer?(selectedIndex)
+  }
+}
+
+/// A certificate in the keychain with its private key.
+struct WebKitClientIdentity: @unchecked Sendable {  // immutable Security objects
+  let identity: SecIdentity
+  let der: Data
+  /// The certificates between it and its root, sent with it.
+  let intermediates: [SecCertificate]
+
+  /// The ones to offer a server on `host` that accepts `authorities` (encoded names; empty: any), in order. Reads the
+  /// keychain, which can take a while: off the main thread. It never uses a key, so macOS asks nothing here.
+  static func matching(host: String, authorities: [Data]) -> [WebKitClientIdentity] {
+    let query: [CFString: Any] = [kSecClass: kSecClassIdentity, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true, kSecAttrCanSign: true]
+    var found: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &found)
+    var identities: [SecIdentity] = []
+    if status == errSecSuccess, let list = found as? [AnyObject] {
+      identities = list.filter { CFGetTypeID($0) == SecIdentityGetTypeID() }.map { $0 as! SecIdentity }  // its type checked
+    }
+    let preferred = SecIdentityCopyPreferred("https://\(host)" as CFString, nil, nil)
+    if let preferred { identities.insert(preferred, at: 0) }
+    var entries: [(identity: SecIdentity, der: Data, issuers: [SecCertificate])] = []
+    for identity in identities {
+      guard let certificate = certificate(of: identity) else { continue }
+      entries.append((identity, SecCertificateCopyData(certificate) as Data, issuers(of: certificate)))
+    }
+    let candidates = entries.map { entry in
+      ClientCertificateFilter.Candidate(der: entry.der, issuers: entry.issuers.map { SecCertificateCopyData($0) as Data })
+    }
+    let first = preferred.flatMap(certificate(of:)).map { SecCertificateCopyData($0) as Data }
+    return ClientCertificateFilter.offered(candidates, authorities: authorities, preferred: first).map { index in
+      let entry = entries[index]
+      // Not the root: a server has its own, or doesn't trust it.
+      let between = entry.issuers.filter { issuer in
+        SecCertificateCopyNormalizedIssuerSequence(issuer) as Data? != SecCertificateCopyNormalizedSubjectSequence(issuer) as Data?
+      }
+      return WebKitClientIdentity(identity: entry.identity, der: entry.der, intermediates: between)
+    }
+  }
+
+  private static func certificate(of identity: SecIdentity) -> SecCertificate? {
+    var certificate: SecCertificate?
+    return SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess ? certificate : nil
+  }
+
+  /// The certificates that issued it, as far as this Mac knows them (no network); whether it's trusted doesn't matter.
+  private static func issuers(of certificate: SecCertificate) -> [SecCertificate] {
+    var trust: SecTrust?
+    guard SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(false, nil), &trust) == errSecSuccess, let trust else { return [] }
+    SecTrustSetNetworkFetchAllowed(trust, false)
+    _ = SecTrustEvaluateWithError(trust, nil)
+    return Array((SecTrustCopyCertificateChain(trust) as? [SecCertificate] ?? []).dropFirst())
   }
 }
 

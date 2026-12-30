@@ -16,6 +16,17 @@ final class TabRuntimeTests: XCTestCase {
       dialogAskers.append((tab, browser))
       return true
     }
+    var certificates: [(question: ClientCertificateQuestion, tab: BrowserTab?)] = []
+    func present(clientCertificate: ClientCertificateQuestion, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) {
+      certificates.append((clientCertificate, tab))
+    }
+    var choosing: [(interruption: ClientCertificateInterruption, isAnother: Bool, goOn: @MainActor () -> Void)] = []
+    func confirmChoosingCertificate(interrupting interruption: ClientCertificateInterruption, isAnother: Bool, for tab: BrowserTab?,
+                                    asking browser: any BrowserHandle, goOn: @escaping @MainActor @Sendable () -> Void) {
+      choosing.append((interruption, isAnother, goOn))
+    }
+    var stoppedDownloads: [Int] = []
+    func downloadsStoppedByCertificate(_ count: Int, for tab: BrowserTab?) { stoppedDownloads.append(count) }
     var subpageAsks: [(source: BrowserTab, decide: @MainActor (Bool) -> Void)] = []
     func confirmSubpage(from source: BrowserTab, decide: @escaping @MainActor (Bool) -> Void) -> Bool {
       subpageAsks.append((source, decide))
@@ -3047,6 +3058,194 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(ahead.reloadCount, reloads + 1, "loaded again as it's shown")
     _ = ahead.simulateJSDialog(.alert, message: "Welcome!")
     XCTAssertEqual(host.dialogs.count, 1, "shown, it asks over its own page")
+  }
+
+  @MainActor private final class CertificateRequest: ClientCertificateRequest {
+    let host: String, port: Int, isProxy = false, certificates = [Data([1]), Data([2])]
+    private(set) var answers: [Int?] = []
+    init(_ host: String, port: Int = 443) { self.host = host; self.port = port }
+    func respond(selectedIndex: Int?) { answers.append(selectedIndex) }
+  }
+
+  /// A page loaded ahead whose server asks for a certificate holds the question, unanswered, until the page is shown;
+  /// freed instead, it goes without one, and the engine forgets that before a page goes there again.
+  func testAPageLoadedAheadHoldsItsCertificateQuestionUntilItsShown() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    runtime.memoryIsShort = { false }
+    runtime.sinceLastInput = { 60 }
+    let tabs = ["https://a.test/", "https://b.test/", "https://c.test/"].map { Fixture.tab($0, in: ws) }
+    actions.goToTab(tabs[0])
+    runtime.ensureBrowser(for: tabs[0])
+    runtime.setVisibleTabs([tabs[0]])
+    await runtime.finishPageAfterClosing()
+    let ahead = try XCTUnwrap(runtime.browser(for: tabs[1]) as? MockBrowserHandle)
+    let asked = CertificateRequest("b.test")
+    ahead.delegate?.browser(ahead, requestsClientCertificate: asked)
+    XCTAssertTrue(host.certificates.isEmpty, "nothing over the page on screen")
+    XCTAssertEqual(asked.answers, [], "nor answered: its load waits")
+
+    // Another of its server's, answered on the page on screen meanwhile: its card never shows.
+    let same = CertificateRequest("a.test")
+    ahead.delegate?.browser(ahead, requestsClientCertificate: same)
+    mock(tabs[0]).delegate?.browser(mock(tabs[0]), requestsClientCertificate: CertificateRequest("a.test"))
+    host.certificates.first?.question.choose(0)
+    XCTAssertEqual(same.answers, [0], "the same server's answer")
+    host.certificates = []
+
+    // The page on screen goes to its server: the same question's card shows there. Leaving unanswered only takes it back.
+    let shown = mock(tabs[0]), other = try XCTUnwrap(URL(string: "https://z.test/")), its = try XCTUnwrap(URL(string: "https://b.test/other"))
+    shown.simulateNavigation(to: try XCTUnwrap(URL(string: "https://b.test:444/")), isRedirect: false)
+    XCTAssertTrue(host.certificates.isEmpty, "another port is another server")
+    runtime.navigationInterceptor = { _, _ in true }
+    shown.simulateNavigation(to: its, isRedirect: false)
+    XCTAssertTrue(host.certificates.isEmpty, "a navigation that doesn't go ahead shows no card")
+    runtime.navigationInterceptor = nil
+    // Already on its way there (a server that never answers) when the hidden page's question comes.
+    shown.simulateNavigation(to: try XCTUnwrap(URL(string: "https://pending.test/")), isRedirect: false)
+    let late = CertificateRequest("pending.test")
+    ahead.delegate?.browser(ahead, requestsClientCertificate: late)
+    XCTAssertEqual(host.certificates.map(\.question.server.host), ["pending.test"])
+    XCTAssertTrue(host.certificates.first?.tab === tabs[0], "over the page on screen")
+    host.certificates.first?.question.choose(1)
+    XCTAssertEqual(late.answers, [1])
+    host.certificates = []
+    shown.simulateNavigation(to: try XCTUnwrap(URL(string: "https://pending.test:444/")), isRedirect: false)
+    let first = CertificateRequest("pending.test", port: 444), second = CertificateRequest("pending.test", port: 444)
+    shown.delegate?.browser(shown, requestsClientCertificate: first)
+    ahead.delegate?.browser(ahead, requestsClientCertificate: second)
+    XCTAssertEqual(host.certificates.count, 1, "it asked for itself first: one card")
+    host.certificates.first?.question.choose(0)
+    XCTAssertEqual(first.answers + second.answers, [0, 0])
+    for leave in [{ shown.simulateNavigation(to: other, isRedirect: false) }, { self.host.certificates.last?.question.dismissUnseen() }] {
+      host.certificates = []
+      shown.simulateNavigation(to: its, isRedirect: false)
+      XCTAssertEqual(host.certificates.map(\.question.server.host), ["b.test"])
+      XCTAssertTrue(host.certificates.first?.tab === tabs[0], "over the page on screen")
+      let own = CertificateRequest("b.test")
+      shown.delegate?.browser(shown, requestsClientCertificate: own)
+      XCTAssertEqual(host.certificates.count, 1, "its own request is the same question")
+      var closed = 0
+      host.certificates.first?.question.onClose = { closed += 1 }
+      leave()
+      XCTAssertEqual(closed, 1, "its card goes")
+      XCTAssertEqual(asked.answers, [], "nobody answered: it waits on")
+      XCTAssertEqual(own.answers, [])
+    }
+    host.certificates = []
+
+    actions.goToTab(tabs[1])
+    runtime.setVisibleTabs([tabs[1]])
+    XCTAssertEqual(host.certificates.map(\.question.server.host), ["b.test"], "shown, it asks over its own page, and only what nobody answered")
+    host.certificates.first?.question.choose(1)
+    XCTAssertEqual(asked.answers, [1])
+
+    await runtime.finishPageAfterClosing()
+    let next = try XCTUnwrap(runtime.browser(for: tabs[2]) as? MockBrowserHandle)
+    let unseen = CertificateRequest("c.test")
+    next.delegate?.browser(next, requestsClientCertificate: unseen)
+    tabs[1].pinned = true
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([tabs[1]])
+    await runtime.finishPageAfterClosing()
+    XCTAssertNil(runtime.browser(for: tabs[2]), "freed")
+    XCTAssertEqual(unseen.answers, [nil])
+    XCTAssertEqual(host.certificates.count, 1, "never shown")
+    let forgotten = engine.forgottenClientCertificates.count
+    mock(tabs[0]).simulateNavigation(to: URL(string: "https://c.test/")!, isRedirect: false)
+    XCTAssertEqual(engine.forgottenClientCertificates.count, forgotten + 1)
+    XCTAssertNil(engine.forgottenClientCertificates.last?.choosingFor, "nobody chose: the profile's other loads go on")
+  }
+
+  /// Change and Choose forget the server's answer, in the engine too, and load the page again; a page that navigates
+  /// takes its card with it, and a private page's answers go when it closes.
+  func testChoosingACertificateAgainForgetsTheAnswerAndLoadsThePage() {
+    let tab = openTab("https://a.test/")
+    let page = mock(tab)
+    func ask() -> CertificateRequest {
+      let request = CertificateRequest("a.test")
+      page.delegate?.browser(page, requestsClientCertificate: request)
+      return request
+    }
+    XCTAssertNil(runtime.clientCertificateStatus(of: tab), "it never asked")
+    _ = ask()
+    host.certificates.last?.question.choose(nil)
+    XCTAssertEqual(runtime.clientCertificateStatus(of: tab), .init(answer: .withoutOne, canChoose: true))
+    XCTAssertEqual(ask().answers, [nil], "one Cancel, one card, whatever asks next")
+    XCTAssertEqual(host.certificates.count, 1)
+
+    let reloads = page.reloadCount
+    engine.downloadsStoppedByForgetting = 2
+    runtime.chooseClientCertificate(tab)
+    XCTAssertEqual(host.stoppedDownloads, [2], "told once, for all of them")
+    engine.downloadsStoppedByForgetting = 0
+    XCTAssertEqual(engine.forgottenClientCertificates.map(\.choosingFor), [.init(profile: .shared, host: "a.test", port: 443)])
+    XCTAssertEqual(page.reloadCount, reloads + 1)
+    let second = ask()
+    XCTAssertEqual(host.certificates.count, 2, "the card is back")
+
+    page.simulateNavigation(to: URL(string: "https://a.test/sent")!, isRedirect: false, method: "POST")
+    page.delegate?.browserDidStartMainDocument(page)
+    let sent = page.reloadCount
+    runtime.chooseClientCertificate(tab)
+    XCTAssertEqual(page.reloadCount, sent, "a reload would send the form again: its address is loaded instead")
+    page.simulateNavigation(to: URL(string: "https://a.test/")!, isRedirect: false)
+    page.delegate?.browserDidStartMainDocument(page)
+    runtime.chooseClientCertificate(tab)
+    XCTAssertEqual(page.reloadCount, sent + 1, "a page no form opened")
+    page.simulateNavigation(to: URL(string: "https://elsewhere.test/")!, isRedirect: false)
+    XCTAssertEqual(second.answers, [nil], "the page left")
+    let third = ask()
+    XCTAssertEqual(host.certificates.count, 3, "that wasn't a Cancel")
+    host.certificates.last?.question.choose(0)
+    XCTAssertEqual(third.answers, [0])
+
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: false)
+    let hidden = actions.createTab(in: priv, url: URL(string: "https://a.test/")!, switchToTab: false)!
+    runtime.ensureBrowser(for: hidden)
+    let privatePage = mock(hidden), profile = privatePage.profile
+    privatePage.delegate?.browser(privatePage, requestsClientCertificate: CertificateRequest("a.test"))
+    XCTAssertEqual(host.certificates.count, 4, "a private page asks for itself")
+    host.certificates.last?.question.choose(0)
+    let server = ClientCertificateChoices.Server(profile: profile, host: "a.test", port: 443)
+    XCTAssertNotNil(runtime.clientCertificates.status(of: server))
+    runtime.chooseClientCertificate(hidden)
+    XCTAssertEqual(host.stoppedDownloads, [2], "nothing was downloading: nothing is said")
+    runtime.unload(hidden)
+    XCTAssertNil(runtime.clientCertificates.status(of: server), "gone with its session")
+  }
+
+  /// Choosing again when that interrupts something changes nothing until the person says yes, nor after the page has gone
+  /// elsewhere, whichever engine the page uses; with nothing to interrupt it goes straight on.
+  func testChoosingACertificateAgainAsksBeforeItInterruptsAnything() throws {
+    let interruption = try XCTUnwrap(ClientCertificateInterruption(downloads: ["a.zip"]))
+    for (pageEngine, stake, asks) in [(PageEngine.chromium, nil, false), (.chromium, interruption, true), (.webkit, nil, false), (.webkit, interruption, true)]
+      as [(PageEngine, ClientCertificateInterruption?, Bool)] {
+      let tab = openTab("https://\(pageEngine).test/")
+      if pageEngine == .webkit { runtime.switchEngine(tab, to: .webkit, url: try XCTUnwrap(tab.url)) }
+      let page = mock(tab)
+      XCTAssertEqual(page.pageEngine, pageEngine)
+      engine.interruption = stake
+      page.delegate?.browser(page, requestsClientCertificate: CertificateRequest("\(pageEngine).test"))
+      host.certificates.last?.question.choose(0)
+      let status = runtime.clientCertificateStatus(of: tab), forgotten = engine.forgottenClientCertificates.count, reloads = page.reloadCount
+      host.choosing = []
+      runtime.chooseClientCertificate(tab)
+      XCTAssertEqual(host.choosing.map(\.interruption), asks ? [interruption] : [], "\(pageEngine)")
+      if asks {
+        XCTAssertEqual(host.choosing.first?.isAnother, true)
+        XCTAssertEqual(runtime.clientCertificateStatus(of: tab), status, "the answer stays")
+        XCTAssertEqual([engine.forgottenClientCertificates.count, page.reloadCount], [forgotten, reloads], "nothing restarted or loaded")
+        let url = try XCTUnwrap(tab.url)
+        page.simulateNavigation(to: URL(string: "https://elsewhere.test/")!, isRedirect: false)
+        host.choosing.first?.goOn()
+        XCTAssertEqual(engine.forgottenClientCertificates.count, forgotten, "a yes for a page that left")
+        page.simulateNavigation(to: url, isRedirect: false)
+        host.choosing.first?.goOn()
+      }
+      XCTAssertEqual(engine.forgottenClientCertificates.count, forgotten + 1)
+      XCTAssertEqual(page.reloadCount, reloads + 1)
+    }
   }
 
   func testAPageOpenedInTheBackgroundCountsAsJustUsedAndSurvivesTheNextPass() async throws {

@@ -324,6 +324,9 @@ NS_SWIFT_UI_ACTOR
 /// Chromium patch 0103: lets `host`'s http through in the profile, as a page's Continue to site does (15 days). NO when
 /// the engine can't (a private profile, one not loaded, an engine without 0103).
 - (BOOL)allowHttpForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
+/// Forgets which client certificate (or none) every server got in the profile, with the connections made with them: the
+/// next request to one asks again. Nothing for a private profile that isn't open.
+- (void)forgetClientCertificatesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 - (void)clearCookiesForProfile:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID
                     completion:(void (^)(BOOL cleared))completion;

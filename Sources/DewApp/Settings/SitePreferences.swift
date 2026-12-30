@@ -943,7 +943,13 @@ final class SitePreferencesView: NSView {
   private func build() {
     websiteData = nil
     title.stringValue = editor.title
-    if let connection { buildConnection(connection) }
+    if let connection {
+      buildConnection(connection)
+    } else if tabID.flatMap(app.findTab).flatMap({ app.runtime.clientCertificateStatus(of: $0) }) != nil {
+      // The site turned the connection down: nothing to say of it but which certificate it got.
+      section("Connection")
+      buildClientCertificate()
+    }
     section("Preferences")
     // The ad blocker is an extension (uBlock Origin Lite, Dew's): its popup turns it off for this site.
     if let tabID, let provider = env.extensions as? any ExtensionDefaultsProviding,
@@ -1010,6 +1016,37 @@ final class SitePreferencesView: NSView {
         self?.showCertificate?()
       }
     }
+    items.append(.connection(title: title, detail: detail, button: button))
+    buildClientCertificate()
+  }
+
+  /// "Your certificate", on a site that asked for one: which it got, and Change or Choose, which bring the card back.
+  private func buildClientCertificate() {
+    guard let tabID, let tab = app.findTab(tabID), let status = app.runtime.clientCertificateStatus(of: tab) else { return }
+    let title = Label(labelWithString: "Your certificate")
+    title.font = Settings.titleFont
+    title.textColor = .textPrimary
+    addSubview(title)
+    let sent: String
+    var action = "Choose"
+    if case .certificate(let der) = status.answer {
+      sent = CertificateNames.subject(of: der) ?? "Unnamed certificate"
+      action = "Change"
+    } else {
+      sent = status.canChoose ? "None sent" : "None in your keychain matches"
+    }
+    let detail = WrapLabel(wrappingLabelWithString: sent)
+    detail.font = Settings.subtitleFont
+    detail.textColor = .textSecondary
+    detail.setAccessibilityIdentifier("sitePreferences.clientCertificate.sent")
+    ViewAnchors.tag(detail, "sitePreferences.clientCertificate.sent")
+    addSubview(detail)
+    let button = status.canChoose ? slimButton(action, color: .textSecondary, id: "sitePreferences.clientCertificate") { [weak self] in
+      guard let self, let tab = self.app.findTab(tabID) else { return }
+      self.dismiss?()
+      self.app.runtime.chooseClientCertificate(tab)
+    } : nil
+    button?.0.setAccessibilityLabel("\(action) your certificate")
     items.append(.connection(title: title, detail: detail, button: button))
   }
 

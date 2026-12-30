@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import DewCore
+import Network
 import WebKit
 
 /// Dew's WebKit engine: system `WKWebView` pages for WebKit routing
@@ -578,6 +579,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     siteDecisions.forget(page.profile)
     storageAccess.forget(page.profile)
+    certificateServers = certificateServers.filter { $0.profile != page.profile }
   }
 
   /// A page committed a document, was freed in place or closed: an Allow for this visit ends for a site no page of its
@@ -624,6 +626,45 @@ final class WebKitBrowserEngine: BrowserEngine {
     guard let store = existingStore(for: profile) else { return .cleared }
     await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     return .cleared
+  }
+
+  /// Servers whose certificate question a page of each profile answered since its connections were last let go.
+  var certificateServers: Set<ClientCertificateChoices.Server> = []
+
+  /// WebKit keeps no answer of its own (`URLCredential`'s persistence is none), but a connection open since then sends
+  /// no question. It has no call to close one: it starts a store's network sessions afresh, cookies kept, when its
+  /// proxies change to one that can't be added to a running session. Oblivious HTTP is; this one is for a name that can't
+  /// exist (RFC 2606), and goes at once. Released WebKit cancels the profile's loads under way with it (later versions let
+  /// them finish), so only for a server the person is choosing for again, that a WebKit page of this profile answered.
+  @discardableResult
+  func forgetClientCertificates(profile: ProfileKind, choosingFor server: ClientCertificateChoices.Server?) -> Int {
+    guard let server, certificateServers.contains(server), let store = existingStore(for: profile) else { return 0 }
+    certificateServers = certificateServers.filter { $0.profile != profile }
+    // WebKit doesn't say when it drops a download with its session: it would show as under way for good.
+    // The store's own pages and downloads: a private session's or a workspace's with its own cookies has another.
+    func usesStore(_ other: ProfileKind?) -> Bool { other.flatMap(existingStore) === store }
+    let stopped = Array(downloads.values).filter { usesStore($0.profile) && $0.connectionGoes() }.count
+    let nowhere = NWEndpoint.hostPort(host: "client-certificates.invalid", port: 443)
+    let proxy = ProxyConfiguration(obliviousHTTPRelay: .init(http2RelayEndpoint: nowhere), relayResourcePath: "/",
+                                   gatewayKeyConfig: Data(count: 41), matchDomains: ["client-certificates.invalid"])
+    let proxies = store.proxyConfigurations
+    store.proxyConfigurations = proxies + [proxy]
+    store.proxyConfigurations = proxies
+    for page in livePages where usesStore(page.profile) { page.connectionsClosed() }
+    return stopped
+  }
+
+  /// As `forgetClientCertificates` would: the store's other pages and its downloads only when its connections go.
+  func interruptedByChoosing(for server: ClientCertificateChoices.Server, on page: any BrowserHandle) -> ClientCertificateInterruption? {
+    let thisPage = livePages.first { $0.id == page.id }?.mayLoseWork == true
+    guard certificateServers.contains(server), let store = existingStore(for: server.profile) else { return .init(thisPage: thisPage) }
+    func usesStore(_ other: ProfileKind?) -> Bool { other.flatMap(existingStore) === store }
+    let downloads = downloads.values.filter { usesStore($0.profile) && $0.hasConnection }.sorted { $0.id < $1.id }
+    let pages = livePages.filter { $0.id != page.id && !$0.closed && !$0.state.isDiscarded && usesStore($0.profile) }
+    // A failed load isn't in `url`, which stays the page before's: its error page is about `failedURL`.
+    func shown(_ state: BrowserState) -> URL? { state.lastError?.failedURL ?? state.url ?? state.pendingNavigationURL }
+    return .init(downloads: downloads.map { $0.destination?.lastPathComponent ?? $0.suggestedFilename },
+                 pages: pages.compactMap { shown($0.state) }.filter(EngineRouter.isWeb), thisPage: thisPage)
   }
 
   func clearCookies(profile: ProfileKind) async -> Bool {

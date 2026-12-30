@@ -22,6 +22,9 @@ public struct ErrorPageContent: Equatable, Sendable {
     // Design exception W5: three words, the warnings' button as approved (2026-12-17, the lookalike's 2026-12-18), naming
     // where it goes.
     case continueToSite = "Continue to site"
+    /// The page of a site that asks for a certificate (`TabRuntime.chooseClientCertificate`): its card comes back.
+    // Design exception W5: three words, the card's own title, as approved (2026-12-30).
+    case chooseCertificate = "Choose a certificate"
     /// An insecure form's warning: the form is sent, this once (`TabRuntime.answerSecurityWarning`, Chrome's proceed).
     case sendAnyway = "Send anyway"
     /// A lookalike site's warning: the site it looks like opens in its place (Chrome's own). Its title names the site
@@ -93,7 +96,7 @@ public struct ErrorPageContent: Equatable, Sendable {
   ///
   /// - Parameters:
   ///   - url: the failed URL (falls back to the tab URL at the call site); `<site>` is its second-level domain.
-  ///   - canGoBack: picks "Go Back" over "Edit Link" for the not-found / gibberish / client-certificate pages.
+  ///   - canGoBack: picks "Go Back" over "Edit Link" for the not-found / gibberish pages.
   ///   - seed: stable per failed load; selects the random emoji and "myth" word.
   /// A certificate error is the warning (Chrome's committed interstitial): Go back (Edit Link with
   /// nowhere to go) and Continue anyway. `noWayPast`: a host that only allows secure connections (HSTS,
@@ -105,9 +108,13 @@ public struct ErrorPageContent: Equatable, Sendable {
   /// away: the warning for it, with Go back (Edit Link with nowhere to go) and Continue to site, whatever the code.
   /// `securityWarning` (`LoadError.securityWarning`): the engine turned the address away with one of its security
   /// warnings: Dew's warning for it, whatever the code (`securityWarning(_:url:canGoBack:)`).
+  /// `clientCertificate` (`TabRuntime.clientCertificateStatus`): the server asked for a certificate, so a connection it
+  /// refused is about that, whatever code the refusal came with. Once a page of it opened with the same answer, only a
+  /// code that names the certificate is.
   public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false,
                           clock: ServerClock.Skew? = nil, reloadsByItself: Bool = false,
-                          httpsFirst: Bool = false, securityWarning: SecurityWarning? = nil) -> ErrorPageContent? {
+                          httpsFirst: Bool = false, securityWarning: SecurityWarning? = nil,
+                          clientCertificate: ClientCertificateChoices.Status? = nil) -> ErrorPageContent? {
     if let securityWarning {
       return Self.securityWarning(securityWarning, url: url, canGoBack: canGoBack)
     }
@@ -123,6 +130,11 @@ public struct ErrorPageContent: Equatable, Sendable {
     let myth = mythWords[random.index(mythWords.count)]
     let site = SiteName.secondLevelDomain(of: url) ?? "this website"
     let backOrEdit: Action = canGoBack ? .goBack : .editURL
+
+    if code == NetError.badSSLClientAuthCert || code == NetError.sslClientAuthCertNeeded
+      || clientCertificate?.hasOpened == false && clientCertificateRefusals.contains(code) {
+      return clientCertificatePage(site: site, status: clientCertificate)
+    }
 
     switch code {
     case NetError.invalidURL:
@@ -173,13 +185,25 @@ public struct ErrorPageContent: Equatable, Sendable {
                                                 clock: code == NetError.certDateInvalid ? clock : nil),
                    action: canGoBack ? .backToSafety : .editURL,
                    proceed: noWayPast ? nil : .continueAnyway)
-    case NetError.badSSLClientAuthCert, NetError.sslClientAuthCertNeeded:
-      return .init(icon: "🌸", title: "Oopsy Daisy",
-                   text: "Client certificates are not supported on Dew just yet. Coming soon!", action: backOrEdit)
     default:
       return .init(icon: confused, title: "Something is going on…",
                    text: "If it means anything to you, the error code is \(code).", action: .reload)
     }
+  }
+
+  /// How a server that wants a certificate refuses a connection without one it takes: many just drop it.
+  private static let clientCertificateRefusals: Set<Int> = [NetError.sslProtocolError, NetError.connectionReset, NetError.connectionClosed]
+
+  /// A site that opens only with a certificate it accepts. Without one that matches there's nothing to choose: the page
+  /// can only be tried again (once there's one in the keychain).
+  private static func clientCertificatePage(site: String, status: ClientCertificateChoices.Status?) -> ErrorPageContent {
+    guard let status, status.canChoose else {
+      return .init(icon: "🪪", title: "This site needs a certificate",
+                   text: "None in your keychain matches what \(site) accepts. Whoever runs the site can give you one.", action: .reload)
+    }
+    let text = status.answer == .withoutOne ? "\(site) opens only with a certificate it accepts."
+      : "\(site) didn't accept the certificate you chose."
+    return .init(icon: "🪪", title: "This site needs a certificate", text: text, action: .chooseCertificate)
   }
 
   /// The warning for one of the engine's security warnings, at the failed address `url`:

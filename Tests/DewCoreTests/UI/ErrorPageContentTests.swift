@@ -238,10 +238,39 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertNil(other.proceed)
     XCTAssertEqual(ErrorPageContent.certificateDescription(host: nil, noWayPast: true),
                    "This site only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
-    let client = try XCTUnwrap(page(-110))
-    XCTAssertEqual(client.icon, "🌸")
-    XCTAssertEqual(client.title, "Oopsy Daisy")
-    XCTAssertEqual(try XCTUnwrap(page(-117, canGoBack: true)).action, .goBack)
+  }
+
+  /// A server that asked for a certificate and turned the connection down, however it did: the page says so, and
+  /// chooses one when any matches. A server that never asked keeps its code's own page, and so does any other failure.
+  func testASiteThatNeedsACertificateSaysSoAndOffersToChooseOne() throws {
+    let some = Data([1])
+    let rows: [(label: String, codes: [Int], status: ClientCertificateChoices.Status?, title: String?, text: String?, action: ErrorPageContent.Action)] = [
+      ("Cancel", [-107, -101, -100, -110, -117], .init(answer: .withoutOne, canChoose: true), "This site needs a certificate",
+       "example.com opens only with a certificate it accepts.", .chooseCertificate),
+      ("a wrong one", [-107, -101, -100, -110, -117], .init(answer: .certificate(some), canChoose: true), "This site needs a certificate",
+       "example.com didn't accept the certificate you chose.", .chooseCertificate),
+      ("nothing matches", [-107, -101, -100, -110, -117], .init(answer: .withoutOne, canChoose: false), "This site needs a certificate",
+       "None in your keychain matches what example.com accepts. Whoever runs the site can give you one.", .reload),
+      ("asked, unknown to Dew", [-110, -117], nil, "This site needs a certificate", nil, .reload),
+      ("never asked", [-107, -101], nil, nil, nil, .reload),
+      ("dropped after it opened with the same answer", [-107, -101, -100], .init(answer: .withoutOne, canChoose: true, hasOpened: true), nil, nil, .reload),
+      ("refused by name after it opened", [-110, -117], .init(answer: .withoutOne, canChoose: true, hasOpened: true),
+       "This site needs a certificate", nil, .chooseCertificate),
+      ("another failure", [-118, -102], .init(answer: .withoutOne, canChoose: true), nil, nil, .reload),
+    ]
+    for row in rows {
+      for code in row.codes {
+        let label = "\(row.label), \(code)"
+        let made = try XCTUnwrap(ErrorPageContent.make(code: code, url: URL(string: "https://www.example.com/a"), canGoBack: true, seed: 1,
+                                                       clientCertificate: row.status), label)
+        if let title = row.title { XCTAssertEqual(made.title, title, label) } else { XCTAssertNotEqual(made.title, "This site needs a certificate", label) }
+        if let text = row.text { XCTAssertEqual(made.text, text, label) }
+        XCTAssertEqual(made.action, row.action, label)
+      }
+    }
+    let card = AgentErrorCard(error: LoadError(code: -107, description: "ERR", failedURL: URL(string: "https://www.example.com/a")!),
+                              clientCertificate: .init(answer: .withoutOne, canChoose: true))
+    XCTAssertTrue(card.refusal.contains("only the person can choose a certificate"), card.refusal)
   }
 
   func testSeedIsStableAndVaries() {

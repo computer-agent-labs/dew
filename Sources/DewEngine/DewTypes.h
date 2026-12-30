@@ -330,7 +330,10 @@ NS_SWIFT_UI_ACTOR
 /// It and the certificates that issued it (DER, the server's own first): what the warning's Show certificate shows.
 @property(nonatomic, readonly, copy) NSArray<NSData*>* serverCertificateChain;
 @property(nonatomic, readonly, copy) NSString* host;
-@property(nonatomic, readonly, copy) NSArray<NSString*>* certificateSubjects;
+/// A client certificate request: the server's (or proxy's) port, and the certificates that match (DER), in the engine's
+/// order: the keychain's preferred one for the site first.
+@property(nonatomic, readonly) NSInteger port;
+@property(nonatomic, readonly, copy) NSArray<NSData*>* clientCertificates;
 @property(nonatomic, readonly) DewFileChooserMode fileMode;
 @property(nonatomic, readonly, copy) NSString* title;
 @property(nonatomic, readonly, copy) NSString* defaultPath;

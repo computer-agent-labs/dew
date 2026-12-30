@@ -392,6 +392,15 @@ private struct AXIDElement {
   func respond(username: String?, password: String?) {}
 }
 
+@MainActor final class StandInClientCertificate: ClientCertificateRequest {
+  let host = "portal.example.com"
+  let port = 443
+  let isProxy = false
+  let certificates = [Data([1]), Data([2])]
+  private(set) var answers: [Int?] = []
+  func respond(selectedIndex: Int?) { answers.append(selectedIndex) }
+}
+
 @MainActor final class StandInProtocol: ExternalProtocolRequest {
   let url = URL(string: "mailto:someone@example.com")!
   let origin = URL(string: "https://example.com")
