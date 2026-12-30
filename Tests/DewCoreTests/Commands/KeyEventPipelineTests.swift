@@ -2951,6 +2951,61 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(context.log.contains("startFindInPeek"), "a sign-in popup has no find bar")
   }
 
+  /// ⌘W closes a Peek before its page has the key, in both styles, whatever "When shortcuts clash" says, also while one of
+  /// its fields is typed in, in the main window and a mini-window; never the page under it. A key put on Close Peek works
+  /// beside it. A sign-in pop-up's page keeps ⌘W's order: typed in or first by preference, it has the key first, and only
+  /// Classic then closes the pop-up.
+  func testCommandWClosesAPeekBeforeItsPage() {
+    let mini = context.tabs[2].id
+    let preference = env.settings.settings.shortcutPreference
+    context.popupModalTabID = UUID()
+    for style in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(style)
+      for keys in [nil, [Shortcut("w", .command), Shortcut("u", [.command, .option])]] as [[Shortcut]?] {
+        if let keys { env.shortcuts.setShortcuts(keys, for: .closePeek) }
+        for choice in ShortcutModePreference.allCases {
+          env.settings.settings.shortcutPreference = choice
+          for window in [KeyboardFocusSnapshot.Window.main, .miniWindow(tabID: mini)] {
+            context.miniWindowTabID = window == .main ? nil : mini
+            for typing in [false, true] {
+              let snapshot = KeyboardFocusSnapshot(window: window, responder: .webContent(.primary), editableFocused: typing)
+              let name = "\(style), \(choice), \(window), typing \(typing), remapped \(keys != nil)"
+              context.popupModalIsPeek = true
+              context.clearLog()
+              XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: snapshot), .consume, name)
+              XCTAssertEqual(context.log.filter { $0 == "handlePopup(close)" }.count, 1, name)
+              XCTAssertEqual(closedTabs(), 0, name)
+              if keys != nil {
+                let own = down("u", [.command, .option])
+                context.clearLog()
+                if pipeline.handleKeyDown(own, snapshot: snapshot) == .passThrough {
+                  XCTAssertTrue(pipeline.handleUnconsumedKeyDown(own, snapshot: snapshot), "\(name): their key")
+                }
+                XCTAssertTrue(context.log.contains("handlePopup(close)"), "\(name): their key")
+              }
+
+              context.popupModalIsPeek = false
+              context.clearLog()
+              let signIn = down("w", .command)
+              let pageFirst = typing || env.shortcutMode(includePanelOverride: true, snapshot: snapshot) == .preferWebsite
+              XCTAssertEqual(pipeline.handleKeyDown(signIn, snapshot: snapshot), pageFirst ? .passThrough : .consume, "\(name): sign-in")
+              if pageFirst {
+                XCTAssertFalse(context.log.contains("handlePopup(close)"), "\(name): sign-in, its page first")
+                _ = pipeline.handleUnconsumedKeyDown(signIn, snapshot: snapshot)
+              }
+              XCTAssertEqual(context.log.contains("handlePopup(close)"), style == .classic, "\(name): sign-in")
+              XCTAssertEqual(closedTabs(), 0, "\(name): sign-in")
+            }
+          }
+        }
+        env.shortcuts.resetToDefault(.closePeek)
+      }
+    }
+    env.settings.settings.shortcutPreference = preference
+    context.miniWindowTabID = nil
+    context.popupModalTabID = nil
+  }
+
   /// Esc in a Peek's find field closes the bar (the field's own Esc); with the bar closed, Esc closes the Peek.
   func testEscapeInAPeeksFindFieldLeavesThePeek() {
     context.popupModalTabID = UUID()
@@ -2966,9 +3021,10 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   /// Over a Peek, the app's keys that leave the page or open something run (a bug: ⌃Tab and ⌘T did
-  /// nothing): ⌘T, ⌃Tab and ⌃⇧Tab before its page, also while one of its fields is typed in, in both styles. ⌘R (it would
-  /// reload the page under it) and single keys stay its page's; D still closes it. A sign-in pop-up keeps its own keys; a
-  /// Peek in a mini-window gets the mini-window's (⌘N, never ⌘T); Close Peek put on ⌘T wins there.
+  /// nothing): ⌘T, ⌃Tab and ⌃⇧Tab before its page, also while one of its fields is typed in, in both styles. So does ⌘W,
+  /// which closes the Peek. ⌘R (it would reload the page under it) and single keys stay its page's; D still closes it. A
+  /// sign-in pop-up keeps its own keys; a Peek in a mini-window gets the mini-window's (⌘N, never ⌘T); Close Peek put on
+  /// ⌘T wins there.
   func testAppKeysThatLeaveThePageRunOverAPeek() {
     context.popupModalTabID = UUID()
     context.popupModalIsPeek = true
@@ -2986,14 +3042,6 @@ final class KeyEventPipelineTests: XCTestCase {
         XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: snapshot), .consume, "\(name): ⌘T")
         XCTAssertTrue(context.log.contains { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }, "\(name): a New Page")
         if env.modals.modal != nil { env.modals.dismiss() }
-        // ⌘W closes the Peek (before its page, or once a field of its page passes on it), never the page under it.
-        context.clearLog()
-        let commandW = down("w", .command)
-        if pipeline.handleKeyDown(commandW, snapshot: snapshot) == .passThrough {
-          XCTAssertTrue(pipeline.handleUnconsumedKeyDown(commandW, snapshot: snapshot), "\(name): ⌘W")
-        }
-        XCTAssertTrue(context.log.contains("handlePopup(close)"), "\(name): ⌘W closes the Peek")
-        XCTAssertEqual(closedTabs(), 0, "\(name): ⌘W")
         for flags: NSEvent.ModifierFlags in [.control, [.control, .shift]] {
           XCTAssertEqual(pipeline.handleKeyDown(controlTab(flags), snapshot: snapshot), .consume, "\(name) \(flags)")
           XCTAssertTrue(env.recentPages.isOpen, "\(name) \(flags): the recent pages switcher")

@@ -298,6 +298,7 @@ final class ShortcutStoreTests: XCTestCase {
     for (index, (id, _)) in keys.enumerated() {
       store.update(Shortcut(Character("\(index + 1)"), [.control, .option]), replacing: nil, for: id)
     }
+    store.update(Shortcut("9", [.control, .option]), replacing: nil, for: .closePeek)
     let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder)
     for (name, store) in [("remapped", store), ("restarted", reloaded)] {
       for (id, key) in keys {
@@ -305,6 +306,10 @@ final class ShortcutStoreTests: XCTestCase {
         let kept = store.appMapping[id]?.first { $0 == key }
         XCTAssertEqual(kept?.reserved, true, "\(id), \(name)")
         XCTAssertEqual(kept?.layerBehind, false, "\(id), \(name)")
+      }
+      // ⌘W over a Peek too, but not in a sign-in pop-up's keys, which have Close Peek as well.
+      for (state, reserved) in [(.peek, [true, false]), (.miniWindowPeek, [true, false]), (.popup, [false, false])] as [(ShortcutMappingState, [Bool])] {
+        XCTAssertEqual(store.mapping(for: state)[.closePeek]?.map(\.reserved), reserved, "\(state), \(name)")
       }
     }
   }

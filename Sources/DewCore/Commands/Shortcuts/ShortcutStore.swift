@@ -362,17 +362,21 @@ public final class ShortcutStore {
   /// A Peek in front: its own keys (`popupMapping`; in a mini-window without Keep as page and Open as side page, which
   /// refuse there), then the app's that work over it (`overPeekEntries`; in a mini-window only the mini-window's
   /// commands), less any a Peek key takes. Taken out, not ordered behind: the reserved pass runs the first reserved key a
-  /// tier matches (`KeyEventPipeline.reservedCommand`), so ⌘T kept on New Page would beat Close Peek put on ⌘T. Kept per
-  /// mapping revision and override key (it changes how arrows and Page Up / Down match).
+  /// tier matches (`KeyEventPipeline.reservedCommand`), so ⌘T kept on New Page would beat Close Peek put on ⌘T. ⌘W is
+  /// reserved here in both styles: it closes the Peek before the Peek's page has it, as it does a page (not in
+  /// `popupMapping`: a sign-in pop-up's page keeps its order). Kept per mapping revision and override key (it changes how
+  /// arrows and Page Up / Down match).
   public func peekMapping(inMiniWindow: Bool) -> ShortcutMapping {
     let overrideFlag = settings.settings.overrideModifier.flag
     if let cached = peekMappings, cached.revision == revision, cached.overrideFlag == overrideFlag {
       return inMiniWindow ? cached.miniWindow : cached.main
     }
     let passThrough = overPeekEntries
-    let main = Self.peekMapping(own: popupMapping, passThrough: passThrough, overrideFlag: overrideFlag)
+    let commandW = Shortcut(ShortcutKey("w"), .command, reserved: true)
+    let own = popupMapping.mapShortcuts { $0 == commandW ? commandW : $0 }
+    let main = Self.peekMapping(own: own, passThrough: passThrough, overrideFlag: overrideFlag)
     let miniWindow = Self.peekMapping(
-      own: popupMapping.filter { $0.id != .keepPopupAsPage && $0.id != .sendPopupToSideView },
+      own: own.filter { $0.id != .keepPopupAsPage && $0.id != .sendPopupToSideView },
       passThrough: passThrough.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }, overrideFlag: overrideFlag)
     peekMappings = (revision, overrideFlag, main, miniWindow)
     return inMiniWindow ? miniWindow : main
