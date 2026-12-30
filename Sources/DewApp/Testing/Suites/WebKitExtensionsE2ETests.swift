@@ -1682,6 +1682,20 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let offAt = host.relayConnects.count
         try await extensions.setEnabled(id, enabled: false)
         try await ctx.waitUntil("the probe gone from WebKit", timeout: 60) { host.statuses.first { $0.id == id } == nil }
+        // Whether WebKit leaves the store broken is its own timing (some runs it doesn't): the store is made to refuse
+        // here instead. The turn-off left it with no rules, so the state on the way back is a change WebKit has to make.
+        // A refused insert is what WebKit's own break answers ("Failed to add dynamic rule.").
+        let store = try ctx.unwrap(host.storedDataFolder(id), "its stored data folder").appending(path: "DeclarativeNetRequestRules.db")
+        var rowsBefore = ""
+        // A run that ends before the mend leaves no refusing store behind (the probe's copy has its own id each run).
+        ctx.onCleanup { _ = try? Self.sqlite(store, "drop trigger if exists dew_e2e_refuse;") }
+        // WebKit lets the store go a moment after the unload: until then it's locked (a failed try is tried again).
+        try await ctx.waitUntil("the store made to refuse", timeout: 60, poll: 1) {
+          rowsBefore = try Self.sqlite(store, "select id from dynamic_rules order by id;")
+          _ = try Self.sqlite(store, "create trigger if not exists dew_e2e_refuse before insert on dynamic_rules begin select raise(abort, 'refused'); end;")
+          return true
+        }
+        ctx.log("MEND|the store after the turn-off held rules [\(rowsBefore.split(separator: "\n").joined(separator: ", "))]; made to refuse inserts")
         await ctx.sleep(3)
         phase = "back on"
         try await extensions.setEnabled(id, enabled: true)
@@ -4257,6 +4271,21 @@ extension WebKitExtensionsE2ESuites {
       ctx.log("RELAY-CHANGE|\(label)|before the change: \(host.relayConnects.prefix(lines).filter { $0.contains(id) }.suffix(16).map { $0.replacingOccurrences(of: id, with: "") }.joined(separator: "; "))|starts \(host.relayWakes.filter { $0.contains(id) }.suffix(6))|connected \(host.connectedRelays.contains(id))|loaded \(host.statuses.first { $0.id == id }.map { "\($0.loaded) \($0.problems)" } ?? "no")|compiling \(host.compiling.contains(id)) load \(host.loadCompiling.contains(id))")
     }
     return (answered, refusals, since)
+  }
+
+  /// Runs `sql` on the SQLite database at `file` (WebKit's rules store, the extension unloaded): what it printed.
+  static func sqlite(_ file: URL, _ sql: String) throws -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    process.arguments = [file.path, sql]
+    let out = Pipe()
+    process.standardOutput = out
+    process.standardError = out
+    try process.run()
+    let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw E2EFailure(description: "sqlite3 \(process.terminationStatus): \(text)") }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   @available(macOS 15.4, *)
