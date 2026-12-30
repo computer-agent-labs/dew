@@ -204,6 +204,8 @@ final class LiveSyncStateTests: XCTestCase {
     let home = Workspace(title: "Home", icon: "🏠")
     b.library.addToWorkspaces(home)
     b.library.currentWorkspace = home
+    b.preferences.preferredLanguage = "German"  // as its first launch stored them (`Preferences.prepareLaunch`)
+    b.preferences.languagesWithTranslationDisabled = ["de", "en"]
     try await b.start()
 
     XCTAssertNil(b.library.workspace(withID: home.id), "the new Mac's untouched Home gave way to the account's")
@@ -227,6 +229,8 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(b.library.defaultProfileID, profile.id)
     XCTAssertTrue(b.preferences.showLinksOnHover)
     XCTAssertEqual(b.preferences.colorScheme, .dark)
+    XCTAssertEqual(b.preferences.preferredLanguage, "English (US)", "the account's Translate into, not the new Mac's own language")
+    XCTAssertEqual(b.preferences.languagesWithTranslationDisabled, [], "the account's list, though it's empty, not the new Mac's languages")
     XCTAssertEqual(b.preferences.highRefreshRate, .pluggedIn, "120 FPS is this Mac's own")
     XCTAssertEqual(b.backend.dewAgentSettings.tidyInstructions, "By project.")
     XCTAssertFalse(b.backend.ai.isSwitchedOn(.names), "Page Rename goes with the account")

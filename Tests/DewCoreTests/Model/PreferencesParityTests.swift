@@ -99,7 +99,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.passwordsStayConnected, "Apple Passwords stays connected after Dew quits until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "default: the Downloads folder")
-    XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
+    XCTAssertEqual(prefs.preferredLanguage, "English (US)", "whatever the Mac's language: only a new account starts as it")
   }
 
   /// Unless picked, Unload after is the 12 hours from before there was a choice, or 1 hour on a Mac with 8 GB or less.
@@ -324,6 +324,37 @@ final class PreferencesParityTests: XCTestCase {
     }
   }
 
+  /// A new account's first launch stores the Mac's first language as "Translate into" and all of them as "Never offer to
+  /// translate", so finishing setup changes neither. Someone already using Dew keeps English (US) and no languages if they
+  /// never picked any, and what's stored always stays, an empty list too.
+  func testTranslationStartsFromTheMacsLanguagesOnlyOnANewAccount() {
+    defer { Preferences.classicSidebarShownDefault = false; Preferences.classicSidebarDefault = false }
+    let rows: [(label: String, stored: String?, storedNever: [String]?, launchedBefore: Bool, setup: Bool, language: String, never: [String])] = [
+      ("a new account", nil, nil, false, false, "German", ["de", "en"]),
+      ("a new account whose language is stored already", "French", nil, false, false, "French", ["de", "en"]),
+      ("a new account whose list is stored already", nil, ["fr"], false, false, "German", ["fr"]),
+      ("a new account whose list is stored empty", nil, [], false, false, "German", []),
+      ("past setup, never picked", nil, nil, false, true, "English (US)", []),
+      ("launched before, still in setup", nil, nil, true, false, "English (US)", []),
+      ("past setup, picked", "French", ["it"], true, true, "French", ["it"]),
+    ]
+    for r in rows {
+      TestDefaults.clear(suite)
+      if r.launchedBefore { defaults.set(false, forKey: Preferences.Keys.classicSidebar) }
+      if let stored = r.stored { defaults.set(stored, forKey: Preferences.Keys.preferredLanguage) }
+      if let stored = r.storedNever { defaults.set(stored, forKey: Preferences.Keys.languagesWithTranslationDisabled) }
+      Preferences.prepareLaunch(in: defaults, flags: [], languages: ["de-DE", "en-US"]) { r.setup }
+      let prefs = Preferences(defaults: defaults)
+      XCTAssertEqual(prefs.preferredLanguage, r.language, r.label)
+      XCTAssertEqual(prefs.languagesWithTranslationDisabled, r.never, r.label)
+      // One removed, then the next launch, setup finished and the Mac's languages changed since.
+      prefs.languagesWithTranslationDisabled.removeAll { $0 == "en" }
+      Preferences.prepareLaunch(in: defaults, flags: [], languages: ["fr-FR"]) { true }
+      XCTAssertEqual(Preferences(defaults: defaults).preferredLanguage, r.language, "next launch: \(r.label)")
+      XCTAssertEqual(Preferences(defaults: defaults).languagesWithTranslationDisabled, r.never.filter { $0 != "en" }, "next launch: \(r.label)")
+    }
+  }
+
   /// Developer mode reads off without its switch (no flag, not a dev build) whatever is stored, and setting it does
   /// nothing; with the switch it starts from the default (on in a dev build) and keeps what's set. It's this Mac's:
   /// settings sync never carries it.
@@ -476,20 +507,41 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).downloadsFolder?.path, other.path)
   }
 
-  func testPreferredLanguageDefaultFollowsTheSystemLanguage() {
-    XCTAssertEqual(TranslationLanguage.defaultPreferred(languageCode: "en"), "English (US)")
-    XCTAssertEqual(TranslationLanguage.defaultPreferred(languageCode: "fr"), "French")
-    XCTAssertEqual(TranslationLanguage.defaultPreferred(languageCode: nil), "English (US)")
+  /// On a new account, "Translate into" is the first of the Mac's own languages, as the list names it, and "Never offer to
+  /// translate" all of them, as the codes pages have.
+  func testTranslationDefaultsFollowTheMacsLanguages() {
+    let rows: [(languages: [String], name: String, never: [String])] = [
+      // American English, whatever the Mac's region (UK and all: the language stays "en-US"), and those macOS files with it.
+      (["en-US"], "English (US)", ["en"]), (["en-US", "en-GB"], "English (US)", ["en"]), (["en"], "English (US)", ["en"]),
+      (["en-CA"], "English (US)", ["en"]), (["en-PH"], "English (US)", ["en"]), (["en-JP"], "English (US)", ["en"]),
+      // British-style English.
+      (["en-GB", "de-DE"], "English (UK)", ["en", "de"]), (["en-GB", "en-US"], "English (UK)", ["en"]),
+      (["en-AU"], "English (UK)", ["en"]), (["en-NZ"], "English (UK)", ["en"]), (["en-IN"], "English (UK)", ["en"]),
+      (["en-IE"], "English (UK)", ["en"]), (["en-ZA"], "English (UK)", ["en"]), (["en-SG"], "English (UK)", ["en"]),
+      (["en-DE"], "English (UK)", ["en"]), (["en-FR"], "English (UK)", ["en"]),
+      ([], "English (US)", []), (["fr"], "French", ["fr"]), (["de-DE"], "German", ["de"]), (["de-AT", "en-US"], "German", ["de", "en"]),
+      (["de-AT", "en-US", "de-DE", "en-GB"], "German", ["de", "en"]), (["pt-BR", "pt-PT"], "Portuguese", ["pt"]),
+      (["sr-Latn-RS"], "Serbian", ["sr"]), (["zh-Hans-CN"], "Chinese", ["zh"]), (["zh-Hant-TW", "zh-Hans-CN"], "Chinese (Traditional)", ["zh"]),
+      (["zh-HK"], "Chinese (Traditional)", ["zh"]), (["nb-NO", "nn-NO"], "Norwegian", ["nb"]), (["no"], "Norwegian", ["nb"]),
+      (["nn-NO"], "Norwegian", ["nb"]), (["fil-PH"], "Tagalog", ["tl"]), (["yue-Hant-HK", "zh-Hant-HK"], "Chinese (Traditional)", ["zh"]),
+      (["yue-Hans-CN"], "Chinese", ["zh"]),
+      // Not on the list: its English name, and its own code.
+      (["br-FR", "fr-FR"], "Breton", ["br", "fr"]),
+    ]
+    for r in rows {
+      XCTAssertEqual(TranslationLanguage.defaultPreferred(languages: r.languages), r.name, "\(r.languages)")
+      XCTAssertEqual(TranslationLanguage.defaultNeverOffered(languages: r.languages), r.never, "\(r.languages)")
+    }
     XCTAssertEqual(TranslationLanguage.all.count, 83)
     XCTAssertTrue(TranslationLanguage.all.contains { $0.name == "English (US)" && $0.icon == "🇺🇸" })
   }
 
-  /// Settings › AI › Translate into shows the language in use: one typed in the translator, or the Mac's own under a name
-  /// the list spells otherwise (Norwegian Bokmål), is one of its choices (it showed nothing).
+  /// Settings › AI › Translate into shows the language in use: one typed in the translator, or the Mac's own when
+  /// the list doesn't have it (Breton), is one of its choices (it showed nothing).
   func testTranslateIntoChoicesIncludeTheLanguageInUse() {
     let names = TranslationLanguage.all.map(\.name)
     XCTAssertEqual(TranslationLanguage.settingsChoices(current: "French").map(\.name), names)
-    for current in ["Klingon", TranslationLanguage.defaultPreferred(languageCode: "nb")] {
+    for current in ["Klingon", TranslationLanguage.defaultPreferred(languages: ["br-FR"])] {
       XCTAssertFalse(names.contains(current), current)
       XCTAssertEqual(TranslationLanguage.settingsChoices(current: current).map(\.name), names + [current])
     }

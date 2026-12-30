@@ -16,14 +16,42 @@ public struct TranslationLanguage: Hashable, Sendable {
     self.icon = icon
   }
 
-  /// The default preferred language: the system language's English name, "English" → "English (US)".
-  public static func defaultPreferred(languageCode: String? = Locale.current.language.languageCode?.identifier) -> String {
-    let language = languageCode.flatMap { Locale(identifier: "en").localizedString(forIdentifier: $0) } ?? "English"
-    return language == "English" ? "English (US)" : language
+  /// "Translate into" for someone who never picked one and didn't start with the Mac's language (`Preferences.prepareLaunch`).
+  public static let unsetPreferred = "English (US)"
+
+  /// "Translate into" on a new account: the list's name for the first of the Mac's languages (`Locale.preferredLanguages`),
+  /// whatever its region ("de-AT" → "German", "zh-TW" → "Chinese (Traditional)"); English is as `english(of:)` says, and a
+  /// language not on the list goes by its English name. Not from `Locale.current`: Dew ships only in English, so that
+  /// says English on every Mac.
+  public static func defaultPreferred(languages: [String] = Locale.preferredLanguages) -> String {
+    guard let first = languages.first, let code = pageCode(of: first) else { return unsetPreferred }
+    if code == "en" { return english(of: first) }
+    if code == "zh", Locale.Language(identifier: first).script?.identifier == "Hant" { return "Chinese (Traditional)" }
+    return all.first { $0.code == code }?.name ?? Locale(identifier: "en").localizedString(forLanguageCode: code) ?? unsetPreferred
+  }
+
+  /// American English is "en-US", or an English macOS files right under "en" ("en-CA", "en-PH"); British-style English is
+  /// under another ("en-GB", "en-AU", "en-IN", "en-DE"). The language alone decides: American English with the Mac's
+  /// region in the UK is still "en-US".
+  private static func english(of language: String) -> String {
+    let tag = Locale.Language(identifier: language)
+    return tag.region == nil || tag.parent == Locale.Language(identifier: "en") ? "English (US)" : "English (UK)"
+  }
+
+  /// "Never offer to translate" on a new account: all of the Mac's languages, as the codes pages have, each once.
+  public static func defaultNeverOffered(languages: [String] = Locale.preferredLanguages) -> [String] {
+    languages.compactMap(pageCode).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+  }
+
+  /// The code a page in one of the Mac's languages has ("de-AT" → "de"), which is the list's too: macOS lists apart both
+  /// written Norwegians, Filipino, and Cantonese (written as Chinese).
+  private static func pageCode(of language: String) -> String? {
+    guard let own = Locale.Language(identifier: language).languageCode?.identifier else { return nil }
+    return ["no": "nb", "nn": "nb", "fil": "tl", "yue": "zh"][own] ?? own
   }
 
   /// Settings › AI's "Translate into" choices: the list, then the language in use when it isn't on it (one typed in the
-  /// translator, or the Mac's own language under another name), so the menu shows it checked rather than nothing.
+  /// translator, or the Mac's own language), so the menu shows it checked rather than nothing.
   public static func settingsChoices(current: String) -> [TranslationLanguage] {
     guard !current.isEmpty, !all.contains(where: { $0.name == current }) else { return all }
     return all + [TranslationLanguage(name: current, keywords: "", icon: "🌐")]

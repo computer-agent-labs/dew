@@ -205,13 +205,25 @@ public final class Preferences {
   /// (`BackendWiring`). Flags not known yet: shown, so a sidebar kept as it was isn't rearranged before the check-in.
   /// With nothing stored, someone who already finished setup, or has the flag, keeps the sidebar they have: on. A new
   /// account's off is stored at once, or its next launch (setup finished, nothing stored) would read it as such a
-  /// someone.
-  public static func prepareLaunch(in defaults: UserDefaults, flags: Set<String>?, setupFinished: () -> Bool) {
+  /// someone. That same first launch stores the Mac's first language as "Translate into" and all of them (`languages`) as
+  /// "Never offer to translate" (`TranslationLanguage`), where they can be removed: anyone past it keeps what they have,
+  /// picked or not.
+  public static func prepareLaunch(in defaults: UserDefaults, flags: Set<String>?, languages: [String] = Locale.preferredLanguages,
+                                   setupFinished: () -> Bool) {
     let flagged = flags?.contains(DewFlag.classicSidebar.rawValue)
     classicSidebarDefault = false
     classicSidebarShownDefault = flagged ?? true
     if defaults.object(forKey: Keys.classicSidebar) == nil {
-      defaults.set(flagged == true || setupFinished(), forKey: Keys.classicSidebar)
+      let usedBefore = setupFinished()
+      defaults.set(flagged == true || usedBefore, forKey: Keys.classicSidebar)
+      if !usedBefore {
+        if defaults.object(forKey: Keys.preferredLanguage) == nil {
+          defaults.set(TranslationLanguage.defaultPreferred(languages: languages), forKey: Keys.preferredLanguage)
+        }
+        if defaults.object(forKey: Keys.languagesWithTranslationDisabled) == nil {
+          defaults.set(TranslationLanguage.defaultNeverOffered(languages: languages), forKey: Keys.languagesWithTranslationDisabled)
+        }
+      }
     }
   }
   /// Settings › Advanced › "Developer mode" (QA tools: the Developer menu and the command bar's Developer section,
@@ -445,10 +457,11 @@ public final class Preferences {
   /// "Play protected video with WebKit" was set on this Mac (Settings, `dew settings`, an earlier build's switch, sync),
   /// not just read as on (`LiveSyncRecords.takeProtectedVideoAnOlderBuildKept`).
   public var playProtectedVideoWithWebKitIsSet: Bool { defaults.object(forKey: Keys.playProtectedVideoWithWebKit) != nil }
-  /// "Preferred Language — Default language for translation" (default: the system language, English → English (US)).
+  /// "Preferred Language — Default language for translation" (default: English (US); a new account starts with the Mac's
+  /// language, `prepareLaunch`).
   public var preferredLanguage: String { didSet { defaults.set(preferredLanguage, forKey: Keys.preferredLanguage) } }
   /// The translator popover's "Don't show for <Language>" switches: page languages (ISO 639 codes) it no longer opens
-  /// for by itself (default none).
+  /// for by itself (default none; a new account starts with the Mac's languages, `prepareLaunch`).
   public var languagesWithTranslationDisabled: [String] {
     didSet { defaults.set(languagesWithTranslationDisabled, forKey: Keys.languagesWithTranslationDisabled) }
   }
@@ -538,7 +551,7 @@ public final class Preferences {
     fillCardsAndAddresses = defaults.object(forKey: Keys.fillCardsAndAddresses) as? Bool ?? true
     passwordsStayConnected = defaults.object(forKey: Keys.passwordsStayConnected) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
-    preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.defaultPreferred()
+    preferredLanguage = defaults.string(forKey: Keys.preferredLanguage) ?? TranslationLanguage.unsetPreferred
     languagesWithTranslationDisabled = defaults.stringArray(forKey: Keys.languagesWithTranslationDisabled) ?? []
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
     buttonLayout = ButtonLayout(storage: defaults.dictionary(forKey: Keys.buttonLayout)) ?? .standard

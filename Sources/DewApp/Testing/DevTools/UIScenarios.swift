@@ -2773,7 +2773,7 @@ enum UIScenarios {
       case .prefscustomengine, .prefstranslatetyped:
         app.commandSystem?.env.modals.dismiss()
         app.commandSystem?.env.settings.settings.preferredSearchEngine = .google
-        app.preferences.preferredLanguage = TranslationLanguage.defaultPreferred()
+        app.preferences.preferredLanguage = TranslationLanguage.unsetPreferred
       case .prefssitesearch, .prefssitesearchdark:
         app.commandSystem?.env.modals.dismiss()
         app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]
