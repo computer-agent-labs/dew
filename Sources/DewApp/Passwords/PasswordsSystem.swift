@@ -136,7 +136,8 @@ final class PasswordsSystem {
                                           keptInDewOnly: settings.keptInDewOnly))
     let merged = MergedPasswordStore(keychain: store, apple: applePasswords, links: links, usesApple: { choice.value })
     self.merged = merged
-    self.controller = PasswordsController(store: merged, importedPasswords: settings.importedPasswords)
+    // Suggested passwords are kept in Dew Keychain itself, on this Mac, Apple Passwords connected or not.
+    self.controller = PasswordsController(store: merged, kept: store as? any KeptPasswordStore, importedPasswords: settings.importedPasswords)
     commands.passwords = self
     links.onChange = { [weak self] kept in
       Task { @MainActor in self?.linksChanged(kept) }
@@ -187,6 +188,10 @@ final class PasswordsSystem {
     controller.onTouchedRowAction = { [weak self] tabID, action, proof in self?.perform(action, tabID: tabID, proof: proof) }
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
     controller.onSavedThroughPanel = { Analytics.capture(.passwordSaved) }
+    controller.onSavedStrongPassword = { [weak self] _ in
+      Analytics.capture(.passwordSaved)
+      self?.context.showToast(ToastRequest(title: "Password saved", icon: "key.fill", sentiment: .positive))
+    }
     passkeyService = makePasskeyService()
     observeDefaultPasswordManager()
     managerUnlock.onChange = { [weak self] unlocked in self?.managerUnlocked = unlocked }
@@ -381,8 +386,11 @@ final class PasswordsSystem {
   /// extension password manager takes the logins, cards and addresses stay Dew's. The address script leaves any form
   /// with a login field alone (`AutofillPageScript`), so it never competes with the extension for a sign-in.
   var userScripts: [UserScript] {
-    (dewFills ? [PasswordsPageScript.userScript] : []) + (autofill != nil ? [AutofillPageScript.userScript] : [])
+    (dewFills ? [Self.loginScript] : []) + (autofill != nil ? [AutofillPageScript.userScript] : [])
   }
+
+  /// The login-form script where Dew fills: new-password boxes get "Use a strong password" too.
+  static let loginScript = PasswordsPageScript.userScript(suggestsPasswords: true)
 
   private func observeDefaultPasswordManager() {
     withObservationTracking {
@@ -507,6 +515,10 @@ final class PasswordsSystem {
       usePasskey(passkey, tabID: tabID, proof: proof)
     case .passkeyFromAnotherDevice:
       _ = browserForTab(tabID)?.usePasskeyFromAnotherDevice()
+    case .useStrongPassword(let password):
+      fillStrongPassword(password, tabID: tabID)
+    case .fillKept(let kept):
+      fill(kept.credential, tabID: tabID, kept: kept, proof: proof, inCard: proof == nil)
     }
   }
 
@@ -515,7 +527,8 @@ final class PasswordsSystem {
   /// frame promoted during Touch ID cannot receive the fill. `proof`: a touch on this row in the list already verified
   /// the person (once: a used proof asks as usual). `inCard`: a pick in the list under a field or in Search credentials,
   /// which asks for Touch ID in Dew's card over the page where Touch ID can answer in Dew's view, else with macOS's prompt.
-  func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false, proof: TouchProof? = nil, inCard: Bool = false) {
+  /// `kept`: that kept password (`KeptPassword`) in place of the saved login's.
+  func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false, kept: KeptPassword? = nil, proof: TouchProof? = nil, inCard: Bool = false) {
     guard let target = controller.passwordFillTarget(tabID: tabID, code: code) else {
       context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
                                      icon: "key.fill", sentiment: .negative))
@@ -523,11 +536,11 @@ final class PasswordsSystem {
     }
     Task { @MainActor in
       // Named by where the login comes from: macOS shows it as "Dew is trying to …".
-      let source = merged.fillsFromApple(credential) ? "Apple Passwords" : "keychain"
+      let source = kept == nil && merged.fillsFromApple(credential) ? "Apple Passwords" : "keychain"
       let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from \(source) on \(credential.prettyHost)"
       // A touch on this row in the list was the yes, or Apple's helper asks for itself; else ask, in Dew's card where it
       // can.
-      var allowed = proof?.take() == true || applePasswordsAsksToFill(credential)
+      var allowed = proof?.take() == true || (kept == nil && applePasswordsAsksToFill(credential))
       if !allowed, inCard, let asked = await askInCard(code ? .code(credential, reason: reason) : .login(credential, reason: reason),
                                                        tabID: tabID) {
         guard asked else { return }
@@ -540,6 +553,8 @@ final class PasswordsSystem {
       do {
         if code {
           try await controller.fillCodeAndConfirm(tabID: tabID, credential: credential, target: target)
+        } else if let kept {
+          try await controller.fillKeptAndConfirm(tabID: tabID, kept: kept, target: target)
         } else {
           try await controller.fillAndConfirm(tabID: tabID, credential: credential, target: target)
         }
@@ -554,6 +569,22 @@ final class PasswordsSystem {
         context.showToast(ToastRequest(title: "This login is for another website", subtitle: credential.prettyHost, icon: "key.fill", sentiment: .negative))
       } catch {
         context.showToast(ToastRequest(title: "Password not found", icon: "key.fill", sentiment: .negative))
+      }
+    }
+  }
+
+  /// "Use a strong password": kept, then filled, with nothing to ask (`PasswordsController.fillStrongPassword`).
+  private func fillStrongPassword(_ password: String, tabID: UUID) {
+    onPageFilled(tabID)
+    Task { @MainActor in
+      do {
+        try await controller.fillStrongPassword(tabID: tabID, password: password)
+      } catch PasswordsController.FillError.notKept {
+        context.showToast(ToastRequest(title: "Couldn't save the password", subtitle: "It wasn't filled in. Click in the box, then try again.",
+                                       icon: "key.fill", sentiment: .negative))
+      } catch {
+        context.showToast(ToastRequest(title: "Couldn't fill the password", subtitle: "Click in the box, then try again.",
+                                       icon: "key.fill", sentiment: .negative))
       }
     }
   }

@@ -84,7 +84,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   /// Which scripts a frame gets, injected as the CEF engine evaluates them (`PageScriptInjection`: the shared detector
   /// once, then each script), or `passwordsAsOneScript`: `PasswordsPageScript.source`, the detector and the login
   /// script as one string, as an engine that doesn't share preludes runs it.
-  enum Scripts: Sendable { case passwords, autofill, passwordsThenAutofill, autofillThenPasswords, passwordsAsOneScript }
+  enum Scripts: Sendable { case passwords, suggestingPasswords, autofill, passwordsThenAutofill, autofillThenPasswords, passwordsAsOneScript }
 
   private static func scriptSources(scripts: Scripts, broken: Set<String>, native: Bool) -> [String] {
     var sources = [Self.shim]
@@ -92,6 +92,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
     let userScripts: [UserScript] = switch scripts {
     case .passwords, .passwordsAsOneScript: [passwords]
+    case .suggestingPasswords: [PasswordsPageScript.userScript(suggestsPasswords: true)]
     case .autofill: [autofill]
     case .passwordsThenAutofill: [passwords, autofill]
     case .autofillThenPasswords: [autofill, passwords]
@@ -1062,6 +1063,109 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await until { self.recorder.last("submit") != nil }
     XCTAssertEqual(recorder.last("submit")?["username"] as? String, "ada@example.com")
     XCTAssertEqual(recorder.last("submit")?["password"] as? String, "N3w!pass")
+  }
+
+  /// "Use a strong password": the new-password box alone is reported, with its rules, and a password Dew made goes into
+  /// it and the box that repeats it, never into a decoy or over what the person typed. A saved login never goes in.
+  func testAStrongPasswordFillsTheNewPasswordAndItsRepeatAlone() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><label>Email <input id="e" type="email" name="email" value="ada@example.com" \(Self.field)></label>
+      <input id="d" type="password" name="trap" tabindex="-1" autocomplete="new-password" style="position:absolute;left:-9999px">
+      <label>Create password <input id="p" type="password" name="password" autocomplete="new-password" minlength="8" maxlength="40"
+        passwordrules="required: digit" pattern=".{8,}" \(Self.field)></label>
+      <label>Confirm password <input id="c" type="password" name="password2" autocomplete="new-password" \(Self.field)></label><button>Create account</button></form>
+      """, scripts: .suggestingPasswords)
+    func values() async throws -> [String] {
+      try await js("['e','d','p','c'].map(function (i) { return document.getElementById(i).value; })") as? [String] ?? []
+    }
+    try await js("document.getElementById('p').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "newPassword" }
+    let focus = try XCTUnwrap(recorder.last("focus"))
+    XCTAssertEqual(focus["filled"] as? Bool, false)
+    XCTAssertEqual([focus["min"], focus["max"]].map { $0 as? Int }, [8, 40])
+    XCTAssertEqual([focus["rules"], focus["pattern"]].map { $0 as? String }, ["required: digit", ".{8,}"])
+    XCTAssertEqual(focus["typed"] as? String, "ada@example.com", "the username so far")
+    let token = try XCTUnwrap(focus["token"] as? String), id = try XCTUnwrap(focus["fieldId"] as? Int)
+    let site = "https://login.example.com"
+
+    try await dispatch(.fill(origin: site, pageOrigin: site, token: token, username: "octo", password: "saved-login", expectedFieldId: id, fromFocus: true))
+    try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: token, password: "wrong-box", expectedFieldId: id + 1))
+    do { let v = try await values(); XCTAssertEqual(v, ["ada@example.com", "", "", ""]) }
+
+    try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: token, password: "kofzyw-2Hdqam", expectedFieldId: id))
+    do { let v = try await values(); XCTAssertEqual(v, ["ada@example.com", "", "kofzyw-2Hdqam", "kofzyw-2Hdqam"]) }
+
+    // Back in the box that holds it: offered again, and another takes its place in both.
+    let before = recorder.all("focus").count
+    try await js("document.getElementById('e').focus(); document.getElementById('p').focus(); 0")
+    try await until { self.recorder.all("focus").count > before && self.recorder.last("focus")?["filled"] as? Bool == true }
+    let again = try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int)
+    try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: token, password: "kofzyw2Hdqam", expectedFieldId: again))
+    do { let v = try await values(); XCTAssertEqual(v, ["ada@example.com", "", "kofzyw2Hdqam", "kofzyw2Hdqam"]) }
+
+    try await js("document.getElementById('f').requestSubmit(); 0")
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["username"] as? String, "ada@example.com")
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "kofzyw2Hdqam")
+
+    // The person's own typing: the list goes, and nothing Dew made goes over it.
+    try await js("var p = document.getElementById('p'); p.value = 'mine'; p.dispatchEvent(new Event('input', {bubbles: true})); 0")
+    try await until { self.recorder.last("hide") != nil }
+    try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: token, password: "late", expectedFieldId: again))
+    do { let v = try await values(); XCTAssertEqual(Array(v.dropFirst(2)), ["mine", "kofzyw2Hdqam"]) }
+  }
+
+  /// A page that shows the box that repeats the password only once the first has one gets it there too, once: what the
+  /// person clears or types there stays.
+  func testABoxThatRepeatsTheStrongPasswordShownLaterGetsItOnce() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><label>Email <input id="e" type="email" name="email" \(Self.field)></label>
+      <label>Create password <input id="p" type="password" autocomplete="new-password" \(Self.field)></label><div id="more"></div><button>Create account</button></form>
+      """, scripts: .suggestingPasswords)
+    try await js("document.getElementById('p').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "newPassword" }
+    let focus = try XCTUnwrap(recorder.last("focus")), site = "https://login.example.com"
+    try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: XCTUnwrap(focus["token"] as? String), password: "kofzyw-2Hdqam",
+                                     expectedFieldId: XCTUnwrap(focus["fieldId"] as? Int)))
+    try await js("""
+      document.getElementById('more').innerHTML = '<label>Confirm password <input id="c" type="password" autocomplete="new-password" style="width:200px;height:20px"></label>';
+      document.getElementById('c').focus(); 0
+      """)
+    try await PageScriptInjection.drainPage(webView, ms: 150)
+    do { let v = try await js("document.getElementById('c').value") as? String; XCTAssertEqual(v, "kofzyw-2Hdqam") }
+    try await js("var c = document.getElementById('c'); c.value = ''; c.dispatchEvent(new Event('input', {bubbles: true})); c.blur(); c.focus(); 0")
+    try await PageScriptInjection.drainPage(webView, ms: 150)
+    do { let v = try await js("document.getElementById('c').value") as? String; XCTAssertEqual(v, "") }
+  }
+
+  /// The box that repeats a strong password gets it once a person can reach it: when the page fades it in, or shows one it
+  /// had all along. One that stays out of reach (a decoy, which reads as a repeat) never does.
+  func testABoxThatRepeatsTheStrongPasswordGetsItOnlyOnceItCanBeReached() async throws {
+    let box = #"<input id="c" type="password" name="again" placeholder="Confirm password" style="width:200px;height:20px;"#
+    let rows: [(name: String, more: String, onInput: String, filled: Bool)] = [
+      // A web view with no window doesn't run a CSS animation, so the page fades it itself; the E2E spec has the CSS one.
+      ("drawn, then faded in", "", "more.innerHTML = '\(box)opacity:0\">'; setTimeout(function () { document.getElementById('c').style.opacity = 1 }, 100)", true),
+      ("shown later", box + #"opacity:0">"#, "setTimeout(function () { document.getElementById('c').style.opacity = 1 }, 100)", true),
+      ("never shown", box + #"opacity:0">"#, "", false),
+      ("off the page", box + #"position:absolute;left:-9999px">"#, "", false),
+    ]
+    for row in rows {
+      try await load("""
+        <form id="f" action="javascript:void(0)"><h1>Create account</h1><label>Email <input id="e" type="email" name="email" \(Self.field)></label>
+        <label>Create password <input id="p" type="password" autocomplete="new-password" \(Self.field)></label><div id="more">\(row.more)</div><button>Create account</button></form>
+        <script>var more = document.getElementById('more');
+          document.getElementById('p').addEventListener('input', function () { \(row.onInput) }, { once: true });</script>
+        """, scripts: .suggestingPasswords)
+      let seen = recorder.all("focus").count
+      try await js("document.getElementById('p').focus(); 0")
+      try await until { self.recorder.all("focus").count > seen && self.recorder.last("focus")?["field"] as? String == "newPassword" }
+      let focus = try XCTUnwrap(recorder.last("focus")), site = "https://login.example.com"
+      try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: XCTUnwrap(focus["token"] as? String), password: "kofzyw-2Hdqam",
+                                       expectedFieldId: XCTUnwrap(focus["fieldId"] as? Int)))
+      try await PageScriptInjection.drainPage(webView, ms: 600)
+      let values = try await js("[document.getElementById('p').value, document.getElementById('c').value]") as? [String]
+      XCTAssertEqual(values, ["kofzyw-2Hdqam", row.filled ? "kofzyw-2Hdqam" : ""], row.name)
+    }
   }
 
   /// Change password: the list on the current password only, and the new one is what's sent (Dew's old script saved

@@ -1712,6 +1712,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let opensLists: (UUID) -> Bool = { tabID in PageCards.existingPresenter(for: tabID)?.current == nil }
     passwords.controller.opensLists = opensLists
     passwords.autofill?.controller.opensLists = opensLists
+    // A pop-up or Peek is private as the page that opened it is.
+    passwords.controller.isPrivatePage = { [weak app, weak passwords] tabID in
+      guard let app else { return true }
+      let page = passwords?.popupPages[tabID]?.openerTabID ?? tabID
+      // A link's mini-window is a page of no workspace.
+      guard let tab = app.findTab(page) ?? app.runtime.anyTab(withID: page) else { return true }
+      return app.runtime.isPrivate(tab)
+    }
     passwords.presentFillAsk = { [weak app, weak passwords] ask, tabID in
       guard let app, let tab = app.findTab(tabID) else { return false }
       app.effects.present(fillAsk: ask, for: tab, asking: passwords?.browserForTab(tabID))
@@ -1799,7 +1807,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Gmail's promo stand-in from the same settings, so an early browser (a restored Gmail page, a Gmail link that
     // opened Dew) has it from its first document; `installExtensionsSystem` sets it again from the loaded model.
     PageScripts.gmailPromoStandIn = GmailPromoStandIn.applies(adBlocker: settings?.defaultAdBlocker ?? ExtensionDefaults.builtIn)
-    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript] : []) + [AutofillPageScript.userScript]
+    return PageScripts.all + (isBuiltInDefault ? [PasswordsSystem.loginScript] : []) + [AutofillPageScript.userScript]
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).

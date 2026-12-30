@@ -18,10 +18,10 @@ final class AutofillSystem {
   /// When the person last pressed Tab in a tab's page (a field reached by keyboard may open the list).
   @ObservationIgnored private var lastPersonTab: [UUID: Date] = [:]
 
-  /// An event of the person's (or the tests' posted one), not one `dew ui` sends (`WindowInput.isSending` / `isOwn`).
+  /// An event of the person's (or the tests' posted one), not one `dew ui` sends (`WindowInput.isSending` / `isAgents`).
   static func isPersonEvent(_ event: NSEvent?) -> Bool {
     guard let event else { return !WindowInput.isSending }
-    return !WindowInput.isSending && !WindowInput.isOwn(event)
+    return !WindowInput.isSending && !WindowInput.isAgents(event)
   }
 
   var env: CommandEnvironment? { passwords?.env }
@@ -77,8 +77,10 @@ final class AutofillSystem {
   func handleKey(_ event: NSEvent, tabID: UUID) -> Bool {
     guard event.type == .keyDown, Self.isPersonEvent(event) else { return false }
     if event.keyCode == 48 { lastPersonTab[tabID] = Date() }
-    guard controller.suggestions[tabID]?.visible == true,
-          event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+    guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+    // The logins' list has its keys from the page, except ⏎ on a strong password: that one has to be the person's.
+    if [36, 76].contains(event.keyCode), passwords?.controller.returnPicksStrongPassword(tabID: tabID) == true { return true }
+    guard controller.suggestions[tabID]?.visible == true else { return false }
     let key: AutofillController.Key
     switch event.keyCode {
     case 126: key = .up
@@ -99,6 +101,10 @@ final class AutofillSystem {
       return responder === view || responder.isDescendant(of: view)
     }
     for (tabID, suggestion) in controller.suggestions where suggestion.visible && holds(tabID) {
+      return handleKey(event, tabID: tabID)
+    }
+    for (tabID, suggestion) in passwords?.controller.suggestions ?? [:]
+    where suggestion.visible && suggestion.isNewPassword && holds(tabID) {
       return handleKey(event, tabID: tabID)
     }
     // No list there: a Tab still counts, for the field it moves to (here first: the engine may never see it).

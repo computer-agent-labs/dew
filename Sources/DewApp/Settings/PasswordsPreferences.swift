@@ -1533,7 +1533,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private func delete() {
     guard let original else { return }
     if deleteIntention {
-      try? system.controller.store.delete(host: original.host, username: original.username)
+      try? system.controller.deleteLogin(original)
       system.loginChanged(from: original, to: nil)
       system.controller.storeDidChange()
       onSaved(nil)

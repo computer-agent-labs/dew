@@ -108,6 +108,23 @@ final class RealKeychainRemovalTests: XCTestCase {
     note(keptSyncing, "passwords")
   }
 
+  /// A kept password in the real login keychain: read back as it was, never synced or a login, and only its account's go.
+  func testKeptPasswordsReadBackAndGoWithTheirAccount() throws {
+    let anns = KeptPassword(host: host, username: "octo", date: Date(timeIntervalSince1970: 1_800_000_000), kind: .suggested)
+    let bobs = KeptPassword(host: host, username: "", date: anns.date, kind: .previous)
+    try store(ann).keep("ann's", as: anns)
+    try store(ann).keep("ann's other", as: KeptPassword(host: host, username: "", date: anns.date, kind: .previous))
+    try store(bob).keep("bob's", as: bobs)
+    XCTAssertEqual(try store(ann).password(ofKept: anns.id), "ann's")
+    XCTAssertTrue(try store(ann).keptPasswords().contains(anns))
+    XCTAssertEqual(try store(ann).credentials().filter { $0.host == host }, [])
+    _ = try store(ann).deleteItemsKeptOnlyHere()
+    XCTAssertEqual(try store(ann).keptPasswords(), [])
+    XCTAssertEqual(try store(bob).keptPasswords(), [bobs], "another account's stays")
+    try store(bob).forgetKept(bobs.id)
+    XCTAssertNil(try store(bob).password(ofKept: bobs.id))
+  }
+
   func testRemovingAnAccountDeletesOnlyThisMacsCopiesOfItsSyncKey() throws {
     let keys = KeychainSyncKeyStore(keychain: SystemKeychain(), accessGroup: nil, readsSynced: nil, service: service)
     let annAccount = SyncKey.account(userID: ann), bobAccount = SyncKey.account(userID: bob)

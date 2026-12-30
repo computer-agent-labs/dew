@@ -8,6 +8,7 @@ import Foundation
 /// |---|---|---|
 /// | `fields` | a login field was found (title-bar key button) | `hasPassword` |
 /// | `focus` | a username, current-password or one-time-code field is focused / emptied / the page scrolled / the field moved while the list shows | `field` (`username`, `password`, `code`), `rect` (CSS px, frame viewport), `dpr`, `empty`, `typed` |
+/// | `focus`, `field` `newPassword` | the same for a new-password box, only where the app suggests passwords (`userScript(suggestsPasswords:)`) | the above, `filled` (it holds the password Dew filled), and the box's rules: `min`, `max`, `rules`, `pattern` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
 /// | `submit` | a form with a password was submitted / the page is left / the form disappeared (a sign-up or change-password form's new password) | `username`, `password` |
@@ -20,17 +21,21 @@ import Foundation
 ///
 /// Which field is the username and which password is current, new or a confirmation comes from the shared
 /// `FieldDetector` (this script's prelude): suggestions show on a username (also alone, on a two-step login's first
-/// step) and a current password, never on a new or confirm password, a name, a newsletter box or a card's security code.
+/// step) and a current password, never on a confirm password, a name, a newsletter box or a card's security code. A new
+/// password's box only ever gets a strong one Dew made (`fillNew`), never a saved login.
 public enum PasswordsPageScript {
   public static let messageName = "dew.passwords"
   public static let scriptName = "dew-passwords"
 
   public static var userScript: UserScript { userScript(fieldsClick: FieldsClick.current) }
 
-  /// The script as `DEW_FIELDS_CLICK` (`FieldsClick`) builds it; `always` is `loginSource` itself.
-  public static func userScript(fieldsClick: FieldsClick) -> UserScript {
-    UserScript(name: scriptName, source: FieldsClick.loginSource(fieldsClick, loginSource), injectionTime: .documentStart, allFrames: true,
-               prelude: FieldDetector.prelude, onWebKitPages: true)
+  /// The script as `DEW_FIELDS_CLICK` (`FieldsClick`) builds it; `always` is `loginSource` itself. `suggestsPasswords`:
+  /// new-password boxes are reported too, for an app that offers strong passwords there (`PasswordsController.kept`).
+  public static func userScript(fieldsClick: FieldsClick = .current, suggestsPasswords: Bool = false) -> UserScript {
+    var source = FieldsClick.loginSource(fieldsClick, loginSource)
+    if suggestsPasswords { source = source.replacingOccurrences(of: "var NEW_PASSWORDS = false;", with: "var NEW_PASSWORDS = true;") }
+    return UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true,
+                      prelude: FieldDetector.prelude, onWebKitPages: true)
   }
 
   /// The shared field detector, then the login script that uses it, as one script (`userScript` carries the detector
@@ -91,6 +96,13 @@ public enum PasswordsPageScript {
                             expectedFieldId: Int? = nil, fromFocus: Bool? = nil) -> Self {
       Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password,
            expectedFieldId: expectedFieldId, fromFocus: fromFocus)
+    }
+
+    /// A password alone, for the focused field: a strong one into a new-password box (and the box that repeats it), or a
+    /// kept one (`KeptPassword`) whose username isn't known.
+    public static func fillPassword(origin: String, pageOrigin: String, token: String, password: String, expectedFieldId: Int) -> Self {
+      Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, password: password,
+           expectedFieldId: expectedFieldId, fromFocus: true)
     }
 
     public static func fillCode(origin: String, pageOrigin: String, token: String, code: String,
@@ -210,6 +222,10 @@ public enum PasswordsPageScript {
   var TYPE_WATCH_SKIP = { checkbox: 1, radio: 1, button: 1, submit: 1, reset: 1, image: 1, file: 1, range: 1, color: 1 };
   var CODE_TYPES = { '': 1, text: 1, tel: 1, number: 1 };
   var watchedUser = null, watchedPass = null, watchedNew = null, watchedCode = null, announced = false;
+  // The app offers strong passwords on new-password boxes (`userScript(suggestsPasswords:)`).
+  var NEW_PASSWORDS = false;
+  // The strong password Dew filled last, and whether the box that repeats it has had it (`repeatMade`).
+  var made = '', madeRepeated = false;
   var listShowing = false, highlighted = false, lastPosted = null;
   // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
   // this script is eager. `watchHandle` is the watch's { wake() }.
@@ -703,6 +719,25 @@ public enum PasswordsPageScript {
     }
     return null;
   }
+  // The boxes a new password goes in, in the form's order: the box itself, then the one that repeats it, which some pages
+  // mark `new-password` too. None a person can't reach (a decoy).
+  function newBoxes(el) {
+    var list = fields.formFields(el), form = formOf(el), out = [];
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i].element, type = list[i].type;
+      if ((type === 'new-password' || type === 'confirm-password') && isPass(b) && b.isConnected && b.ownerDocument === document &&
+          formOf(b) === form && !isDisabled(b) && !b.readOnly && !isCodeLikePass(b) && fields.inReach(b)) out[out.length] = b;
+    }
+    return out;
+  }
+  function holdsMade(el) { return made !== '' && el.value === made; }
+  // "Use a strong password" can show on `el`: a new-password box a person can reach, not the one that repeats it, that is
+  // empty or still holds the password Dew filled, with rules short enough to read.
+  function offersNew(el) {
+    if (!NEW_PASSWORDS || !isPass(el) || (el.value !== '' && !holdsMade(el)) || typeOf(el) !== 'new-password') return false;
+    return ruleText(el, 'passwordrules').length <= 512 && ruleText(el, 'pattern').length <= 512 && newBoxes(el)[0] === el;
+  }
+  function ruleText(el, name) { return String((attrOf ? attrOf(el, name) : el.getAttribute(name)) || ''); }
   function rectOf(el) {
     var r = el.getBoundingClientRect();
     return { __proto__: null, x: r.left, y: r.top, width: r.width, height: r.height };
@@ -1160,16 +1195,18 @@ public enum PasswordsPageScript {
   var focusedEl = null, postedRect = null, placeWatch = null;
   function postFocus(el, fromPointerDown) {
     if (!el || !el.isConnected || el.ownerDocument !== document) return;
+    var fresh = NEW_PASSWORDS && isPass(el) && typeOf(el) === 'new-password';
+    if (fresh && !offersNew(el)) { if (listShowing || focusSent) postHide(); return; }
     if (!streamDocEl && document.documentElement) streamDocEl = document.documentElement;
     focusedEl = el;
     lastFocusEl = el;
     lastFocusGen = streamGen;
-    var empty = el.value === '';
+    var empty = el.value === '' || fresh;
     focusSent = empty;
     streamPosted = true;
     listSeq++;
     var code = isWatchedCode(el);
-    var field = code ? 'code' : isPass(el) ? 'password' : 'username';
+    var field = code ? 'code' : fresh ? 'newPassword' : isPass(el) ? 'password' : 'username';
     var exactRole = code ? 'code' : isPass(el) ? (typeOf(el) || 'current-password') : 'username';
     var form = formOf(el);
     var paired = exactRole === 'username' ? pairedPasswordFor(el, form) : null;
@@ -1182,9 +1219,17 @@ public enum PasswordsPageScript {
     var unfocusedPointer = !!(isTop && (fromPointerDown === true || preserveUnfocused) && liveAtReport !== el && noFocusedEl);
     focusedMeta = { el: el, id: fid, form: form, role: exactRole, pairedPass: paired, pairedPassType: pairedType, pairedDetached: false, unfocusedPointer: unfocusedPointer, laterPass: later };
     postedRect = rectOf(el);
-    post({ __proto__: null, type: 'focus', token: token, field: field, fieldId: fid,
+    var body = { __proto__: null, type: 'focus', token: token, field: field, fieldId: fid,
            rect: postedRect, dpr: window.devicePixelRatio || 1,
-           empty: empty, typed: !code && watchedUser && watchedUser !== el ? String(watchedUser.value || '').slice(0, 256) : '', seq: listSeq });
+           empty: empty, typed: !code && watchedUser && watchedUser !== el ? String(watchedUser.value || '').slice(0, 256) : '', seq: listSeq };
+    if (fresh) {
+      body.filled = holdsMade(el);
+      body.min = Number(el.minLength) || 0;
+      body.max = Number(el.maxLength) || 0;
+      body.rules = ruleText(el, 'passwordrules');
+      body.pattern = ruleText(el, 'pattern');
+    }
+    post(body);
     if (empty && !isTop) { try { window.parent.postMessage({ __dewPwOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
   function detachInputWatch(el) {
@@ -1200,7 +1245,12 @@ public enum PasswordsPageScript {
       detachInputWatch(el);
       return;
     }
-    if (deepActiveElement() !== el || el === watchedNew) return;
+    if (deepActiveElement() !== el) return;
+    if (el === watchedNew) {
+      if (activeManualFill) return;
+      if (offersNew(el)) postFocus(el); else if (listShowing || focusSent) postHide();
+      return;
+    }
     if (isContinuationCodeBox(el) || (isWatchedCode(el) && el !== watchedCode)) {
       if (el.value !== '') postHide();
       return;
@@ -1574,6 +1624,61 @@ public enum PasswordsPageScript {
     if (!lateFillHolds(late, null)) { dropLateFill(); return false; }
     late.timer = setTimer(window, stepLateFill, LATE_FILL_STEP_MS);
     return false;
+  }
+  // A strong password Dew made, picked on a new-password box's list: only into that box, still focused and empty or
+  // holding the last one, and the box that repeats it.
+  function fillNew(password, expectedFieldId, fromFocus, notExpired) {
+    dropLateFill();
+    drainMutations();
+    var none = { __proto__: null, user: false, pass: false, submitted: false };
+    var meta = focusedMeta, el = meta && meta.el, was = made, wasRepeated = madeRepeated;
+    if (fromFocus !== true || !el || !el.isConnected || el.ownerDocument !== document || meta.role !== 'new-password' ||
+        !expectedFieldId || meta.id !== expectedFieldId || fieldIdOf(el) !== meta.id || formOf(el) !== meta.form ||
+        !offersNew(el) || !matchesLiveFocus(el, meta, false) || !canaryIntact() ||
+        (typeof notExpired === 'function' && !notExpired())) return none;
+    made = password;
+    madeRepeated = false;
+    if (!writeQuietly(el, password)) { made = was; madeRepeated = wasRepeated; return none; }
+    drainMutations();
+    repeatMade(true);
+    if (el.isConnected && matchesLiveFocus(el, meta, false)) focusQuietly(el);
+    clearUnfocusedPointerIfFocused();
+    return { __proto__: null, user: false, pass: true, submitted: false };
+  }
+  // Dew's own write: no list opens or closes for it.
+  function writeQuietly(el, value) {
+    var prevManual = activeManualFill, prevInternal = internalFocusEl;
+    activeManualFill = true;
+    internalFocusEl = el;
+    try { return setValue(el, value); } finally {
+      internalFocusEl = prevInternal;
+      activeManualFill = prevManual;
+    }
+  }
+  // The box that repeats the new password gets it with the pick, or when the page shows it later (a change to the page,
+  // or the person going into it). Once a pick, and later only while it's empty: what the person types there stays.
+  function repeatMade(withPick) {
+    if (made === '' || madeRepeated || !watchedNew) return;
+    var boxes = newBoxes(watchedNew);
+    if (!boxes.length || boxes[0].value !== made) return;
+    // Not there, or not in reach: one the page is fading in is, a moment later.
+    if (boxes.length === 1) { repeatSoon(); return; }
+    if (boxes.length !== 2 || (!withPick && boxes[1].value !== '')) return;
+    madeRepeated = true;
+    writeQuietly(boxes[1], made);
+  }
+  // Looks again for up to LATE_FILL_MS after the pick or a change to the page, one run at a time.
+  var repeatTimer = null, repeatUntil = 0;
+  function repeatSoon() {
+    if (repeatTimer !== null) return;
+    if (repeatUntil === 0) repeatUntil = clockNow() + LATE_FILL_MS;
+    if (clockNow() >= repeatUntil) { repeatUntil = 0; return; }
+    var gen = streamGen;
+    repeatTimer = setTimer(window, function () {
+      repeatTimer = null;
+      if (gen === streamGen && canaryIntact()) repeatMade(false);
+      if (repeatTimer === null) repeatUntil = 0;
+    }, LATE_FILL_STEP_MS);
   }
   function fill(username, password, agent, code, expectedFieldId, notExpired, onSubmitDone, fromFocus) {
     dropLateFill();
@@ -2314,11 +2419,14 @@ public enum PasswordsPageScript {
     if (p.action === 'fill') {
       if (p.agent === true) return agentFill(p, notExpired, onSubmitDone);
       if (typeof p.code === 'string') return personCode(p.code, p.expectedFieldId, p.fromFocus, notExpired);
+      if (typeof p.username !== 'string' && typeof p.password === 'string' && focusedMeta && focusedMeta.role === 'new-password') {
+        return fillNew(p.password, p.expectedFieldId, p.fromFocus, notExpired);
+      }
       return fill(p.username, p.password, false, undefined, p.expectedFieldId, notExpired, null, p.fromFocus);
     }
     else if (p.action === 'list') {
       if (typeof p.seq === 'number' && p.seq !== listSeq) return;
-      if (p.showing && (lastFocusGen !== streamGen || !focusedEl || !focusedEl.isConnected || focusedEl.value !== '')) {
+      if (p.showing && (lastFocusGen !== streamGen || !focusedEl || !focusedEl.isConnected || (focusedEl.value !== '' && !holdsMade(focusedEl)))) {
         listShowing = false; highlighted = false; focusSent = false; unfollow();
         postHide();
         return;
@@ -2388,7 +2496,8 @@ public enum PasswordsPageScript {
     if (!c) return;
     noteSelection(t, formOf(t));
     watch(c);
-    if (!c.list) { if (listShowing || focusSent) postHide(); return; }
+    repeatMade(false);
+    if (!c.list && !offersNew(t)) { if (listShowing || focusSent) postHide(); return; }
     postFocus(t);
   }
   // A click on a login field shows the list too: the field may already be focused (list dismissed with ⎋), or the
@@ -2418,14 +2527,14 @@ public enum PasswordsPageScript {
       }, 0);
       return;
     }
-    if (!c || !c.list) return;
+    if (!c || (!c.list && !offersNew(t))) return;
     var el = t, gen = streamGen, seq = focusSeq;
     setTimer(window, function () {
       if (gen === streamGen && seq === focusSeq &&
-          el.isConnected && el.ownerDocument === document && el.value === '' &&
+          el.isConnected && el.ownerDocument === document && (el.value === '' || holdsMade(el)) &&
           pointerEligible(el)) {
         var c2 = classify(el);
-        if (!c2 || !c2.list) return;
+        if (!c2 || (!c2.list && !offersNew(el))) return;
         noteSelection(el, formOf(el));
         watch(c2);
         postFocus(el, true);
@@ -2459,6 +2568,7 @@ public enum PasswordsPageScript {
   function onWinPageHide() {
     dropLateFill();
     capture();
+    made = '';
     streamGen++;
     focusSeq++;
     listSeq++;
@@ -2547,6 +2657,7 @@ public enum PasswordsPageScript {
       if (gen !== streamGen) return;
       var el = deepActiveElement();
       if ((el === watchedUser || el === watchedPass || (el === watchedCode && isCode(el))) && el.value === '') postFocus(el);
+      else if (el && el === watchedNew && offersNew(el)) postFocus(el);
     }, 300);
   }
   function onWinMessage(e) {
@@ -2676,6 +2787,7 @@ public enum PasswordsPageScript {
       }
     }
     settleShadowObservers();
+    if (made !== '' && !activeManualFill && mayHaveNewInputs(records)) repeatMade(false);
     if (NATIVE) settleTypeWatch(mayHaveNewInputs(records));
   }
   // Records with nothing added can't hold a new input box (the K1 watch's boxes are only looked up again otherwise).
@@ -2756,6 +2868,7 @@ public enum PasswordsPageScript {
   }
   function rebind() {
     dropLateFill();
+    made = '';
     streamGen++;
     focusSeq++;
     listSeq++;
@@ -2919,11 +3032,24 @@ public enum PasswordsPageScript {
 /// A validated message from the content script. Bodies come from page main worlds and are untrusted: unknown types,
 /// malformed tokens, oversized strings and non-finite numbers are rejected.
 public enum PasswordsPageMessage: Equatable, Sendable {
-  public enum Field: String, Sendable { case username, password, code }
+  public enum Field: String, Sendable { case username, password, code, newPassword }
   public enum Key: String, Sendable { case up, down, enter, escape }
 
+  /// What a new-password box says of itself.
+  public struct NewPassword: Equatable, Sendable {
+    /// It still holds the password Dew filled.
+    public var filled: Bool
+    public var rules: NewPasswordRules
+
+    public init(filled: Bool = false, rules: NewPasswordRules = NewPasswordRules()) {
+      self.filled = filled
+      self.rules = rules
+    }
+  }
+
   case fields(token: String, hasPassword: Bool, fieldId: Int? = nil)
-  case focus(token: String, field: Field, rect: CGRect, devicePixelRatio: Double, empty: Bool, typedUsername: String, seq: Int?, fieldId: Int? = nil)
+  case focus(token: String, field: Field, rect: CGRect, devicePixelRatio: Double, empty: Bool, typedUsername: String, seq: Int?, fieldId: Int? = nil,
+             newPassword: NewPassword? = nil)
   case hide(token: String, seq: Int?)
   case blur(token: String, seq: Int?, detached: Bool = false)
   case reset(token: String)
@@ -2934,7 +3060,7 @@ public enum PasswordsPageMessage: Equatable, Sendable {
 
   public var token: String {
     switch self {
-    case .fields(let t, _, _), .focus(let t, _, _, _, _, _, _, _), .hide(let t, _), .blur(let t, _, _), .reset(let t), .key(let t, _),
+    case .fields(let t, _, _), .focus(let t, _, _, _, _, _, _, _, _), .hide(let t, _), .blur(let t, _, _), .reset(let t), .key(let t, _),
          .submit(let t, _, _), .username(let t, _), .offset(let t, _, _):
       return t
     }
@@ -2972,8 +3098,16 @@ public enum PasswordsPageMessage: Equatable, Sendable {
             let width = (rect["width"] as? NSNumber)?.doubleValue, let height = (rect["height"] as? NSNumber)?.doubleValue,
             [x, y, width, height].allSatisfy({ $0.isFinite && abs($0) <= 100_000 }), width >= 0, height >= 0,
             let dpr = number("dpr", in: 0.25...16) else { return nil }
+      var newPassword: NewPassword?
+      if field == .newPassword {
+        // Rules that can't be read whole are not guessed at: no suggestion.
+        guard let rules = string("rules", max: 512), let pattern = string("pattern", max: 512) else { return nil }
+        func length(_ key: String) -> Int? { number(key, in: 1...Double(Int32.max)).map { Int($0) } }
+        newPassword = NewPassword(filled: object["filled"] as? Bool ?? false,
+                                  rules: NewPasswordRules(minLength: length("min"), maxLength: length("max"), passwordRules: rules, pattern: pattern))
+      }
       return .focus(token: token, field: field, rect: CGRect(x: x, y: y, width: width, height: height), devicePixelRatio: dpr,
-                    empty: object["empty"] as? Bool ?? true, typedUsername: string("typed", max: 256) ?? "", seq: seq, fieldId: fieldId)
+                    empty: object["empty"] as? Bool ?? true, typedUsername: string("typed", max: 256) ?? "", seq: seq, fieldId: fieldId, newPassword: newPassword)
     case "hide":
       return .hide(token: token, seq: seq)
     case "blur":

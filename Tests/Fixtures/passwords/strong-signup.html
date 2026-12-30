@@ -1,0 +1,48 @@
+<!doctype html>
+<html data-fixture="passwords.strong-signup">
+<head>
+<meta charset="utf-8">
+<title>Create account</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: flex; flex-direction: column; gap: 10px; width: 320px; margin-top: 20px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  button { font: 15px system-ui; padding: 8px; }
+  @keyframes fade { from { opacity: 0 } }
+  #error { color: #b00020; min-height: 20px; }
+</style>
+</head>
+<body>
+<h1>Create account</h1>
+<!-- A sign-up form for "Use a strong password". ?refuse=1: the page turns the first password down and empties the
+     boxes. ?nouser=1: a form with no username, whose confirm box is drawn, fading in, once the first has text. The button sends the form from script. -->
+<form id="signup" action="javascript:void(0)">
+  <input id="u" name="email" type="email" autocomplete="username" placeholder="Email">
+  <input id="p" name="password" type="password" autocomplete="new-password" placeholder="Create password">
+  <input id="c" name="confirm" type="password" autocomplete="new-password" placeholder="Confirm password">
+  <button id="go" type="button">Create account</button>
+  <div id="error"></div>
+</form>
+<script>
+var query = new URLSearchParams(location.search), form = document.getElementById('signup'), refuse = query.has('refuse');
+if (query.has('nouser')) {
+  var again = document.getElementById('c');
+  document.getElementById('u').remove();
+  again.remove();
+  again.style.animation = 'fade 0.2s both';
+  form.password.addEventListener('input', function () { form.password.after(again); }, { once: true });
+}
+form.addEventListener('submit', function (e) {
+  e.preventDefault();
+  F.report('submitted', { length: form.password.value.length, same: form.password.value === form.confirm.value });
+  document.getElementById('error').textContent = refuse ? 'Password can\u2019t have symbols' : '';
+  if (refuse) { form.password.value = ''; form.confirm.value = ''; }
+  refuse = false;
+});
+document.getElementById('go').addEventListener('click', function () { form.requestSubmit(); });
+F.ready();
+</script>
+</body>
+</html>

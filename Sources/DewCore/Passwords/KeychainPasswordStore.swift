@@ -37,12 +37,20 @@ import Security
 /// isn't divided by account) and
 /// its account "host/username" (hosts have no slash). The seed, as an `otpauth://` link, is the item's data; nothing
 /// secret is in its attributes. Deleting a login deletes its code.
+///
+/// A kept password (`KeptPassword`: one Dew suggested, or the one it replaced) is a generic password too, 'DwKP', under
+/// the same service, its account its own id: never a login, so nothing that lists or fills logins sees it, and never
+/// synchronizable. Its site, username and date are in its generic attribute; the password is its data.
 public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   /// 'DewB': every item Dew writes.
   public static let creator: UInt32 = 0x4465_7742
   public static let itemDescription = "Web form password"
   /// 'DwOT': a login's one-time code (generic password).
   public static let oneTimeCodeType: UInt32 = 0x4477_4F54
+  /// 'DwKP': a kept password (generic password, `KeptPassword`).
+  public static let keptPasswordType: UInt32 = 0x4477_4B50
+  /// The service of kept passwords not divided by account.
+  public static let unscopedKeptPasswordService = "dew-kept-passwords"
   /// 'http': the item type of a login last saved over plain http (`SavedCredential.overPlainHTTP`).
   public static let plainHTTPType: UInt32 = 0x6874_7470
   /// The service of one-time codes not divided by account.
@@ -334,6 +342,8 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
         let deleted = keychain.delete(one)
         guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
       }
+      let kept = deleteKept(service: domain, dataProtection: dataProtection, accessGroup: group)
+      guard kept == errSecSuccess else { return .failure(kept) }
       return .success(removed)
     }
   }
@@ -405,6 +415,10 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     try run { (dataProtection, group) -> Outcome<(changed: Int, dataProtection: Bool)> in
       var changed = 0
       guard adoptingUnscoped || thisMac != nil, let domain else { return .success((changed, dataProtection)) }
+      if adoptingUnscoped {
+        moveKept(from: Self.unscopedKeptPasswordService, to: domain, dataProtection: dataProtection, accessGroup: group)
+      }
+      if let thisMac { moveKept(from: thisMac, to: domain, dataProtection: dataProtection, accessGroup: group) }
       // Every item, to find the unscoped ones; else only This Mac's.
       var query = Self.baseQuery(dataProtection: dataProtection, accessGroup: group, securityDomain: adoptingUnscoped ? nil : thisMac)
       query[kSecMatchLimit as String] = kSecMatchLimitAll
@@ -476,6 +490,120 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
       }
     case .failure(let status):
       throw PasswordStoreError.keychain(status)
+    }
+  }
+}
+
+// MARK: - Kept passwords
+
+extension KeychainPasswordStore: KeptPasswordStore {
+  /// Base query for kept passwords, optionally of one service (account) and one item. It names no synchronizable
+  /// attribute, so it only ever sees items on this Mac.
+  public static func keptPasswordQuery(service: String, id: UUID? = nil, dataProtection: Bool, accessGroup: String?) -> [String: Any] {
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrCreator as String: NSNumber(value: creator),
+      kSecAttrType as String: NSNumber(value: keptPasswordType),
+      kSecAttrService as String: service,
+    ]
+    if let id { query[kSecAttrAccount as String] = id.uuidString }
+    if dataProtection {
+      query[kSecUseDataProtectionKeychain as String] = true
+      if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+    }
+    return query
+  }
+
+  /// Nil when there's nowhere to keep one (`PasswordStore.canSave`).
+  private func keptService() throws -> String? {
+    let scope = try scope()
+    if case .nobody = scope { return nil }
+    return scope.domain ?? Self.unscopedKeptPasswordService
+  }
+
+  public func keep(_ password: String, as kept: KeptPassword) throws {
+    guard let service = try keptService() else { throw PasswordStoreError.noAccount }
+    let about = try JSONEncoder().encode(kept)
+    try run { (dataProtection, group) -> Outcome<Void> in
+      var add = Self.keptPasswordQuery(service: service, id: kept.id, dataProtection: dataProtection, accessGroup: group)
+      add[kSecValueData as String] = Data(password.utf8)
+      add[kSecAttrGeneric as String] = about
+      add[kSecAttrLabel as String] = "\(kept.host) (\(kept.kind.rawValue) password)"
+      add[kSecAttrDescription as String] = "Dew \(kept.kind.rawValue) password"
+      let status = keychain.add(add)
+      return status == errSecSuccess ? .success(()) : .failure(status)
+    }
+    guard (try? self.password(ofKept: kept.id)) == password else {
+      // The page gets nothing, so this copy would be offered for a password no site has.
+      try? forgetKept(kept.id)
+      throw PasswordStoreError.keychain(errSecItemNotFound)
+    }
+  }
+
+  public func keptPasswords() throws -> [KeptPassword] {
+    guard let service = try keptService() else { return [] }
+    return try run { (dataProtection, group) -> Outcome<[KeptPassword]> in
+      let (status, items) = listKept(service: service, dataProtection: dataProtection, accessGroup: group)
+      guard status == errSecSuccess else { return .failure(status) }
+      return .success(items.compactMap { item in
+        (item[kSecAttrGeneric as String] as? Data).flatMap { try? JSONDecoder().decode(KeptPassword.self, from: $0) }
+      })
+    }
+  }
+
+  public func password(ofKept id: UUID) throws -> String? {
+    guard let service = try keptService() else { return nil }
+    return try run { (dataProtection, group) -> Outcome<String?> in
+      var query = Self.keptPasswordQuery(service: service, id: id, dataProtection: dataProtection, accessGroup: group)
+      query[kSecMatchLimit as String] = kSecMatchLimitOne
+      query[kSecReturnData as String] = true
+      let (status, result) = keychain.copyMatching(query)
+      if status == errSecItemNotFound { return .success(nil) }
+      guard status == errSecSuccess else { return .failure(status) }
+      return .success((result as? Data).flatMap { String(data: $0, encoding: .utf8) })
+    }
+  }
+
+  public func forgetKept(_ id: UUID) throws {
+    guard let service = try keptService() else { return }
+    try run { (dataProtection, group) -> Outcome<Void> in
+      let status = keychain.delete(Self.keptPasswordQuery(service: service, id: id, dataProtection: dataProtection, accessGroup: group))
+      return status == errSecSuccess || status == errSecItemNotFound ? .success(()) : .failure(status)
+    }
+  }
+
+  /// The service's kept items' attributes (no secrets); none is a success.
+  private func listKept(service: String, dataProtection: Bool, accessGroup: String?) -> (OSStatus, [[String: Any]]) {
+    var query = Self.keptPasswordQuery(service: service, dataProtection: dataProtection, accessGroup: accessGroup)
+    query[kSecMatchLimit as String] = kSecMatchLimitAll
+    query[kSecReturnAttributes as String] = true
+    let (status, result) = keychain.copyMatching(query)
+    if status == errSecItemNotFound { return (errSecSuccess, []) }
+    return (status, (result as? [[String: Any]]) ?? [])
+  }
+
+  /// The service's kept items, one by one (a delete over the login keychain takes one item at a time).
+  private func deleteKept(service: String, dataProtection: Bool, accessGroup: String?) -> OSStatus {
+    let (status, items) = listKept(service: service, dataProtection: dataProtection, accessGroup: accessGroup)
+    guard status == errSecSuccess else { return status }
+    for item in items {
+      guard let account = item[kSecAttrAccount as String] as? String else { continue }
+      var one = Self.keptPasswordQuery(service: service, dataProtection: dataProtection, accessGroup: accessGroup)
+      one[kSecAttrAccount as String] = account
+      let deleted = keychain.delete(one)
+      guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return deleted }
+    }
+    return errSecSuccess
+  }
+
+  /// Kept passwords of `service` (This Mac's, or from before accounts) go to the account that takes the logins they're
+  /// beside (`migrateItems`). One that can't move stays.
+  private func moveKept(from service: String, to domain: String, dataProtection: Bool, accessGroup: String?) {
+    for item in listKept(service: service, dataProtection: dataProtection, accessGroup: accessGroup).1 {
+      guard let account = item[kSecAttrAccount as String] as? String else { continue }
+      var one = Self.keptPasswordQuery(service: service, dataProtection: dataProtection, accessGroup: accessGroup)
+      one[kSecAttrAccount as String] = account
+      _ = keychain.update(one, [kSecAttrService as String: domain])
     }
   }
 }

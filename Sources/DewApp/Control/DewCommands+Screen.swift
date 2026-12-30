@@ -228,8 +228,58 @@ extension DewCommands {
     // Dew's agents pages and panel are the person's: a placeholder where they are (`HiddenFromAgents`), wherever they
     // were as the capture began or are as it ends (the window may change while the pages draw).
     let before = HiddenFromAgents.frames(in: window)
-    let image = try await pagesWindowImage(window, popup: popup)
-    return HiddenFromAgents.blanking(image, in: window, also: before)
+    // A password Dew suggests is covered in its row, whoever asks; the rest of the list shows.
+    let passwords = try SuggestedPasswordCover(window)
+    defer { passwords.stop() }
+    let image = try await pagesWindowImage(window, popup: popup, passwords: passwords)
+    guard let covered = HiddenFromAgents.blanking(image, in: window, taken: passwords.windowSize, also: before + passwords.frames) else {
+      throw Failure("the window changed as its picture was taken, so what the picture leaves out couldn't be covered: try again")
+    }
+    return covered
+  }
+
+  /// Where a window shows a password Dew suggests, for a picture to cover. The window server's picture can be of any frame
+  /// drawn since the capture began, so the places are read again each time the run loop has drawn: once they changed (the
+  /// list opened, closed, moved, or was on its way), even if they changed back, no picture is taken (`check`).
+  @MainActor
+  private final class SuggestedPasswordCover {
+    let frames: [NSRect]
+    /// The window's size as the picture was taken (`check`).
+    private(set) var windowSize = NSSize.zero
+    private weak var window: NSWindow?
+    private var changed = false
+    private var observer: CFRunLoopObserver?
+
+    init(_ window: NSWindow) throws {
+      guard let frames = SuggestionList.passwordFrames(in: window) else { throw Self.refusal }
+      self.frames = frames
+      self.window = window
+      let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+      // After Core Animation's own observer (2,000,000), which hands the pass's drawing over.
+      let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.look() }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      self.observer = observer
+    }
+
+    private func look() {
+      guard let window, SuggestionList.passwordFrames(in: window) == frames else { return changed = true }
+    }
+
+    /// In the same main-actor turn as the picture.
+    func check() throws {
+      look()
+      if changed { throw Self.refusal }
+      windowSize = window?.frame.size ?? .zero
+    }
+
+    func stop() {
+      if let observer { CFRunLoopObserverInvalidate(observer) }
+    }
+
+    private static let refusal = Failure("a password Dew suggests was opening, closing or moving in the window, so its picture wasn't "
+                                         + "taken: try again")
   }
 
   /// A password manager's question card names it to the person: no window picture while one may be on screen (open, or
@@ -246,7 +296,7 @@ extension DewCommands {
   @MainActor static var e2eBeforeWindowCapture: (@MainActor () async -> Void)?
   #endif
 
-  private func pagesWindowImage(_ window: NSWindow, popup asked: String??) async throws -> CGImage {
+  private func pagesWindowImage(_ window: NSWindow, popup asked: String??, passwords: SuggestedPasswordCover) async throws -> CGImage {
     // That window's own pages (`--window N` needn't be the one in front).
     let app = try windowState(of: window) ?? app
     // The window draws what it shows now before its picture is taken: after a stall of the main thread the window server
@@ -264,6 +314,7 @@ extension DewCommands {
     // agent-access card, the markers going), and the picture is dropped then; so is one of a page that moved to another
     // extension's own page meanwhile.
     try refuseOverPersonsReading(window)
+    try passwords.check()
     try refuseMovedPages(in: window)
     try refuseManagerQuestionShown()
     // An extension popup that opened in the window since its question (an agent's click on a toolbar icon, the person's

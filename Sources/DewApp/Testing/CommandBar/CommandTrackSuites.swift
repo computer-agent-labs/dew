@@ -1579,6 +1579,290 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // "Use a strong password": a pick fills both new-password boxes and the form, sent by script, saves the login with
+      // no prompt; a page that turns the password down gets one without symbols; one from a form with no username is had
+      // back on the site's login. Background: the field is focused by script (taken as the person's here) and the row
+      // chosen through the controller.
+      s.test("passwords: a strong password is suggested on a sign-up form and saved once it's sent and can be had back on the login form",
+             timeout: 200, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let controller = passwords.controller
+        let kept = try ctx.unwrap(passwords.merged.keychain as? any KeptPasswordStore, "the store keeps suggested passwords")
+        let url = try ctx.fixture("/passwords/strong-signup.html")
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        let username = "e2e-strong@example.com"
+        @MainActor func clear() {
+          for item in (try? kept.keptPasswords()) ?? [] { try? kept.forgetKept(item.id) }
+          try? controller.store.delete(host: host, username: username)
+          controller.storeDidChange()
+        }
+        clear()
+        let personFocus = controller.lastPersonFocusInput, look = NSApp.appearance
+        controller.lastPersonFocusInput = { _ in Date() }
+        ctx.onCleanup {
+          controller.lastPersonFocusInput = personFocus
+          NSApp.appearance = look
+          clear()
+        }
+        @MainActor func newPage(_ url: URL) async throws -> StrongPasswordPage {
+          let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+          ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+          try await ctx.waitUntil("sign-up displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+          return StrongPasswordPage(tab: try ctx.unwrap(UUID(uuidString: tabID), "tab id"), browser: try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser"))
+        }
+        let first = try await newPage(url)
+        @MainActor func open(_ path: String, _ marker: String, in page: StrongPasswordPage) async throws {
+          _ = try await ctx.js(page.browser, "(function(){ location.href = '\(try ctx.fixture(path).absoluteString)'; return true; })()")
+          try await ctx.waitForJS(page.browser, "location.href.indexOf('\(marker)') >= 0", timeout: 10)
+        }
+        @MainActor func focus(_ id: String, in page: StrongPasswordPage) async throws {
+          try await ctx.waitForJS(page.browser, "window.__ready === true && !!window.__dewFields && !!document.getElementById('\(id)')", timeout: 15)
+          // A person picks on a page they can see. A new tab's page counts as hidden for its first moment, and until it's
+          // drawn its animations stand still.
+          let before = try await ctx.js(page.browser, "[document.hidden, window.__drawn === true].join()").brief()
+          try await ctx.waitForJS(page.browser, "!document.hidden && (window.__drawn === true || (requestAnimationFrame(function () { window.__drawn = true; }), false))", timeout: 10)
+          ctx.log("\(id): hidden, drawn before the click: \(before)")
+          // The engine installs the login script at a person's click, not at a script's: a look at the page's fields
+          // installs it too. (WebKit has it from the start, in a world the page can't see.)
+          _ = try await ctx.js(page.browser, "(function(){ if (window.__dewFields) window.__dewFields.classify(document); var e = document.getElementById('\(id)'); e.blur(); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("the list under \(id)", timeout: 10) { controller.suggestions[page.tab]?.visible == true }
+        }
+        @MainActor func shot(_ name: String, dark: Bool = true) async throws {
+          for isDark in dark ? [false, true] : [false] {
+            NSApp.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+            try await UISuites().waitAppearance(ctx, in: w, dark: isDark)
+            try await UISuites().windowAtRest(ctx, "\(name) settled", in: w)
+            ctx.capture(w, "passwords-strong-\(name)-\(isDark ? "dark" : "light")")
+          }
+          NSApp.appearance = NSAppearance(named: .aqua)
+          try await UISuites().waitAppearance(ctx, in: w, dark: false)
+        }
+        /// A key as an agent sends it (`dew key`): the page takes it for the person's.
+        @MainActor func agentKey(_ key: String, _ code: Int, in page: StrongPasswordPage) async throws {
+          for type in ["rawKeyDown", "keyUp"] {
+            _ = try await page.browser.devToolsMethod("Input.dispatchKeyEvent", params: [
+              "type": type, "modifiers": 0, "key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code])
+          }
+        }
+        /// The person's ⏎ on the highlighted row, where the app's key monitor hands it on.
+        @MainActor func pressReturn(in page: StrongPasswordPage) throws {
+          let view = page.browser.view
+          let hit = try ctx.unwrap(view.hitTest(view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: view.superview)), "the page's view")
+          w.makeFirstResponder(hit)
+          let event = try ctx.unwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36), "a ⏎")
+          ctx.expect(system.monitor.handleWindowKeyEvent(event) == nil, "the list takes the person's ⏎")
+        }
+        @MainActor func pick(_ row: Int, in page: StrongPasswordPage, byReturn: Bool = false) async throws -> String {
+          let password = try ctx.unwrap(controller.suggestions[page.tab].flatMap { $0.strongPasswords.indices.contains(row) ? $0.strongPasswords[row] : nil }, "row \(row)")
+          if byReturn { try pressReturn(in: page) } else { controller.selectRow(tabID: page.tab, index: row) }
+          try await ctx.waitForJS(page.browser, "document.getElementById('p').value === '\(password)' && document.getElementById('c').value === '\(password)'", timeout: 10)
+          return password
+        }
+        @MainActor func send(as name: String? = nil, in page: StrongPasswordPage) async throws {
+          _ = try await ctx.js(page.browser, "(function(){ \(name.map { "document.getElementById('u').value = '\($0)';" } ?? "") document.getElementById('go').click(); return true; })()")
+          try await ctx.waitForJS(page.browser, "!!(window.__result && window.__result.submitted && window.__result.submitted.same)", timeout: 5)
+        }
+
+        let commands = DewCommands(appDelegate: try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate"))
+        /// A `dew screenshot` of the window with the list open: the password is covered, the row around it shows.
+        @MainActor func expectCovered(_ name: String, in page: StrongPasswordPage) async throws {
+          let password = try ctx.unwrap(controller.suggestions[page.tab]?.strongPasswords.first, "the password in the row")
+          let groups = [password] + password.split(separator: "-").map(String.init)
+          let list = try ctx.unwrap(E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w), "the list on screen").insetBy(dx: -12, dy: -12)
+          /// The text of the whole list in a picture of the window, enlarged: macOS 15 can't read a password at the row's size.
+          @MainActor func listText(_ image: CGImage, _ what: String) throws -> [String] {
+            let part = try ctx.unwrap(image.cropping(to: E2EMotionFrames.pixels(of: list, in: image, w)), "the list in the picture")
+            let large = try ctx.unwrap(RealWorldSuites.scaled(part, width: part.width * 3), "the list, enlarged")
+            if let png = E2ECapture.pngData(large) { _ = ctx.attach(png, name: "passwords-strong-\(name)-\(what)-enlarged.png") }
+            return E2ESecretCaptures.text(in: large)
+          }
+          let plain = try listText(try ctx.unwrap(E2ECapture.windowImage(w), "a plain capture"), "plain")
+          ctx.expect(groups.contains { E2ESecretCaptures.contains(plain, $0) }, "\(name): a plain capture has the password (the check can see it)",
+                     "\(plain)")
+          let file = FileManager.default.temporaryDirectory.appendingPathComponent("strong-\(UUID().uuidString).png")
+          defer { try? FileManager.default.removeItem(at: file) }
+          var args = DewArguments()
+          args.options["output"] = file.path
+          _ = try await commands.screenshot(args)
+          let png = try Data(contentsOf: file)
+          _ = ctx.attach(png, name: "passwords-strong-\(name).png")
+          let source = try ctx.unwrap(CGImageSourceCreateWithData(png as CFData, nil), "the picture")
+          let picture = try ctx.unwrap(CGImageSourceCreateImageAtIndex(source, 0, nil), "the picture")
+          let words = try listText(picture, "covered"), all = E2ESecretCaptures.text(in: picture)
+          ctx.expect(!groups.contains { E2ESecretCaptures.contains(words + all, $0) }, "\(name): the password isn't in the picture")
+          ctx.expect(E2ESecretCaptures.contains(words, HiddenFromAgents.placeholder), "\(name): it's covered", "\(words)")
+          // Not the whole title: text recognition has misread its last letter on macOS 26.
+          ctx.expect(E2ESecretCaptures.contains(words, "Use a strong"), "\(name): the row around it shows", "\(words)")
+        }
+        /// No picture when `change` happens as it's taken.
+        @MainActor func expectDropped(_ what: String, _ change: @escaping @MainActor () async -> Void) async {
+          DewCommands.e2eBeforeWindowCapture = change
+          defer { DewCommands.e2eBeforeWindowCapture = nil }
+          do {
+            _ = try await commands.windowImage(w)
+            ctx.expect(false, "\(what): the picture is dropped")
+          } catch {
+            let why = (error as? DewCommands.Failure)?.message ?? "\(error)"
+            ctx.expect(why.contains("a password Dew suggests was"), "\(what): the picture is dropped", why)
+          }
+        }
+        ctx.onCleanup { DewCommands.e2eBeforeWindowCapture = nil }
+
+        try await ctx.step("the new-password box offers a strong password, and a pick fills both boxes") {
+          let page = first
+          try await focus("p", in: page)
+          ctx.expectEqual(controller.suggestions[page.tab]?.rowCount, 1, "one row")
+          try await ctx.waitUntil("the row drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+          try await shot("signup-row")
+
+          // An agent's ⏎, then its ↑: once the ↑ has moved the highlight, the ⏎ before it has been and gone.
+          try await agentKey("Enter", 13, in: page)
+          try await agentKey("ArrowUp", 38, in: page)
+          try await ctx.waitUntil("the agent's ↑ moved the highlight", timeout: 5) { controller.suggestions[page.tab]?.selectedIndex == -1 }
+          ctx.expectEqual(controller.suggestions[page.tab]?.visible, true, "an agent's ⏎ picks nothing: the list is still open")
+          ctx.expectEqual(try await ctx.js(page.browser, "document.getElementById('p').value").string, "", "and nothing is filled")
+          ctx.expectEqual(try kept.keptPasswords().count, 0, "or kept")
+          try await expectCovered("screenshot", in: page)
+          @MainActor func list(in view: NSView) -> SuggestionList? { view as? SuggestionList ?? view.subviews.lazy.compactMap { list(in: $0) }.first }
+          let shown = try ctx.unwrap(w.contentView.flatMap { list(in: $0) }, "the list's view")
+          await expectDropped("moved and back") {
+            let home = shown.frame
+            for frame in [home.offsetBy(dx: 0, dy: 60), home] {
+              shown.frame = frame
+              await DewCommands.drawNow(w)
+            }
+          }
+          await expectDropped("closed") {
+            controller.hide(tabID: page.tab)
+            _ = await ctx.poll(timeout: 3) { !SuggestionList.showsPassword(in: w) }
+          }
+          await expectDropped("opened") { try? await focus("p", in: page) }
+          try await ctx.waitUntil("the list is open again", timeout: 5) { controller.suggestions[page.tab]?.visible == true }
+          try await agentKey("ArrowUp", 38, in: page)
+          try await ctx.waitUntil("the highlight moved off", timeout: 5) { controller.suggestions[page.tab]?.selectedIndex == -1 }
+          try await agentKey("ArrowDown", 40, in: page)
+          try await ctx.waitUntil("the row highlighted again", timeout: 5) { controller.suggestions[page.tab]?.selectedIndex == 0 }
+
+          let password = try await pick(0, in: page, byReturn: true)
+          try await ctx.waitUntil("the list gone from the window", timeout: 3) { !SuggestionList.showsPassword(in: w) }
+          _ = try await commands.windowImage(w)
+          ctx.expectEqual(try kept.keptPasswords().count, 1, "kept from the pick on")
+          try await shot("signup-picked", dark: false)
+          try await send(as: username, in: page)
+          try await ctx.waitUntil("the login saved", timeout: 5) { (try? controller.store.password(host: host, username: username)) == password }
+          ctx.expect(controller.pendingSaves[page.tab] == nil, "no prompt")
+          ctx.expectEqual(try kept.keptPasswords().count, 0, "the login has it: no copy left")
+          try await ctx.waitUntil("the toast", timeout: 3) { app.toasts.visibleToasts.contains { $0.title == "Password saved" } }
+          let toast = try ctx.unwrap(app.toasts.visibleToasts.first { $0.title == "Password saved" }, "the toast")
+          try await ctx.waitUntil("the toast on screen", timeout: 3) { E2EViewFrames.frame("toast.\(toast.id)", in: w) != nil }
+          try await ctx.waitUntilStill("the toast at rest") { UISuites.toastStack(in: w) ?? w.contentView }
+          try await shot("saved")
+        }
+
+        try await ctx.step("a page that turns it down: one without symbols, and the login follows") {
+          let page = first
+          clear()
+          try await open("/passwords/strong-signup.html?refuse=1", "refuse=1", in: page)
+          try await focus("p", in: page)
+          _ = try await pick(0, in: page)
+          try await send(as: username, in: page)
+          try await ctx.waitForJS(page.browser, "document.getElementById('error').textContent !== '' && document.getElementById('p').value === ''", timeout: 5)
+          try await focus("p", in: page)
+          ctx.expectEqual(controller.suggestions[page.tab]?.rowCount, 2, "and one without symbols")
+          try await shot("refused")
+          let plain = try await pick(1, in: page)
+          ctx.expect(plain.allSatisfy { $0.isLetter || $0.isNumber }, "letters and digits")
+          try await send(in: page)
+          try await ctx.waitUntil("the login has the second one", timeout: 5) { (try? controller.store.password(host: host, username: username)) == plain }
+          ctx.expect(controller.pendingSaves[page.tab] == nil, "no prompt")
+        }
+
+        try await ctx.step("from a form with no username: had back on the login form") {
+          clear()
+          // A tab of its own: the other one remembers the username it sent.
+          let page = try await newPage(ctx.fixture("/passwords/strong-signup.html?nouser=1"))
+          try await focus("p", in: page)
+          let password = try await pick(0, in: page)
+          try await send(in: page)
+          try await open("/passwords/login.html", "login.html", in: page)
+          try await focus("p", in: page)
+          ctx.expectEqual(controller.suggestions[page.tab]?.kept.count, 1, "the suggested password")
+          ctx.expectEqual(controller.suggestions[page.tab]?.credentials.count, 0, "no login was made of it")
+          try await shot("had-back")
+          controller.selectRow(tabID: page.tab, index: 0)
+          try await ctx.waitForJS(page.browser, "document.getElementById('p').value === '\(password)'", timeout: 10)
+        }
+
+        try await ctx.step("in a Peek, over it, and out of captures of the window") {
+          clear()
+          let opener = try await newPage(ctx.fixture("/passwords/popup-site.html"))
+          let tab = try ctx.unwrap(app.library.tab(withID: opener.tab), "the site's page")
+          try await ctx.waitForJS(opener.browser, "window.__ready === true", timeout: 15)
+          let peeks = app.preferences.peekPinnedPageLinks
+          app.preferences.peekPinnedPageLinks = true
+          tab.pinned = true
+          tab.pinnedURL = tab.url
+          WindowCaptureHiding.inAutomatedRuns = true
+          @MainActor func peek() -> (any BrowserHandle)? {
+            guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+            return handle
+          }
+          @MainActor func close() {
+            if let p = peek() { app.runtime.closePeek(p); app.modals.dismissPopup(browserID: p.id) }
+            tab.pinned = false
+            app.preferences.peekPinnedPageLinks = peeks
+            WindowCaptureHiding.inAutomatedRuns = false
+          }
+          ctx.onCleanup { close() }
+          _ = try await ctx.js(opener.browser, """
+            (function () { var a = document.getElementById('peek-login'); a.href = '/passwords/strong-signup.html'; a.click(); return true; })()
+            """, userGesture: true)
+          try await ctx.waitUntil("Peek shows", timeout: 10) { peek() != nil }
+          let handle = try ctx.unwrap(peek(), "the Peek")
+          try await ctx.waitForJS(handle, "window.__ready === true && document.visibilityState === 'visible'", timeout: 15)
+          let page = StrongPasswordPage(tab: try ctx.unwrap(passwords.popupPageID(of: handle), "the Peek's page id"), browser: handle)
+          try await UISuites().windowAtRest(ctx, "Peek settled", in: w)
+          try await focus("p", in: page)
+          try await ctx.waitUntil("the row drawn over the Peek", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+          try await UISuites().windowAtRest(ctx, "Peek list settled", in: w)
+          let password = try ctx.unwrap(controller.suggestions[page.tab]?.strongPasswords.first, "the password in the row")
+          if WindowCaptureHiding.masksLayers {
+            let secret = [password] + password.split(separator: "-").map(String.init)
+            let row = try await E2ESecretCaptures.expectLeftOut(ctx, w, SuggestionsOverlay.passwordsProbeID, "the suggested password",
+                                                                secret: secret, kept: "Use a strong password")
+            ctx.capture(w, "passwords-strong-peek-left-out")
+            try await E2ESecretCaptures.expectReadableUnmasked(ctx, w, row, "the suggested password", secret: secret)
+            WindowCaptureHiding.hide(row, false)
+            try await UISuites().windowAtRest(ctx, "Peek list shown settled", in: w)
+          } else {
+            ctx.log("this macOS can't leave one view out of captures: only an agent's picture is checked")
+          }
+          ctx.capture(w, "passwords-strong-peek")
+          try await expectCovered("peek-screenshot", in: page)
+          _ = try await pick(0, in: page)
+          ctx.expectEqual(try kept.keptPasswords().count, 1, "kept, as on any page")
+          close()
+        }
+
+        try await ctx.step("in a link's mini-window") {
+          clear()
+          let (_, tab, _) = try await ctx.externalMiniWindow(d, "/passwords/strong-signup.html", makeKey: false)
+          let page = StrongPasswordPage(tab: tab.id, browser: try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "its browser"))
+          try await focus("p", in: page)
+          _ = try await pick(0, in: page)
+        }
+      }
+
       // Like Chrome, Safari and Arc: the list under a login field opens on its own only for a site Dew has logins for.
       // With none, the field shows nothing; the title-bar key button still opens Settings › Passwords (every login, to
       // copy, and Import). Background: the field is focused by script, the key button's action called.
@@ -4503,4 +4787,10 @@ enum FixtureSidebarHomes {
     try MozLz4.encode(try JSONSerialization.data(withJSONObject: sidebar)).write(to: zenProfile.appendingPathComponent("zen-sessions.jsonlz4"))
     return home
   }
+}
+
+/// A page of the strong-password spec: its tab and browser.
+@MainActor private struct StrongPasswordPage {
+  let tab: UUID
+  let browser: any BrowserHandle
 }

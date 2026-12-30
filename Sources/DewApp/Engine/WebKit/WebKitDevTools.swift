@@ -669,6 +669,8 @@ final class WebKitDevTools {
                                        windowNumber: window.windowNumber, context: nil, characters: characters,
                                        charactersIgnoringModifiers: unmodified, isARepeat: false,
                                        keyCode: Self.macKeyCode(code: code, key: key)) else { return }
+    // A key the page leaves alone comes back through the app: still the agent's.
+    WindowInput.noteSentByAgent(event)
     switch type {
     case "keyDown", "rawKeyDown", "char": webView.keyDown(with: event)
     case "keyUp": webView.keyUp(with: event)

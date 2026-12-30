@@ -23,6 +23,7 @@ final class WebKitFieldsE2ESuites: E2ESuiteProvider {
         "passwords: a site's sign-in pop-up lists the saved logins under its field, a pick fills it, and its sign-in asks to save over the page",
         "passwords: a two-step login's first step lists saved logins; sign-up offers none and saves the new password",
         "passwords: a pick on the email of a form that redraws its password box as the email changes fills both",
+        "passwords: a strong password is suggested on a sign-up form and saved once it's sent and can be had back on the login form",
         "passwords: a login field on a site with no saved logins opens no list; the key button opens Settings › Passwords",
       ], from: CommandTrackSuites().suites(), wrap: Self.onWebKitPages)
       // The address and card lists open on the person's click in the page: WebKit takes a click into a window that

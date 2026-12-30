@@ -77,6 +77,15 @@ final class SuggestionsOverlay: NSView {
     case .passwords(let system):
       guard let s = system.controller.suggestions[tabID], s.visible, system.controller.isActive, let rect = s.pageRect else { return nil }
       let scale = zoom(dpr: s.devicePixelRatio)
+      let field = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
+      if s.isNewPassword {
+        // A new-password box: the password itself, readable before the pick.
+        let rows = s.strongPasswords.enumerated().map { index, password in
+          SuggestionList.Row(icon: index == 0 ? "key.fill" : "textformat.abc", title: index == 0 ? "Use a strong password" : "Use one without symbols",
+                             subtitle: password, subtitleIsPassword: true)
+        }
+        return Model(rows: rows, trailing: nil, selected: s.selectedIndex, field: field)
+      }
       // Passkeys first (the page's passkey autofill request, patch 0067), then a phone or security key, then logins.
       // On a one-time-code field, only the site's logins that have a code, and nothing else; a pick fills the code.
       var rows = s.passkeys.map { p in
@@ -90,13 +99,16 @@ final class SuggestionsOverlay: NSView {
         SuggestionList.Row(icon: s.isCode ? "lock.rotation" : "key.fill", title: c.username.isEmpty ? "(no username)" : c.username,
                                subtitle: s.isCode ? "One-time code from \(c.prettyHostWithLabel)" : "from \(c.prettyHostWithLabel)")
       }
+      rows += s.kept.map { kept in
+        SuggestionList.Row(icon: "key.fill", title: kept.kind == .suggested ? "Suggested password" : "Previous password",
+                           subtitle: [kept.username, kept.date.formatted(date: .abbreviated, time: .omitted)].filter { !$0.isEmpty }.joined(separator: " · "))
+      }
       if !s.isCode {
         rows.append(SuggestionList.Row(icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites"))
       }
       let trailing = s.showsImportRow
         ? SuggestionList.Row(icon: "square.and.arrow.down", title: "From Safari, Chrome…", subtitle: "Import passwords from other browsers") : nil
-      return Model(rows: rows, trailing: trailing, selected: s.selectedIndex,
-                   field: CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale))
+      return Model(rows: rows, trailing: trailing, selected: s.selectedIndex, field: field)
     case .autofill(let system):
       guard let s = system.controller.suggestions[tabID], s.visible, system.controller.isActive, let rect = s.pageRect else { return nil }
       let scale = zoom(dpr: s.devicePixelRatio)
@@ -139,7 +151,12 @@ final class SuggestionsOverlay: NSView {
       case .passwords(let system):
         // Under `--e2e`, the logins' list is anchored as `passwords.suggestions`.
         if UIAnchors.underE2E { UIAnchors.register(view, id: Self.passwordsProbeID) }
-        view.choose = { [weak system] index in system?.controller.selectRow(tabID: tabID, index: index) }
+        view.choose = { [weak system] index in
+          guard let controller = system?.controller else { return }
+          // A strong password is the person's to pick: not `dew ui click` (an agent could then read it).
+          if controller.suggestions[tabID]?.isNewPassword == true, !AutofillSystem.isPersonEvent(NSApp.currentEvent) { return }
+          controller.selectRow(tabID: tabID, index: index)
+        }
         view.hover = { [weak system] index in system?.controller.highlight(tabID: tabID, index: index) }
         view.keepAlive = { [weak system] in system?.controller.cancelHide(tabID) }
         // Only a list the person opened waits for a touch (`PasswordsController.Suggestion.byPerson`, per field).
@@ -226,6 +243,8 @@ final class SuggestionList: NSView {
     var icon: String
     var title: String
     var subtitle: String
+    /// A password: monospaced, so each character reads.
+    var subtitleIsPassword = false
   }
 
   static let cornerRadius: CGFloat = 14
@@ -248,6 +267,31 @@ final class SuggestionList: NSView {
   private let divider = StillLayer()
   private var trailingView: RowView?
   private var selected = -1
+  /// The lists drawn with a password in a row, one fading out included.
+  private static let withPassword = NSHashTable<SuggestionList>.weakObjects()
+  /// `window` has such a list: a `dew screenshot` of it has the password covered (`DewCommands.windowImage`).
+  static func showsPassword(in window: NSWindow) -> Bool { withPassword.allObjects.contains { $0.window === window } }
+  /// Where those passwords are, in the window's coordinates (bottom-left), 2 pt around each. Nil when one's place can't be
+  /// told: an animation is moving it, or something it's in, so what's on screen is somewhere between two places.
+  static func passwordFrames(in window: NSWindow) -> [NSRect]? {
+    var frames: [NSRect] = []
+    for list in withPassword.allObjects where list.window === window && !list.isHiddenOrHasHiddenAncestor {
+      for view in list.rowViews.compactMap(\.passwordView) {
+        guard let layer = view.layer, !isMoving(layer) else { return nil }
+        frames.append(view.convert(view.bounds, to: nil).insetBy(dx: -2, dy: -2))
+      }
+    }
+    return frames.sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+  }
+  private static func isMoving(_ layer: CALayer) -> Bool {
+    sequence(first: layer, next: \.superlayer).contains { layer in
+      (layer.animationKeys() ?? []).contains { key in
+        // A group or a transition: it may move it.
+        guard let path = (layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath else { return true }
+        return ["position", "bounds", "transform", "sublayerTransform", "anchorPoint"].contains { path.hasPrefix($0) }
+      }
+    }
+  }
   /// Where the pointer was when the keys (or the page) last moved the selection: neither a row's enter nor a scroll
   /// under it takes the selection until it has moved from there (`RestingPointer`, as the list modals' rows).
   private var pointer = RestingPointer()
@@ -320,6 +364,7 @@ final class SuggestionList: NSView {
       rowHover.forget()
     }
     self.selected = selected
+    if rows.contains(where: \.subtitleIsPassword) { Self.withPassword.add(self) } else { Self.withPassword.remove(self) }
     while rowViews.count < rows.count {
       let index = rowViews.count
       let view = RowView(app: app)
@@ -458,6 +503,8 @@ final class SuggestionList: NSView {
     /// ⏎ is drawn on the row (the specs check the slot is never empty).
     var showsReturnKey: Bool { !returnKey.layer.isHidden }
     private var row: Row?
+    /// The password, where the row shows one.
+    var passwordView: NSView? { row?.subtitleIsPassword == true ? subtitle : nil }
     private var picked = false
     /// The Touch ID glyph, in ⏎'s place on the highlighted row.
     private var glyph: TouchIDGlyph?
@@ -489,6 +536,9 @@ final class SuggestionList: NSView {
       needsLayout = true
     }
 
+    /// An automated run's own screenshots keep the password, unless the test is about this.
+    private static var hidesPasswords: Bool { !AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns }
+
     func show(_ row: Row, selected: Bool, glyph: TouchIDGlyph? = nil) {
       guard row != self.row || selected != picked || glyph !== self.glyph else { return }
       if glyph !== self.glyph {
@@ -500,6 +550,12 @@ final class SuggestionList: NSView {
       self.row = row
       picked = selected
       title.stringValue = row.title
+      subtitle.font = DewType.font(11, design: row.subtitleIsPassword ? .monospaced : .default)
+      // Out of captures of the window before it's drawn (`WindowCaptureHiding`). Only the password: a Mac whose captures
+      // can't leave out one view keeps the window in them, since a sign-up form may well be on a shared screen.
+      if row.subtitleIsPassword || WindowCaptureHiding.isHidden(subtitle) {
+        WindowCaptureHiding.hide(subtitle, row.subtitleIsPassword && Self.hidesPasswords)
+      }
       subtitle.stringValue = row.subtitle
       setAccessibilityLabel(row.title)
       setAccessibilitySelected(selected)

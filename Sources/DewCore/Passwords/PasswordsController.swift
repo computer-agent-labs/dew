@@ -15,7 +15,8 @@ import Observation
 ///   a fill targets the exact frame origin and token that reported the field, and needs a user action (click / ⏎ on a
 ///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password);
 /// - a one-time-code field lists the site's logins that have a one-time code, and a pick fills the login's current code
-///   (worked out at that moment from its seed, `OneTimeCodeSeed`) the same way, by the same checks.
+///   (worked out at that moment from its seed, `OneTimeCodeSeed`) the same way, by the same checks;
+/// - a new-password box offers a strong password Dew makes, never a login (`PasswordsController+NewPassword.swift`).
 @MainActor
 @Observable
 public final class PasswordsController {
@@ -48,15 +49,24 @@ public final class PasswordsController {
     /// focused that way with no click or Tab of theirs since (the window back in front). A touch picks only from such a
     /// list (`touchRow`): never one a page's or an agent's focus opened.
     public var byPerson = false
+    /// A new-password box's rows, and nothing else: the strong password to use, then maybe one without symbols.
+    public var strongPasswords: [String] = []
+    /// The site's kept passwords (`KeptPassword`), after its logins.
+    public var kept: [KeptPassword] = []
 
     /// A one-time-code field: its rows are the logins with a code, and nothing else.
     public var isCode: Bool { field == .code }
 
     /// Rows before the logins: passkeys, then "Use a phone or security key" (never on a code field).
     public var firstCredentialRow: Int { passkeys.count + (offersOtherDevice ? 1 : 0) }
-    /// Rows: passkeys (+ another device) + credentials + "More Passwords" (+ "From Safari, Chrome…"); a code field's,
-    /// its credentials alone.
-    public var rowCount: Int { isCode ? credentials.count : firstCredentialRow + credentials.count + 1 + (showsImportRow ? 1 : 0) }
+    /// A new-password box: its rows are `strongPasswords`.
+    public var isNewPassword: Bool { field == .newPassword }
+    /// Rows: passkeys (+ another device) + credentials + kept passwords + "More Passwords" (+ "From Safari, Chrome…"); a
+    /// code field's, its credentials alone.
+    public var rowCount: Int {
+      if isNewPassword { return strongPasswords.count }
+      return isCode ? credentials.count : firstCredentialRow + credentials.count + kept.count + 1 + (showsImportRow ? 1 : 0)
+    }
 
     /// Field rect in the page's CSS px (frame offset applied); nil while a sub-frame's offset is unknown.
     public var pageRect: CGRect? {
@@ -116,6 +126,10 @@ public final class PasswordsController {
     case usePasskey(PasskeyOffer)
     /// "Use a phone or security key": the request becomes Dew's passkey card.
     case passkeyFromAnotherDevice
+    /// "Use a strong password", or the one without symbols: `fillStrongPassword`, with nothing to ask first.
+    case useStrongPassword(String)
+    /// A kept password: the app authenticates, then `fillKeptAndConfirm`.
+    case fillKept(KeptPassword)
   }
 
   /// A passkey a page's autofill request offers (names and ids only, never a key).
@@ -165,7 +179,7 @@ public final class PasswordsController {
   /// Per tab, the focus message behind `lastFocusedField`, to handle again once a connect and its logins are done.
   @ObservationIgnored private var lastFocusMessage: [UUID: (body: String, origin: URL?, isMainFrame: Bool)] = [:]
   /// Monotonically incremented whenever a tab reports a field focus or resets focus, invalidating title-bar fills if focus changes during Touch ID.
-  @ObservationIgnored private var focusGeneration: [UUID: Int] = [:]
+  @ObservationIgnored var focusGeneration: [UUID: Int] = [:]
   /// Every live frame that reported login fields in a tab (`fields` adds, `reset` withdraws), so resetting one iframe
   /// recomputes `reportedForms` and `tabsWithLoginFields` from the remaining live reports.
   @ObservationIgnored private var reportedFrameTokens: [UUID: [String: (frameOrigin: String, isMainFrame: Bool, sameSite: Bool, fieldId: Int?)]] = [:]
@@ -189,6 +203,15 @@ public final class PasswordsController {
   public var importedPasswords: Bool
 
   @ObservationIgnored public let store: any PasswordStore
+  /// Where suggested and replaced passwords are kept. Nil: Dew suggests none (the iOS app).
+  @ObservationIgnored let kept: (any KeptPasswordStore)?
+  @ObservationIgnored var cachedKept: [KeptPassword]?
+  /// Per tab: the new-password box in focus, what its page's list offers, and what the person picked.
+  @ObservationIgnored var newPasswordFocus: [UUID: NewPasswordFocus] = [:]
+  @ObservationIgnored var strongOffers: [UUID: StrongOffer] = [:]
+  @ObservationIgnored var strongPicks: [UUID: [StrongPick]] = [:]
+  /// The processor time a tab's document has used making passwords (`strongPasswordTime`).
+  @ObservationIgnored var strongPasswordWork: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var offsets: [UUID: [String: CGPoint]] = [:]
   @ObservationIgnored private var recentUsernames: [UUID: (host: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
@@ -240,6 +263,10 @@ public final class PasswordsController {
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
   /// A login went through the password app's own panel and Dew Keychain keeps it (`PasswordStore.saveThroughPanel`).
   @ObservationIgnored public var onSavedThroughPanel: () -> Void = {}
+  /// A new login was saved with a strong password the person picked, with no prompt.
+  @ObservationIgnored public var onSavedStrongPassword: (UUID) -> Void = { _ in }
+  /// Whether the tab's page is a private one: no strong passwords there, which would leave a record behind.
+  @ObservationIgnored public var isPrivatePage: (UUID) -> Bool = { _ in false }
   /// A person clicked a login field while the store needs connecting (`PasswordStore.needsConnecting`): connect it, and
   /// say whether it's connected now. The site's logins load after.
   @ObservationIgnored public var onConnectNeeded: (UUID) async -> Bool = { _ in false }
@@ -271,8 +298,9 @@ public final class PasswordsController {
   /// Waits out the last moments of a one-time code before filling one for Dew Agent (tests make it instant).
   @ObservationIgnored public var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
-  public init(store: any PasswordStore, isActive: Bool = true, importedPasswords: Bool = false) {
+  public init(store: any PasswordStore, kept: (any KeptPasswordStore)? = nil, isActive: Bool = true, importedPasswords: Bool = false) {
     self.store = store
+    self.kept = kept
     self.isActive = isActive
     self.importedPasswords = importedPasswords
   }
@@ -333,6 +361,7 @@ public final class PasswordsController {
     cachedCredentials = nil
     cachedCredentialsBySite = nil
     cachedCodeLogins = nil
+    cachedKept = nil
     failedReadAt = nil
     revision += 1
   }
@@ -358,11 +387,7 @@ public final class PasswordsController {
       switch message {
       case .fields, .username: break
       case let .submit(_, rawUsername, password):
-        var username = rawUsername
-        if username.isEmpty, let recent = recentUsernames[tabID], SiteMatching.samePasswordSite(recent.host, frameHost),
-           now().timeIntervalSince(recent.date) < 600 {
-          username = recent.username
-        }
+        let username = rawUsername.isEmpty ? recentUsername(tabID: tabID, frameHost: frameHost) ?? "" : rawUsername
         if !username.isEmpty, let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) {
           let existing = try? store.password(host: frameHost, username: username)
           noticedLogins[tabID] = PendingSave(host: frameHost, username: username, password: password, isUpdate: existing != nil)
@@ -401,10 +426,17 @@ public final class PasswordsController {
     case .reset:
       break
 
-    case let .focus(token, field, rect, dpr, empty, typed, seq, fieldId):
+    case let .focus(token, field, rect, dpr, empty, typed, seq, fieldId, newPassword):
       if let prev = suggestions[tabID], prev.token == token, let prevSeq = prev.seq, let seq, seq < prevSeq { return true }
       if let prevFocus = lastFocusedField[tabID], prevFocus.token == token, let prevSeq = prevFocus.seq, let seq, seq < prevSeq { return true }
       guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) else { return true }
+      if let newPassword {
+        newPasswordFocused(tabID: tabID, token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost,
+                           frameHost: frameHost, rect: rect, devicePixelRatio: dpr, typedUsername: typed, seq: seq, fieldId: fieldId,
+                           box: newPassword)
+        return true
+      }
+      newPasswordFocus[tabID] = nil
       let isCode = field == .code
       // Record the live focused field kind and private fieldId before `empty` / `credentials.isEmpty` guards so
       // focusing a code field with no saved codes (or a non-empty box / second form) invalidates an in-flight Touch-ID target.
@@ -460,24 +492,20 @@ public final class PasswordsController {
           }
         }
       }
-      guard !credentials.isEmpty || passkeyRequest?.passkeys.isEmpty == false, opensLists(tabID) else {
+      let keptPasswords = keptPasswords(tabID: tabID, frameOrigin: frameOrigin, frameHost: frameHost, field: field)
+      guard !credentials.isEmpty || !keptPasswords.isEmpty || passkeyRequest?.passkeys.isEmpty == false, opensLists(tabID) else {
         dismissPriorPicker()
         return true
       }
-      cancelHide(tabID)
-      let previous = suggestions[tabID]
       var suggestion = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, field: field, rect: rect,
-        devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[tabID]?[token], credentials: credentials,
-        showsImportRow: !importedPasswords && !isCode, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
-        visible: true, seq: seq)
-      suggestion.shownAt = previous?.token == token && previous?.visible == true ? previous!.shownAt : now()
+        devicePixelRatio: dpr, frameOffset: nil, credentials: credentials,
+        showsImportRow: !importedPasswords && !isCode, selectedIndex: 0, visible: true, seq: seq)
       suggestion.byPerson = byPerson
+      suggestion.kept = keptPasswords
       suggestion.passkeys = passkeyRequest?.passkeys ?? []
       suggestion.offersOtherDevice = passkeyRequest.map { $0.otherDevice && !$0.passkeys.isEmpty } ?? false
-      suggestions[tabID] = suggestion
-      tabsWithLoginFields.insert(tabID)
-      sendListState(tabID)
+      showList(suggestion, tabID: tabID)
 
     case let .hide(token, seq):
       guard suggestions[tabID]?.frameOrigin == frameOrigin else { return true }
@@ -485,9 +513,10 @@ public final class PasswordsController {
 
     case let .blur(token, seq, detached):
       if detached {
+        let newMatches = newPasswordFocus[tabID]?.token == token && newPasswordFocus[tabID]?.frameOrigin == frameOrigin
         let focusedMatches = lastFocusedField[tabID]?.token == token && lastFocusedField[tabID]?.frameOrigin == frameOrigin
         let suggestionMatches = suggestions[tabID]?.token == token && suggestions[tabID]?.frameOrigin == frameOrigin
-        guard focusedMatches || suggestionMatches else { return true }
+        guard focusedMatches || suggestionMatches || newMatches else { return true }
         if let seq {
           if focusedMatches, let prevSeq = lastFocusedField[tabID]?.seq, seq < prevSeq { return true }
           if suggestionMatches, let prevSeq = suggestions[tabID]?.seq, seq < prevSeq { return true }
@@ -495,6 +524,7 @@ public final class PasswordsController {
         if focusedMatches {
           lastFocusedField[tabID] = nil
         }
+        if newMatches { newPasswordFocus[tabID] = nil }
         focusGeneration[tabID, default: 0] += 1
         if suggestionMatches {
           cancelHide(tabID)
@@ -532,7 +562,8 @@ public final class PasswordsController {
         hide(tabID: tabID, token: token)
         return true
       case .enter:
-        selectRow(tabID: tabID, index: suggestion.selectedIndex)
+        // A strong password is picked by a key the app saw instead (`returnPicksStrongPassword`).
+        if !suggestion.isNewPassword { selectRow(tabID: tabID, index: suggestion.selectedIndex) }
         return true
       }
       suggestions[tabID] = suggestion
@@ -556,19 +587,24 @@ public final class PasswordsController {
     case let .submit(_, rawUsername, password):
       // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
       guard store.canSave else { return true }
-      var username = rawUsername
-      if username.isEmpty, let recent = recentUsernames[tabID], SiteMatching.samePasswordSite(recent.host, frameHost),
-         now().timeIntervalSince(recent.date) < 600 {
-        username = recent.username
-      }
+      let username = rawUsername.isEmpty ? recentUsername(tabID: tabID, frameHost: frameHost) ?? "" : rawUsername
+      let overPlainHTTP = origin.scheme?.lowercased() == "http"
+      if strongPasswordSent(tabID: tabID, frameHost: frameHost, username: username, password: password, overPlainHTTP: overPlainHTTP) { return true }
       guard !username.isEmpty else { return true }
       // Against what Dew keeps, Apple Passwords' logins included only where a fill left a copy: asking the helper for a
       // password would ask the person for Touch ID.
       var pending = pendingSave(frameHost: frameHost, username: username, password: password)
-      pending?.overPlainHTTP = origin.scheme?.lowercased() == "http"
+      pending?.overPlainHTTP = overPlainHTTP
       offerSave(tabID: tabID, pending)
     }
     return true
+  }
+
+  /// The username typed on an earlier step of the site's form (a two-step login or sign-up), for 10 minutes.
+  func recentUsername(tabID: UUID, frameHost: String) -> String? {
+    guard let recent = recentUsernames[tabID], SiteMatching.samePasswordSite(recent.host, frameHost),
+          now().timeIntervalSince(recent.date) < 600 else { return nil }
+    return recent.username
   }
 
   /// "Save password?" or "Update password?" for what a page's login (`pendingSave`) or a server's sign-in
@@ -591,6 +627,9 @@ public final class PasswordsController {
   private func saveThroughPanel(tabID: UUID, _ pending: PendingSave) {
     guard panelSaves[tabID]?.contains(pending) != true else { return }
     panelSaves[tabID, default: []].append(pending)
+    let pick = strongPick(tabID: tabID, frameHost: pending.host, password: pending.password)
+    let replaced = pick != nil && pending.isUpdate
+      ? try? keepReplaced(host: pending.host, username: pending.username, by: pending.password) : nil
     lastPanelSave = Task { @MainActor [weak self] in
       guard let self else { return }
       let result: PanelSave?
@@ -606,14 +645,17 @@ public final class PasswordsController {
         tabOpen = true
         if panelSaves[tabID]?.isEmpty == true { panelSaves[tabID] = nil }
       }
+      if result != .saved, let replaced { try? kept?.forgetKept(replaced.id) }
       switch result {
       case .saved?:
         storeDidChange()
+        if let pick { settle(pick, tabID: tabID, host: pending.host, username: pending.username) }
         onSavedThroughPanel()
       case .notSaved?, .neverForSite?:
         storeDidChange()
         if tabOpen { declined[tabID, default: []].insert(SavedCredential(host: pending.host, username: pending.username).id) }
       case nil:
+        cachedKept = nil
         guard tabOpen else { return }
         pendingSaves[tabID] = pending
         onPendingSave(tabID, pending)
@@ -672,6 +714,11 @@ public final class PasswordsController {
       focusGeneration[tabID, default: 0] += 1
       lastFocusedField[tabID] = nil
     }
+    if newPasswordFocus[tabID]?.token == token, newPasswordFocus[tabID]?.frameOrigin == frameOrigin {
+      matchedOwner = true
+      newPasswordFocus[tabID] = nil
+      strongOffers[tabID] = nil
+    }
     if matchedOwner, var tabOffsets = offsets[tabID] {
       tabOffsets[token] = nil
       offsets[tabID] = tabOffsets.isEmpty ? nil : tabOffsets
@@ -691,7 +738,7 @@ public final class PasswordsController {
   ///   of the site), so a login saved for `example.com` and sent from `login.example.com` is already saved: nil when one
   ///   has this username (case and surrounding spaces aside) and this password; a changed password updates the one with
   ///   this exact username, under its host; else it's a new login, saved for the frame's host.
-  private func pendingSave(frameHost: String, username: String, password: String) -> PendingSave? {
+  func pendingSave(frameHost: String, username: String, password: String) -> PendingSave? {
     func saved(_ credential: SavedCredential) throws -> String? {
       try store.password(host: credential.host, username: credential.username)
     }
@@ -715,6 +762,23 @@ public final class PasswordsController {
 
   // MARK: Suggestions
 
+  /// The list for the field just focused, keeping its highlighted row and when it showed while it's the same frame's.
+  func showList(_ new: Suggestion, tabID: UUID) {
+    cancelHide(tabID)
+    var suggestion = new
+    suggestion.frameOffset = suggestion.isMainFrame ? .zero : offsets[tabID]?[suggestion.token]
+    if let previous = suggestions[tabID], previous.token == suggestion.token, previous.visible,
+       previous.isNewPassword == suggestion.isNewPassword {
+      suggestion.selectedIndex = min(previous.selectedIndex, suggestion.rowCount - 1)
+      suggestion.shownAt = previous.shownAt
+    } else {
+      suggestion.shownAt = now()
+    }
+    suggestions[tabID] = suggestion
+    tabsWithLoginFields.insert(tabID)
+    sendListState(tabID)
+  }
+
   /// Click on a row, or ⏎ on the highlighted one.
   public func selectRow(tabID: UUID, index: Int) { _ = pick(tabID: tabID, index: index, proof: nil) }
 
@@ -724,7 +788,11 @@ public final class PasswordsController {
     guard let suggestion = suggestions[tabID], suggestion.visible else { return false }
     let action: RowAction
     let login = index - suggestion.firstCredentialRow
-    if let passkey = suggestion.passkeys[safe: index] {
+    let more = suggestion.credentials.count + suggestion.kept.count
+    if suggestion.isNewPassword {
+      guard let password = suggestion.strongPasswords[safe: index] else { return false }
+      action = .useStrongPassword(password)
+    } else if let passkey = suggestion.passkeys[safe: index] {
       action = .usePasskey(passkey)
       passkeyRequests[tabID] = nil
     } else if suggestion.offersOtherDevice, index == suggestion.passkeys.count {
@@ -735,9 +803,11 @@ public final class PasswordsController {
       action = suggestion.isCode ? .fillCode(credential) : .fill(credential)
     } else if suggestion.isCode {
       return false
-    } else if login == suggestion.credentials.count {
+    } else if login >= 0, let kept = suggestion.kept[safe: login - suggestion.credentials.count] {
+      action = .fillKept(kept)
+    } else if login == more {
       action = .moreCredentials(host: suggestion.pageHost, typedUsername: "")
-    } else if suggestion.showsImportRow, login == suggestion.credentials.count + 1 {
+    } else if suggestion.showsImportRow, login == more + 1 {
       action = .importPasswords
     } else {
       return false
@@ -752,7 +822,7 @@ public final class PasswordsController {
   /// A tab's passkey autofill request has these passkeys (replacing earlier ones); a list already up shows them.
   public func setPasskeyRequest(tabID: UUID, passkeys: [PasskeyOffer], otherDevice: Bool) {
     passkeyRequests[tabID] = (passkeys, otherDevice)
-    guard var suggestion = suggestions[tabID], suggestion.visible, !suggestion.isCode else { return }
+    guard var suggestion = suggestions[tabID], suggestion.visible, !suggestion.isCode, !suggestion.isNewPassword else { return }
     suggestion.passkeys = passkeys
     suggestion.offersOtherDevice = otherDevice && !passkeys.isEmpty
     suggestion.selectedIndex = min(suggestion.selectedIndex, suggestion.rowCount - 1)
@@ -761,12 +831,12 @@ public final class PasswordsController {
 
   /// The tab's passkey autofill request ended (aborted, or its page went).
   public func endPasskeyRequest(tabID: UUID) {
-    guard passkeyRequests.removeValue(forKey: tabID) != nil, var suggestion = suggestions[tabID] else { return }
+    guard passkeyRequests.removeValue(forKey: tabID) != nil, var suggestion = suggestions[tabID], !suggestion.isNewPassword else { return }
     suggestion.passkeys = []
     suggestion.offersOtherDevice = false
-    // Opened for the passkeys alone (no logins for the site): it closes, imported or not, as a list never opens with
+    // Opened for the passkeys alone (no logins or kept passwords for the site): it closes, imported or not, as a list never opens with
     // only More Passwords and the import row.
-    if suggestion.visible, suggestion.credentials.isEmpty {
+    if suggestion.visible, suggestion.credentials.isEmpty, suggestion.kept.isEmpty {
       suggestion.visible = false
     }
     suggestion.selectedIndex = min(suggestion.selectedIndex, suggestion.rowCount - 1)
@@ -801,7 +871,7 @@ public final class PasswordsController {
     sendListState(tabID)
   }
 
-  private func dispatch(_ tabID: UUID, _ payload: PasswordsPageScript.DispatchPayload) {
+  func dispatch(_ tabID: UUID, _ payload: PasswordsPageScript.DispatchPayload) {
     if let deliverToFrame {
       deliverToFrame(tabID, payload)
     } else {
@@ -820,6 +890,8 @@ public final class PasswordsController {
 
   public enum FillError: Error, Equatable, Sendable {
     case noLoginField, notSameSite, missingPassword, missingCode
+    /// A strong password couldn't be kept, so it wasn't filled.
+    case notKept
   }
 
   /// Where an agent fill for the tab goes: the field it last reported focused, else the active suggestion, else the
@@ -845,6 +917,7 @@ public final class PasswordsController {
     }
     suggestions.removeAll()
     lastFocusedField.removeAll()
+    newPasswordFocus.removeAll()
   }
 
   /// Stream tokens currently pinned by a tab's active suggestion, focused field, or reported form (so host-side
@@ -853,6 +926,7 @@ public final class PasswordsController {
     var tokens: Set<String> = []
     if let tok = suggestions[tabID]?.token, !tok.isEmpty { tokens.insert(tok) }
     if let tok = lastFocusedField[tabID]?.token, !tok.isEmpty { tokens.insert(tok) }
+    if let tok = newPasswordFocus[tabID]?.token, !tok.isEmpty { tokens.insert(tok) }
     if let tok = reportedForms[tabID]?.token, !tok.isEmpty { tokens.insert(tok) }
     return tokens
   }
@@ -889,15 +963,16 @@ public final class PasswordsController {
                         fromFocus: false, fieldId: reported.fieldId, focusGeneration: focusGen,
                         activeGeneration: manualActiveGeneration)
     }
-    if let suggestion = suggestions[tabID], !suggestion.isCode {
+    if let suggestion = suggestions[tabID], !suggestion.isCode, !suggestion.isNewPassword {
       return FillTarget(token: suggestion.token, frameOrigin: suggestion.frameOrigin, pageOrigin: pageOrigin, isCode: false,
                         fromFocus: true, focusGeneration: focusGen, activeGeneration: manualActiveGeneration)
     }
     return nil
   }
 
-  private func prepareFillPayload(tabID: UUID, credential: SavedCredential,
-                                  target expected: FillTarget? = nil) throws -> PasswordsPageScript.DispatchPayload {
+  /// `kept`: that kept password instead of a saved login's, alone when its username isn't known.
+  func prepareFillPayload(tabID: UUID, credential: SavedCredential, target expected: FillTarget? = nil,
+                          kept item: KeptPassword? = nil) throws -> PasswordsPageScript.DispatchPayload {
     guard isActive else { throw FillError.noLoginField }
     if let expected, let gen = expected.activeGeneration, gen != manualActiveGeneration {
       throw FillError.noLoginField
@@ -941,7 +1016,7 @@ public final class PasswordsController {
       target = (reported.token, reported.frameOrigin)
       expectedFieldId = reported.fieldId
       fromFocus = false
-    } else if let suggestion = suggestions[tabID], !suggestion.visible || !suggestion.isCode {
+    } else if let suggestion = suggestions[tabID], !suggestion.isNewPassword, !suggestion.visible || !suggestion.isCode {
       target = (suggestion.token, suggestion.frameOrigin)
       fromFocus = true
     } else {
@@ -952,6 +1027,16 @@ public final class PasswordsController {
           expected == nil || pageOrigin == expected?.pageOrigin,
           SiteMatching.samePasswordSite(pageHost, frameHost),
           SiteMatching.samePasswordSite(credential.host, frameHost) else { throw FillError.notSameSite }
+    if let item {
+      guard let password = try? kept?.password(ofKept: item.id) else { throw FillError.missingPassword }
+      if item.username.isEmpty {
+        guard fromFocus, let expectedFieldId else { throw FillError.noLoginField }
+        return .fillPassword(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token, password: password,
+                             expectedFieldId: expectedFieldId)
+      }
+      return .fill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token, username: item.username,
+                   password: password, expectedFieldId: expectedFieldId, fromFocus: fromFocus)
+    }
     guard let password = try? store.password(host: credential.host, username: credential.username) else { throw FillError.missingPassword }
     return .fill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
                  username: credential.username, password: password, expectedFieldId: expectedFieldId, fromFocus: fromFocus)
@@ -1301,12 +1386,16 @@ public final class PasswordsController {
 
   // MARK: Save prompt
 
-  /// "Save" / "Update" in the prompt (username / password may have been edited there).
+  /// "Save" / "Update" in the prompt (username / password may have been edited there). A login's password that a strong
+  /// one replaces is kept (`keepReplaced`).
   public func confirmSave(tabID: UUID, username: String, password: String) throws {
     guard let pending = pendingSaves[tabID] else { return }
+    let pick = strongPick(tabID: tabID, frameHost: pending.host, password: pending.password)
+    if pick != nil { _ = try keepReplaced(host: pending.host, username: username, by: password) }
     try savePrompted(host: pending.host, username: username, password: password, overPlainHTTP: pending.overPlainHTTP)
     pendingSaves[tabID] = nil
     storeDidChange()
+    if let pick { settle(pick, tabID: tabID, host: pending.host, username: username) }
   }
 
   /// Saves a login from a save prompt: a login already saved for (host, username) keeps its label, and no other login
@@ -1344,6 +1433,9 @@ public final class PasswordsController {
     touchArms[tabID] = nil
     personFields[tabID] = nil
     lastFocusedField[tabID] = nil
+    newPasswordFocus[tabID] = nil
+    strongOffers[tabID] = nil
+    strongPasswordWork[tabID] = nil
     lastFocusMessage[tabID] = nil
     focusGeneration[tabID] = nil
     passkeyRequests[tabID] = nil
@@ -1379,6 +1471,7 @@ public final class PasswordsController {
     pendingSaves[tabID] = nil
     panelSaves[tabID] = nil
     recentUsernames[tabID] = nil
+    strongPicks[tabID] = nil
     declined[tabID] = nil
     httpAuthAnswers[tabID] = nil
     httpAuthRefusedFills[tabID] = nil
@@ -1391,6 +1484,7 @@ public final class PasswordsController {
   public func tabDidClose(_ tabID: UUID, handingSaveTo successor: UUID) -> PendingSave? {
     let pending = pendingSaves[tabID]
     let wasPrompted = promptedSave?.tabID == tabID
+    if let picks = strongPicks[tabID] { strongPicks[successor, default: []] += picks }
     if let declinedHere = declined[tabID] { declined[successor, default: []].formUnion(declinedHere) }
     tabDidClose(tabID)
     guard let pending, pendingSaves[successor] == nil else { return nil }
@@ -1417,15 +1511,17 @@ public final class PasswordsController {
 // MARK: Touch ID in the list
 
 extension PasswordsController: ListTouchPicking {
-  /// A login, a one-time code, or a passkey of Dew's: rows a touch fills or signs in with. Not "Use a phone or security
+  /// A login, a kept password, a one-time code, or a passkey of Dew's: rows a touch fills or signs in with. Not "Use a phone or security
   /// key", More Passwords, the import row, Apple Passwords' passkeys (macOS asks for those itself), or a login
   /// whose source asks for itself (`sourceAsksToFill`). Only in a list the person opened (`Suggestion.byPerson`).
   public func touchRow(tabID: UUID) -> ListTouchRow? {
     guard isActive, let suggestion = suggestions[tabID], suggestion.visible, suggestion.byPerson,
           suggestion.selectedIndex >= 0 else { return nil }
     let index = suggestion.selectedIndex
+    guard !suggestion.isNewPassword else { return nil }
     if let passkey = suggestion.passkeys[safe: index] { return passkey.inDew ? .passkey(passkey.credentialID) : nil }
     let login = index - suggestion.firstCredentialRow
+    if login >= 0, let kept = suggestion.kept[safe: login - suggestion.credentials.count] { return .kept(kept.id) }
     guard login >= 0, let credential = suggestion.credentials[safe: login] else { return nil }
     if suggestion.isCode { return .code(credential.id) }
     return sourceAsksToFill(credential) ? nil : .login(credential.id)
@@ -1462,7 +1558,7 @@ extension PasswordsController: ListTouchPicking {
 
   /// The person focused this field (`Suggestion.byPerson`): their click or Tab just now, or the field they focused that
   /// way, again, with no click or Tab since.
-  private func personFocused(tabID: UUID, token: String, frameOrigin: String, field: PasswordsPageMessage.Field, fieldId: Int?) -> Bool {
+  func personFocused(tabID: UUID, token: String, frameOrigin: String, field: PasswordsPageMessage.Field, fieldId: Int?) -> Bool {
     let now = now(), last = lastPersonFocusInput(tabID)
     if let last, now.timeIntervalSince(last) <= focusInputWindow {
       personFields[tabID] = (token, frameOrigin, field, fieldId, now)

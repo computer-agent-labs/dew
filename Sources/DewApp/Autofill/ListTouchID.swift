@@ -125,6 +125,7 @@ final class ListTouchID {
     case .code: "fill your one-time code on this page"
     case .passkey: "sign in with your passkey on this page"
     case .card: "fill your card on this page"
+    case .kept: "fill your password on this page"
     case .login, nil: "fill your login on this page"
     }
   }

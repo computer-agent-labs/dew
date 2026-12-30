@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 /// A saved website login (a Keychain internet password: server = host, account = username).
@@ -165,6 +166,8 @@ public final class InMemoryPasswordStore: PasswordStore, @unchecked Sendable {
   private let lock = NSLock()
   private var items: [String: (credential: SavedCredential, password: String)] = [:]
   private var codes: [String: OneTimeCodeSeed] = [:]
+  /// `KeptPasswordStore`.
+  let keptItems = OSAllocatedUnfairLock<[UUID: (kept: KeptPassword, password: String)]>(initialState: [:])
 
   public init(_ seed: [(SavedCredential, String)] = []) {
     for (credential, password) in seed { items[credential.id] = (credential, password) }

@@ -4,6 +4,7 @@ import Foundation
 /// by its identity, never its place in the list.
 public enum ListTouchRow: Equatable, Sendable {
   case login(String)
+  case kept(UUID)
   case code(String)
   case passkey(Data)
   case card(UUID)

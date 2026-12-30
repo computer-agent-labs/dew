@@ -18,6 +18,8 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
   /// Login-keychain items for these accounts are another app's (another copy of Dew, at another path): readable, but a
   /// delete answers `errSecInvalidOwnerEdit`, as a real Mac does.
   var foreignAccounts: Set<String> = []
+  /// What's added reads back as something else.
+  var damagesAdded = false
   /// How many calls asked the data-protection keychain.
   private(set) var dataProtectionCalls = 0
   /// Whether the build has a keychain entitlement (so the data-protection keychain works).
@@ -80,6 +82,7 @@ final class FakeKeychain: KeychainItems, @unchecked Sendable {
       let login = !Self.dataProtection(attributes)
       var stored = attributes.filter { !Self.control.contains($0.key) || $0.key == kSecAttrSynchronizable as String }
       stored[kSecAttrSynchronizable as String] = Self.syncs(attributes)
+      if damagesAdded { stored[kSecValueData as String] = Data("damaged".utf8) }
       guard !items.contains(where: { Self.key($0.attributes, login: $0.login) == Self.key(stored, login: login) }) else { return errSecDuplicateItem }
       items.append((Data(UUID().uuidString.utf8), stored, login))
       return errSecSuccess
@@ -201,6 +204,54 @@ final class AccountPasswordsTests: XCTestCase {
     XCTAssertThrowsError(try store(keychain, account: nil).saveOneTimeCode(seed, host: "github.com", username: "octo")) {
       XCTAssertEqual($0 as? PasswordStoreError, .noAccount)
     }
+  }
+
+  /// A kept password (one Dew suggested, or the one it replaced) is on this Mac alone, each account's own, never listed
+  /// as a login, moved with This Mac's data to the account that takes it, and gone when the account is removed.
+  func testKeptPasswordsStayOnThisMacInTheirAccount() throws {
+    for entitled in [true, false] {
+      let keychain = FakeKeychain()
+      keychain.entitled = entitled
+      let here = store(keychain, account: nil, sync: true, folder: "folder"), bob = store(keychain, account: "bob", sync: true)
+      let kept = KeptPassword(host: "example.com", username: "ada", date: Date(timeIntervalSince1970: 1_800_000_000), kind: .suggested)
+      try here.keep("strong", as: kept)
+      XCTAssertEqual(try here.keptPasswords(), [kept])
+      XCTAssertEqual(try here.password(ofKept: kept.id), "strong")
+      XCTAssertEqual(try here.credentials(), [], "never a login")
+      XCTAssertEqual(try bob.keptPasswords(), [])
+      XCTAssertNil(try bob.password(ofKept: kept.id))
+      let item = try XCTUnwrap(keychain.items.first?.attributes)
+      XCTAssertEqual(item[kSecAttrSynchronizable as String] as? Bool, false, "though this account's logins sync")
+      XCTAssertFalse(item.contains { $0.key != kSecValueData as String && "\($0.value)".contains("strong") }, "no secret in its attributes")
+
+      let earlier = KeptPassword(host: "example.org", username: "ada", date: kept.date, kind: .previous)
+      let undivided = KeychainPasswordStore(keychain: keychain)
+      try undivided.keep("older", as: earlier)
+
+      let ann = store(keychain, account: "ann", adopts: true, folder: "folder")
+      _ = try ann.credentials()
+      XCTAssertEqual(try ann.keptPasswords().sorted { $0.host < $1.host }, [kept, earlier],
+                     "the account that takes This Mac's data, and what was kept before accounts")
+      XCTAssertEqual(try ann.password(ofKept: earlier.id), "older")
+      XCTAssertEqual(try undivided.keptPasswords(), [])
+      XCTAssertEqual(try here.keptPasswords(), [])
+      try bob.keep("bob's", as: KeptPassword(host: "example.com", username: "", date: kept.date, kind: .previous))
+      _ = try ann.deleteItemsKeptOnlyHere()
+      XCTAssertEqual(try ann.keptPasswords(), [])
+      XCTAssertEqual(try bob.keptPasswords().count, 1)
+      try bob.forgetKept(bob.keptPasswords()[0].id)
+      XCTAssertTrue(keychain.items.isEmpty)
+    }
+    XCTAssertThrowsError(try store(FakeKeychain(), account: nil).keep("x", as: KeptPassword(host: "a.com", username: "", date: Date(), kind: .suggested)))
+  }
+
+  /// Its caller gives the page nothing then, so a copy left behind would be of a password no site has.
+  func testAKeptPasswordThatReadsBackWrongLeavesNoCopy() throws {
+    let keychain = FakeKeychain()
+    keychain.damagesAdded = true
+    let ann = store(keychain, account: "ann")
+    XCTAssertThrowsError(try ann.keep("strong", as: KeptPassword(host: "example.com", username: "", date: Date(), kind: .suggested)))
+    XCTAssertTrue(keychain.items.isEmpty)
   }
 
   func testRemovingAnAccountFromThisMacDeletesOnlyItsLoginsKeptHere() throws {

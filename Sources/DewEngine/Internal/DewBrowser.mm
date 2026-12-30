@@ -5449,7 +5449,7 @@ static BOOL DewIsValidPasswordMessage(NSDictionary* dict, NSString* type) {
   if ([type isEqualToString:@"focus"]) {
     NSString* field = [dict[@"field"] isKindOfClass:[NSString class]] ? dict[@"field"] : nil;
     if (!([field isEqualToString:@"username"] || [field isEqualToString:@"password"] ||
-          [field isEqualToString:@"code"])) {
+          [field isEqualToString:@"code"] || [field isEqualToString:@"newPassword"])) {
       return NO;
     }
     return DewIsValidPositiveFieldId(dict[@"fieldId"]) &&

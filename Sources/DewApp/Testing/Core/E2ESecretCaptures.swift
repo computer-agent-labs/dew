@@ -179,8 +179,15 @@ enum E2ESecretCaptures {
     defer { WindowCaptureHiding.hide(view) }
     await ctx.sleep(0.4)
     let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
-    let outside = try ctx.unwrap(await outsideCapture(w).image, what + ": another process's capture of the window (screencapture -l)")
-    for (image, whose) in [(image, "Dew's capture"), (outside, "another process's capture")] {
+    let outside = await outsideCapture(w)
+    if outside.image == nil, !w.isOnActiveSpace, w.childWindows?.isEmpty == false {
+      // As in `expectLeftOut`: screencapture -l has no image of such a window there.
+      ctx.log("\(what): not read without the mask in another process's capture: no image of a window with child windows on a "
+              + "desktop no screen shows (\(outside.why))")
+    } else {
+      _ = try ctx.unwrap(outside.image, what + ": another process's capture of the window (screencapture -l)")
+    }
+    for (image, whose) in [(image, "Dew's capture")] + (outside.image.map { [($0, "another process's capture")] } ?? []) {
       if secret.isEmpty {   // a secure field: its bullets, not text
         let share = ink(image, w, view)
         ctx.expect(share > 0.004, what + ": drawn in \(whose) without the mask (the check can see it)", String(format: "ink %.2f%%", share * 100))

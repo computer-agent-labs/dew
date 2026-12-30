@@ -75,14 +75,16 @@ enum HiddenFromAgents {
   }
 
   /// `image` (the window's picture, `scale` pixels a point) with a plain placeholder over each hidden page.
-  /// `also`: frames read earlier (before the capture), blanked as well.
-  static func blanking(_ image: CGImage, in window: NSWindow, also earlier: [NSRect] = []) -> CGImage {
+  /// `also`: frames read earlier (before the capture), blanked as well. Nil when it couldn't be drawn, or the window isn't
+  /// the size it had when the picture was `taken`: the places wouldn't match it.
+  static func blanking(_ image: CGImage, in window: NSWindow, taken size: NSSize, also earlier: [NSRect] = []) -> CGImage? {
     let rects = earlier + frames(in: window).filter { !earlier.contains($0) }
     guard !rects.isEmpty else { return image }
+    guard window.frame.size == size else { return nil }
     let scale = CGFloat(image.width) / max(window.frame.width, 1)
     guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return image }
+    else { return nil }
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     let appearance = window.effectiveAppearance
     // color: no theme here: the screenshot placeholder has no themed view owner
@@ -96,14 +98,15 @@ enum HiddenFromAgents {
       context.setFillColor(fill)
       context.fill(pixels)
       let text = NSAttributedString(string: placeholder, attributes: [
+        // Inside its place: a suggested password's is one line of a row.
         // text-size: drawn into the picture an agent gets, never shown to the person
-        .font: NSFont.systemFont(ofSize: 15 * scale, weight: .medium), .foregroundColor: ink,
+        .font: NSFont.systemFont(ofSize: min(15, rect.height * 0.6, rect.width / 10) * scale, weight: .medium), .foregroundColor: ink,
       ])
       let size = text.size()
       text.draw(at: NSPoint(x: pixels.midX - size.width / 2, y: pixels.midY - size.height / 2))
     }
     NSGraphicsContext.restoreGraphicsState()
-    return context.makeImage() ?? image
+    return context.makeImage()
   }
 }
 
