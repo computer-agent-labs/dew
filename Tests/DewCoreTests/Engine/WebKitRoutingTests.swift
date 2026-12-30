@@ -2115,6 +2115,71 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(value(chromium, "sid"), "webkit", "and reaches Chromium")
   }
 
+  /// Both stores changed since the mark: a sign-in on a Chromium page (the protected, HttpOnly cookie its server's answer
+  /// sets) while the site's open WebKit page changed a script cookie of its own. The engine whose protected cookies changed
+  /// leads whatever pages are open: the WebKit page gets the sign-in at the next check, with no wait while both are open,
+  /// and it stays once the Chromium page closes. A cookie the WebKit page sets during a check isn't overwritten, and the
+  /// stores end up level, with nothing copied back and forth after.
+  func testASignInOnAChromiumPageReachesTheSitesOpenWebKitPageThatChangedItsOwnCookies() async {
+    let row = PagePreference(host: "example.org")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let later = Date().addingTimeInterval(86_400)
+    func site(_ name: String, _ value: String, httpOnly: Bool) -> CookieRecord {
+      CookieRecord(domain: ".example.org", name: name, path: "/", value: value, isSecure: true, isHTTPOnly: httpOnly, sameSite: .lax,
+                   expiresDate: later)
+    }
+    let source = await openTab("https://example.com/")
+    _ = await chromium.importCookies([site("sid", "anon", httpOnly: true), site("_ga", "1", httpOnly: false)], profile: .shared)
+    page(source).devToolsAnswers["Network.getAllCookies"] = devTools(await chromium.allCookies(profile: .shared))
+    _ = await openTab("https://example.org/")
+    await settle()
+    XCTAssertEqual(value(webKit, "sid"), "anon", "joined")
+    let account = await openTab("https://example.org/account")
+    let loaded = expectation(description: "the Chromium page loaded")
+    runtime.onDocumentLoaded = { id in if id == account.id { loaded.fulfill() } }
+    runtime.webKitRouting.open(account, in: .chromium)
+    await fulfillment(of: [loaded], timeout: 5)
+    runtime.onDocumentLoaded = nil
+    await settle()
+    XCTAssertEqual(page(account).pageEngine, .chromium)
+    func chromiumSays() async {
+      let answer = devTools(await chromium.allCookies(profile: .shared))
+      page(source).devToolsAnswers["Network.getAllCookies"] = answer
+      if let open = runtime.browser(for: account) as? MockBrowserHandle, open.pageEngine == .chromium {
+        open.devToolsAnswers["Network.getAllCookies"] = answer
+      }
+    }
+    let follow = runtime.webKitRouting.follow
+
+    _ = await chromium.importCookies([site("auth", "user", httpOnly: true)], profile: .shared)
+    _ = await webKit.importCookies([site("_ga", "2", httpOnly: false)], profile: .shared)
+    await chromiumSays()
+    await follow.checkAll()
+    XCTAssertEqual(value(webKit, "auth"), "user", "the open WebKit page gets the sign-in with both pages open")
+    XCTAssertEqual(value(chromium, "auth"), "user")
+
+    // Again, the WebKit page setting its cookie once the check has read WebKit's store, then the Chromium page closes.
+    _ = await chromium.importCookies([site("auth", "user-2", httpOnly: true)], profile: .shared)
+    _ = await webKit.importCookies([site("_ga", "3", httpOnly: false)], profile: .shared)
+    let reads = webKit.allCookiesReads
+    webKit.cookieSetAfterRead = { n in n == reads + 1 ? site("_ga", "4", httpOnly: false) : nil }
+    await chromiumSays()
+    await follow.checkAll()
+    runtime.unload(account)
+    await settle()
+    await chromiumSays()
+    await follow.checkAll()
+    await follow.checkAll()
+    XCTAssertEqual(value(chromium, "auth"), "user-2", "the sign-in stays after its page closed")
+    XCTAssertEqual(value(webKit, "auth"), "user-2")
+    XCTAssertEqual(value(webKit, "_ga"), "4", "the WebKit page's cookie set during the copy isn't overwritten")
+    XCTAssertEqual(value(chromium, "_ga"), "4", "and reaches Chromium: level")
+    let writes = chromium.importCookiesCalls + webKit.importCookiesCalls
+    await follow.checkAll()
+    XCTAssertEqual(chromium.importCookiesCalls + webKit.importCookiesCalls, writes, "nothing copied back and forth")
+  }
+
   /// A copy that deletes and sets (a sign-in that swaps one cookie for another) into a WebKit store that loses it and
   /// reads back empty isn't taken as done for its deletes: the site keeps its old mark, so once the store holds its
   /// cookies again the next check copies Chromium's set into it, rather than taking WebKit's old set for its change and

@@ -5,9 +5,10 @@ import XCTest
 /// that bring the other level.
 final class WebKitCookieJarsTests: XCTestCase {
   private func cookie(_ name: String, _ value: String = "v", domain: String = ".example.org", sameSite: CookieRecord.SameSite = .lax,
-                      expires: Date? = Date(timeIntervalSince1970: 2_000_000_000), partition: String? = nil) -> CookieRecord {
-    CookieRecord(domain: domain, name: name, path: "/", value: value, isSecure: true, sameSite: sameSite, expiresDate: expires,
-                 partitionKey: partition)
+                      expires: Date? = Date(timeIntervalSince1970: 2_000_000_000), partition: String? = nil,
+                      httpOnly: Bool = false) -> CookieRecord {
+    CookieRecord(domain: domain, name: name, path: "/", value: value, isSecure: true, isHTTPOnly: httpOnly, sameSite: sameSite,
+                 expiresDate: expires, partitionKey: partition)
   }
 
   private func step(_ chromium: [CookieRecord], _ webKit: [CookieRecord], mark: WebKitCookieJars.Mark, live: Set<PageEngine> = [],
@@ -35,6 +36,42 @@ final class WebKitCookieJarsTests: XCTestCase {
     // A site that joined before marks: both count as changed.
     XCTAssertEqual(step(b, c, mark: WebKitCookieJars.Mark(lead: .webkit, loaded: .chromium)), .copy(from: .chromium))
     XCTAssertEqual(step(b, b, mark: WebKitCookieJars.Mark(lead: .webkit)), .level, "the same: nothing to do")
+
+    // Both changed: an engine whose protected (HttpOnly) cookies changed leads whatever pages are open, its set of them
+    // first (one set, changed or deleted), then their values; with both or neither, the rule above. A protected cookie's
+    // expiry alone isn't a change here. A sign-in or sign-out comes from the site's server in its protected cookies; a
+    // page's script changes the others.
+    let renewed = Date(timeIntervalSince1970: 2_000_000_000 + 3 * 86_400)
+    let anon = cookie("sid", "anon", httpOnly: true), tracker = cookie("_ga", "1")
+    let start = [anon, tracker]
+    let base = WebKitCookieJars.mark(chromium: start, webKit: start, lead: .webkit, loaded: .webkit)
+    let signedIn = start + [cookie("auth", "user", httpOnly: true)], tracked = [anon, cookie("_ga", "2")]
+    let rows: [(chromium: [CookieRecord], webKit: [CookieRecord], live: Set<PageEngine>, mark: WebKitCookieJars.Mark?,
+                step: WebKitCookieJars.Step, why: String)] = [
+      (signedIn, tracked, [.webkit], nil, .copy(from: .chromium), "a Chromium sign-in against the open WebKit page's tracker"),
+      (signedIn, tracked, [], nil, .copy(from: .chromium), "the same with no page open, WebKit loaded last"),
+      (signedIn, tracked, [.chromium, .webkit], nil, .copy(from: .chromium), "pages in both: no wait"),
+      (tracked, signedIn, [.chromium], nil, .copy(from: .webkit), "a WebKit sign-in against the open Chromium page's tracker"),
+      ([cookie("sid", "user", httpOnly: true), tracker], tracked, [.webkit], nil, .copy(from: .chromium),
+       "a sign-in that only changes the session cookie's value"),
+      (signedIn, [cookie("sid", "anon-2", httpOnly: true), tracker], [.webkit], nil, .copy(from: .chromium),
+       "a sign-in adding a cookie while the WebKit page's own session cookie was renewed"),
+      ([tracker], tracked, [.webkit], nil, .copy(from: .chromium), "a sign-out (the protected cookie gone) against a tracker"),
+      (tracked, [tracker], [.chromium], nil, .copy(from: .webkit), "a sign-out in WebKit against a tracker"),
+      ([cookie("sid", "user", httpOnly: true), tracker], [cookie("sid", "anon", expires: renewed, httpOnly: true), cookie("_ga", "2")],
+       [.webkit], nil, .copy(from: .chromium), "a protected cookie whose expiry alone was renewed isn't a change"),
+      (signedIn, [anon, tracker, cookie("bot", "x", httpOnly: true)], [.webkit], nil, .copy(from: .webkit),
+       "both sets of protected cookies changed: the rule above"),
+      (signedIn, [anon, tracker, cookie("bot", "x", httpOnly: true)], [.chromium, .webkit], nil, .wait(lead: .webkit),
+       "and its wait"),
+      ([anon, cookie("_ga", "3")], tracked, [.chromium], nil, .copy(from: .chromium), "neither's protected cookies: the rule above"),
+      ([anon, cookie("_ga", "3")], tracked, [], nil, .copy(from: .webkit), "and its latest load"),
+      (signedIn, tracked, [.webkit], WebKitCookieJars.Mark(lead: .webkit, persistent: base.persistent, loaded: .webkit), .copy(from: .webkit),
+       "a mark without protected hashes: the rule above"),
+    ]
+    for row in rows {
+      XCTAssertEqual(step(row.chromium, row.webKit, mark: row.mark ?? base, live: row.live), row.step, row.why)
+    }
   }
 
   /// WebKit loses its session cookies at quit and Chromium keeps them: that's no change by WebKit, so nothing is
