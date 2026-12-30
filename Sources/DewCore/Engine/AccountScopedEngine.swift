@@ -117,12 +117,30 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.allCookies(profile: profile)
   }
 
+  public func readCookies(profile: ProfileKind) async -> [CookieRecord]? {
+    guard !refuse() else { return nil }
+    return await wrapped.readCookies(profile: profile)
+  }
+
   public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
     guard !refuse() else { return [] }
     return await wrapped.cookies(profile: profile, mayBeIn: sites)
   }
 
   public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { wrapped.observeCookieChanges(changed) }
+
+  public func knowsCookiePartitions(profile: ProfileKind) -> Bool { wrapped.knowsCookiePartitions(profile: profile) }
+
+  /// Nothing is told once the account's scope closed.
+  @discardableResult
+  public func watchCookieChanges(profile: ProfileKind, sites: Set<String>?, _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.watchCookieChanges(profile: profile, sites: sites) { [weak self] notice in
+      if self?.isOpen == true { changed(notice) }
+    }
+  }
+
+  public func unwatchCookieChanges(profile: ProfileKind) { wrapped.unwatchCookieChanges(profile: profile) }
 
   public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     guard !refuse() else { return WebsiteDataInventory() }

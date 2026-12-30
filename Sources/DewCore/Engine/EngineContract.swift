@@ -1995,9 +1995,12 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// The same, stopping once `proceed` says no (asked before the writes, and between them where the engine writes in
   /// parts): what was stored by then stays.
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, while proceed: @escaping @MainActor () -> Bool) async -> Int
-  /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
-  /// (CHIPS) cookies without their partition key.
+  /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). Partitioned (CHIPS)
+  /// cookies carry their `partitionKey` when `knowsCookiePartitions(profile:)`; otherwise they may come as plain ones.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// `allCookies`, or nil when the read failed (none of the store's cookies is known): with `knowsCookiePartitions`, a
+  /// read that answers always tells the partitioned ones (an engine that couldn't tell them then fails instead).
+  func readCookies(profile: ProfileKind) async -> [CookieRecord]?
   /// The profile's cookies whose domain can be one of `sites`' (registrable domains; `WebKitCookieJars.domain(_:mayBeIn:)`),
   /// as `allCookies` has them: a superset of those sites' cookies, for a caller that filters them exactly. An engine
   /// that converts its cookies on read converts only these.
@@ -2006,6 +2009,16 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// `WKHTTPCookieStoreObserver`). A report can come late or not at all (macOS 26 makes none for a page's response
   /// cookie), so it only ever says a read may be out of date, never that one isn't.
   func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void)
+  /// `allCookies` tells this profile's partitioned cookies (Chromium patch 0119, profiles on disk): each has its
+  /// `partitionKey`, "" for an opaque one. False: a partitioned cookie may come without it, as a plain one.
+  func knowsCookiePartitions(profile: ProfileKind) -> Bool
+  /// Calls `changed` with the sites whose cookies changed in `profile`, at most every 250 ms (Chromium patch 0119): the
+  /// listed `sites` (registrable domains) a changed cookie's domain is or is under; nil `sites`: every change, named by
+  /// its cookie's registrable domain. Never for a partitioned cookie or an overwrite that changes nothing, and never a
+  /// cookie's name or value. A second call replaces the first. False when the engine can't (no patch, a private profile).
+  @discardableResult
+  func watchCookieChanges(profile: ProfileKind, sites: Set<String>?, _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool
+  func unwatchCookieChanges(profile: ProfileKind)
   /// Lists stored website data on demand, including sites with no open page.
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Starts readying a profile's cookie store for a read or write soon (WebKit's, which can read as empty until it
@@ -2132,7 +2145,22 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool
 }
 
+/// Which sites' cookies changed (`BrowserEngine.watchCookieChanges`).
+public struct CookieChangeNotice: Sendable, Equatable {
+  public var sites: Set<String>
+  /// The engine stopped hearing for a while (its network service restarted): changes then weren't seen, whatever `sites`.
+  public var missed: Bool
+  public init(sites: Set<String>, missed: Bool = false) {
+    self.sites = sites
+    self.missed = missed
+  }
+}
+
 public extension BrowserEngine {
+  func knowsCookiePartitions(profile: ProfileKind) -> Bool { false }
+  @discardableResult
+  func watchCookieChanges(profile: ProfileKind, sites: Set<String>?, _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool { false }
+  func unwatchCookieChanges(profile: ProfileKind) {}
   /// Dew keeps its own passkeys (Chromium patch 0067 with 0029): `setPasskeyStore` answers sites' WebAuthn.
   /// Chromium's engine answers it, under an account's scope and beside WebKit (`underlying`).
   var supportsPasskeyStore: Bool { (underlying as? any PasskeyStoreEngine)?.passkeyStoreAvailable ?? false }

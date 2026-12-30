@@ -1,0 +1,448 @@
+diff --git a/cef/BUILD.gn b/cef/BUILD.gn
+--- a/cef/BUILD.gn
++++ b/cef/BUILD.gn
+@@ -609,6 +609,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_context_menu_handler.cc",
+     "libcef/browser/chrome/chrome_context_menu_handler.h",
+     "libcef/browser/chrome/dew_third_party_cookies.cc",
++    "libcef/browser/chrome/dew_cookies.cc",
+     "libcef/browser/chrome/chrome_startup_browser_creator.cc",
+     "libcef/browser/chrome/chrome_startup_browser_creator.h",
+     "libcef/browser/chrome/chrome_web_contents_view_delegate_cef.h",
+diff --git a/cef/libcef/browser/chrome/dew_cookies.cc b/cef/libcef/browser/chrome/dew_cookies.cc
+new file mode 100644
+--- /dev/null
++++ b/cef/libcef/browser/chrome/dew_cookies.cc
+@@ -0,0 +1,432 @@
++// Dew (patch 0119, cookies with their partition, and a change notice).
++//
++// CefCookieManager::VisitAllCookies reports partitioned (CHIPS) and
++// nonce-keyed cookies as if they were plain ones: CefCookie has no partition
++// field, and net_service::MakeCefCookie copies none. These exports let the app:
++//  - read every cookie of a profile with its partition: the same list CEF's
++//    visitor and DevTools' Network.getAllCookies read (the profile's
++//    browser-process CookieManager, GetAllCookies), with the partition's
++//    top-level site, its cross-site ancestor bit, and whether it is opaque (a
++//    nonce or an opaque site: never serialisable, never on disk), as DevTools'
++//    BuildCookie tells them;
++//  - hear which sites' cookies changed, through a global change listener on
++//    the same CookieManager (as content's CookieStoreManager adds one): only
++//    the site, never a cookie's name or value, coalesced, without partitioned
++//    cookies or overwrites that change nothing, and again after the network
++//    service restarts (with `missed` set: changes in between were not seen).
++// Exports, not a CEF API change (a new API changes CEF's API hash). All of
++// them run on the UI thread only and refuse elsewhere. Regular profiles only.
++
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "content/public/browser/storage_partition.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
++#include "net/cookies/canonical_cookie.h"
++#include "net/cookies/cookie_change_dispatcher.h"
++#include "net/cookies/cookie_constants.h"
++#include "net/cookies/cookie_partition_key.h"
++#include "services/network/public/mojom/cookie_manager.mojom.h"
++
++extern "C" {
++
++// One cookie. The strings live until `DewCookiesDone` returns.
++struct DewCookieV1 {
++  const char* name;
++  const char* value;
++  const char* domain;
++  const char* path;
++  int secure;
++  int httponly;
++  // cef_cookie_same_site_t: 0 unspecified, 1 none, 2 lax, 3 strict.
++  int same_site;
++  // cef_cookie_priority_t: -1 low, 0 medium, 1 high.
++  int priority;
++  // Seconds since 1970; 0 when unknown.
++  double creation;
++  double last_access;
++  int has_expires;
++  double expires;
++  // Partitioned (CHIPS, or a nonce-keyed cookie).
++  int partitioned;
++  // The partition's top-level site ("https://example.com"); empty when the
++  // cookie isn't partitioned or its partition is opaque.
++  const char* partition_site;
++  int cross_site_ancestor;
++  // Partitioned with a nonce or an opaque site: it can't be serialised, so it
++  // never goes to disk and DevTools doesn't report its key.
++  int opaque;
++};
++
++}  // extern "C"
++
++namespace {
++
++using DewCookiesDone = void (*)(void* context,
++                                bool ok,
++                                const DewCookieV1* cookies,
++                                size_t count);
++using DewCookiesChanged = void (*)(void* context,
++                                   const char* const* sites,
++                                   size_t count,
++                                   bool missed);
++
++// How long changes gather before the app hears of them.
++constexpr base::TimeDelta kChangeWindow = base::Milliseconds(250);
++// After the listener's pipe closes (the network service restarted, or the
++// profile is going): listen again every 200 ms for 10 s, then every 5 s until
++// it works or the watch ends, so the missed notice always comes once it does.
++constexpr base::TimeDelta kRelistenDelay = base::Milliseconds(200);
++constexpr base::TimeDelta kRelistenSlowDelay = base::Seconds(5);
++constexpr int kRelistenFastTries = 50;
++
++// The loaded regular profile at |profile_path| (CefRequestContext's cache
++// path), on the UI thread only.
++Profile* DewCookiesProfile(const std::string& profile_path) {
++  if (!CEF_CURRENTLY_ON_UIT() || !g_browser_process || profile_path.empty()) {
++    return nullptr;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  Profile* profile =
++      manager ? manager->GetProfileByPath(base::FilePath(profile_path))
++              : nullptr;
++  return profile && profile->IsRegularProfile() && !profile->ShutdownStarted()
++             ? profile
++             : nullptr;
++}
++
++network::mojom::CookieManager* DewCookieManager(const std::string& path) {
++  Profile* profile = DewCookiesProfile(path);
++  return profile ? profile->GetDefaultStoragePartition()
++                       ->GetCookieManagerForBrowserProcess()
++                 : nullptr;
++}
++
++int DewSameSite(net::CookieSameSite value) {
++  switch (value) {
++    case net::CookieSameSite::NO_RESTRICTION:
++      return 1;
++    case net::CookieSameSite::LAX_MODE:
++      return 2;
++    case net::CookieSameSite::STRICT_MODE:
++      return 3;
++    case net::CookieSameSite::UNSPECIFIED:
++      return 0;
++  }
++  return 0;
++}
++
++int DewPriority(net::CookiePriority value) {
++  switch (value) {
++    case net::COOKIE_PRIORITY_LOW:
++      return -1;
++    case net::COOKIE_PRIORITY_HIGH:
++      return 1;
++    case net::COOKIE_PRIORITY_MEDIUM:
++      return 0;
++  }
++  return 0;
++}
++
++double DewSeconds(base::Time time) {
++  return time.is_null() ? 0 : time.InSecondsFSinceUnixEpoch();
++}
++
++void DewGotCookies(void* context,
++                   DewCookiesDone done,
++                   const net::CookieList& cookies) {
++  struct Strings {
++    std::string name, value, domain, path, site;
++  };
++  std::vector<Strings> strings(cookies.size());
++  std::vector<DewCookieV1> out(cookies.size());
++  for (size_t i = 0; i < cookies.size(); ++i) {
++    const net::CanonicalCookie& cc = cookies[i];
++    Strings& s = strings[i];
++    s.name = cc.Name();
++    s.value = cc.Value();
++    s.domain = cc.Domain();
++    s.path = cc.Path();
++    DewCookieV1& c = out[i];
++    c.secure = cc.SecureAttribute();
++    c.httponly = cc.IsHttpOnly();
++    c.same_site = DewSameSite(cc.SameSite());
++    c.priority = DewPriority(cc.Priority());
++    c.creation = DewSeconds(cc.CreationDate());
++    c.last_access = DewSeconds(cc.LastAccessDate());
++    c.has_expires = cc.IsPersistent();
++    c.expires = c.has_expires ? DewSeconds(cc.ExpiryDate()) : 0;
++    // As DevTools' BuildCookie (network_handler.cc): a key that serialises
++    // gives its top-level site and ancestor bit; one that doesn't (a nonce,
++    // or an opaque site) is opaque. DevTools reports a nonce key on a site
++    // that isn't opaque as no key at all; here it is opaque.
++    const std::optional<net::CookiePartitionKey>& key = cc.PartitionKey();
++    c.partitioned = key.has_value();
++    if (key) {
++      auto serialized = net::CookiePartitionKey::Serialize(key);
++      if (key->IsSerializeable() && serialized.has_value()) {
++        s.site = serialized->TopLevelSite();
++        c.cross_site_ancestor = serialized->has_cross_site_ancestor();
++      } else {
++        c.opaque = 1;
++      }
++    }
++  }
++  for (size_t i = 0; i < cookies.size(); ++i) {
++    out[i].name = strings[i].name.c_str();
++    out[i].value = strings[i].value.c_str();
++    out[i].domain = strings[i].domain.c_str();
++    out[i].path = strings[i].path.c_str();
++    out[i].partition_site = strings[i].site.c_str();
++  }
++  done(context, true, out.data(), out.size());
++}
++
++// The network service went before it answered.
++void DewCookiesDropped(void* context, DewCookiesDone done) {
++  done(context, false, nullptr, 0);
++}
++
++// One profile's change listener.
++class DewCookieWatcher : public network::mojom::CookieChangeListener {
++ public:
++  explicit DewCookieWatcher(std::string path) : path_(std::move(path)) {}
++
++  void Configure(std::optional<std::set<std::string>> sites,
++                 void* context,
++                 DewCookiesChanged changed) {
++    sites_ = std::move(sites);
++    context_ = context;
++    changed_ = changed;
++  }
++
++  bool Listen() {
++    network::mojom::CookieManager* manager = DewCookieManager(path_);
++    if (!manager) {
++      return false;
++    }
++    receiver_.reset();
++    manager->AddGlobalChangeListener(receiver_.BindNewPipeAndPassRemote());
++    receiver_.set_disconnect_handler(base::BindOnce(
++        &DewCookieWatcher::Disconnected, base::Unretained(this)));
++    return true;
++  }
++
++  // A later watch of the same profile: listens again at once when the pipe is
++  // closed, and sends the missed notice. False when it still can't (it goes
++  // on trying meanwhile).
++  bool EnsureListening() {
++    if (receiver_.is_bound()) {
++      return true;
++    }
++    if (!Listen()) {
++      return false;
++    }
++    relisten_.Stop();
++    Arm();
++    return true;
++  }
++
++  // network::mojom::CookieChangeListener:
++  void OnCookieChange(const net::CookieChangeInfo& change) override {
++    switch (change.cause) {
++      // An overwrite reports the old cookie as OVERWRITE and the new one as
++      // inserted: the new one stands for both.
++      case net::CookieChangeCause::OVERWRITE:
++      case net::CookieChangeCause::INSERTED_NO_CHANGE_OVERWRITE:
++        return;
++      default:
++        break;
++    }
++    // A partitioned cookie never leaves Chromium.
++    if (change.cookie.IsPartitioned()) {
++      return;
++    }
++    std::string host = base::ToLowerASCII(change.cookie.Domain());
++    while (!host.empty() && host.front() == '.') {
++      host.erase(0, 1);
++    }
++    if (host.empty()) {
++      return;
++    }
++    if (!sites_) {
++      std::string site = net::registry_controlled_domains::GetDomainAndRegistry(
++          host,
++          net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
++      Mark(site.empty() ? host : site);
++      return;
++    }
++    for (const std::string& site : *sites_) {
++      if (host == site || base::EndsWith(host, "." + site)) {
++        Mark(site);
++        return;
++      }
++    }
++  }
++
++ private:
++  void Mark(const std::string& site) {
++    dirty_.insert(site);
++    Arm();
++  }
++
++  void Arm() {
++    if (!flush_.IsRunning()) {
++      flush_.Start(FROM_HERE, kChangeWindow,
++                   base::BindOnce(&DewCookieWatcher::Flush,
++                                  base::Unretained(this)));
++    }
++  }
++
++  void Flush() {
++    if (!changed_ || (dirty_.empty() && !missed_)) {
++      return;
++    }
++    std::vector<std::string> sites(dirty_.begin(), dirty_.end());
++    std::vector<const char*> names;
++    names.reserve(sites.size());
++    for (const std::string& site : sites) {
++      names.push_back(site.c_str());
++    }
++    const bool missed = missed_;
++    dirty_.clear();
++    missed_ = false;
++    changed_(context_, names.data(), names.size(), missed);
++  }
++
++  void Disconnected() {
++    receiver_.reset();
++    missed_ = true;
++    tries_ = 0;
++    relisten_.Start(FROM_HERE, kRelistenDelay,
++                    base::BindOnce(&DewCookieWatcher::Relisten,
++                                   base::Unretained(this)));
++  }
++
++  void Relisten() {
++    if (Listen()) {
++      Arm();
++      return;
++    }
++    ++tries_;
++    relisten_.Start(
++        FROM_HERE,
++        tries_ < kRelistenFastTries ? kRelistenDelay : kRelistenSlowDelay,
++        base::BindOnce(&DewCookieWatcher::Relisten, base::Unretained(this)));
++  }
++
++  const std::string path_;
++  std::optional<std::set<std::string>> sites_;
++  void* context_ = nullptr;
++  DewCookiesChanged changed_ = nullptr;
++  std::set<std::string> dirty_;
++  bool missed_ = false;
++  int tries_ = 0;
++  mojo::Receiver<network::mojom::CookieChangeListener> receiver_{this};
++  base::OneShotTimer flush_;
++  base::OneShotTimer relisten_;
++};
++
++std::map<std::string, std::unique_ptr<DewCookieWatcher>>& DewCookieWatchers() {
++  static base::NoDestructor<
++      std::map<std::string, std::unique_ptr<DewCookieWatcher>>>
++      watchers;
++  return *watchers;
++}
++
++}  // namespace
++
++// Every cookie of the regular profile at |profile_path|, with its partition.
++// `done` runs once on the UI thread, later: ok false when the network service
++// went before it answered. False (and `done` never runs) off the UI thread or
++// for a profile that isn't loaded.
++extern "C" __attribute__((visibility("default"))) bool dew_cookies_v1(
++    const char* profile_path,
++    void* context,
++    DewCookiesDone done) {
++  if (!profile_path || !done) {
++    return false;
++  }
++  network::mojom::CookieManager* manager = DewCookieManager(profile_path);
++  if (!manager) {
++    return false;
++  }
++  manager->GetAllCookies(mojo::WrapCallbackWithDropHandler(
++      base::BindOnce(&DewGotCookies, context, done),
++      base::BindOnce(&DewCookiesDropped, context, done)));
++  return true;
++}
++
++// Tells `changed` on the UI thread which sites' cookies changed in the regular
++// profile at |profile_path|, at most once per 250 ms. |sites| (registrable
++// domains, |count| of them): a change counts for the listed site that is its
++// cookie's domain or a parent of it, and names that site. |sites| null: every
++// change counts, named by its cookie's registrable domain (private registries
++// included), or its host when it has none. A second call for the same profile
++// changes what it watches and who hears, and listens again if it had stopped
++// (false if it still can't). `missed` (with or without sites): the network
++// service restarted, and changes until it came back weren't seen.
++extern "C" __attribute__((visibility("default"))) bool dew_cookies_watch_v1(
++    const char* profile_path,
++    const char* const* sites,
++    size_t count,
++    void* context,
++    DewCookiesChanged changed) {
++  if (!profile_path || !changed || (!sites && count > 0)) {
++    return false;
++  }
++  if (!DewCookiesProfile(profile_path)) {
++    return false;
++  }
++  std::optional<std::set<std::string>> watched;
++  if (sites) {
++    watched.emplace();
++    for (size_t i = 0; i < count; ++i) {
++      if (sites[i] && *sites[i]) {
++        watched->insert(base::ToLowerASCII(sites[i]));
++      }
++    }
++  }
++  auto& watchers = DewCookieWatchers();
++  auto it = watchers.find(profile_path);
++  if (it != watchers.end()) {
++    it->second->Configure(std::move(watched), context, changed);
++    return it->second->EnsureListening();
++  }
++  auto watcher = std::make_unique<DewCookieWatcher>(profile_path);
++  watcher->Configure(std::move(watched), context, changed);
++  if (!watcher->Listen()) {
++    return false;
++  }
++  watchers.emplace(profile_path, std::move(watcher));
++  return true;
++}
++
++// Stops `dew_cookies_watch_v1` for the profile at |profile_path|; nothing more
++// is told after it returns. False when it wasn't watched (or off the UI
++// thread).
++extern "C" __attribute__((visibility("default"))) bool dew_cookies_unwatch_v1(
++    const char* profile_path) {
++  if (!CEF_CURRENTLY_ON_UIT() || !profile_path) {
++    return false;
++  }
++  return DewCookieWatchers().erase(profile_path) > 0;
++}

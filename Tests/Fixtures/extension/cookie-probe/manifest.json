@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Dew Cookie Probe",
+  "version": "1.0",
+  "description": "Engine self-test (cookiepartitions): writes and removes a cookie through chrome.cookies, as an extension can.",
+  "permissions": ["cookies"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"]
+}

@@ -4010,6 +4010,27 @@ static NSString* const kWebStoreLabelScript =
 - (void)allCookiesForProfile:(DewProfileKind)kind
                    profileID:(NSString*)profileID
                   completion:(void (^)(NSArray<DewCookie*>*))completion {
+  [self readCookiesForProfile:kind
+                    profileID:profileID
+                   completion:^(NSArray<DewCookie*>* cookies) {
+                     completion(cookies ?: @[]);
+                   }];
+}
+
+- (void)readCookiesForProfile:(DewProfileKind)kind
+                    profileID:(NSString*)profileID
+                   completion:(void (^)(NSArray<DewCookie*>* _Nullable))completion {
+  // With patch 0119, a profile on disk's cookies come with their partitions or not at all: never CEF's visitor's, which
+  // gives partitioned cookies as plain ones while `knowsCookiePartitions` says the partitions are known.
+  if (dew::ReadCookiesWithPartitions(self, kind, profileID, completion)) {
+    return;
+  }
+  [self visitAllCookiesForProfile:kind profileID:profileID completion:completion];
+}
+
+- (void)visitAllCookiesForProfile:(DewProfileKind)kind
+                        profileID:(NSString*)profileID
+                       completion:(void (^)(NSArray<DewCookie*>*))completion {
   CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
   CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   class Visitor : public CefCookieVisitor {

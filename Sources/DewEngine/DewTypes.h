@@ -475,6 +475,9 @@ NS_SWIFT_UI_ACTOR
 /// Import only: URL the cookie is set against (its scheme becomes Chromium's source scheme). nil = https for Secure
 /// cookies, http otherwise, on the cookie's host and path.
 @property(nonatomic, copy, nullable) NSURL* sourceURL;
+/// Read only (Chromium patch 0119): the partition's top-level site ("https://example.com") of a partitioned cookie, "" for
+/// an opaque partition (a nonce, or an opaque site). nil: unpartitioned, or unknown (CEF's own visitor can't tell).
+@property(nonatomic, copy, nullable) NSString* partitionKey;
 @end
 
 NS_SWIFT_UI_ACTOR

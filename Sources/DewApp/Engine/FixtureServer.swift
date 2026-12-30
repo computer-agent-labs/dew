@@ -153,6 +153,17 @@ final class FixtureServer: @unchecked Sendable {
       }
     case "/echo":
       send(200, "OK", Data(head.utf8), "text/plain")
+    case "/setcookie":
+      // Each `c` is one Set-Cookie header, as given (the cookie self-tests).
+      let cookies = (comps?.queryItems ?? []).filter { $0.name == "c" }.compactMap(\.value)
+      var response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\nCache-Control: no-store\r\n"
+      for c in cookies { response += "Set-Cookie: \(c)\r\n" }
+      conn.send(content: Data((response + "\r\nok").utf8), completion: .contentProcessed { _ in conn.cancel() })
+    case "/embed":
+      // A page with one frame at `src`, `credentialless` when asked (the cookie self-tests).
+      let src = (query["src"] ?? "about:blank").replacingOccurrences(of: "\"", with: "&quot;")
+      let attribute = query["credentialless"] == "1" ? " credentialless" : ""
+      send(200, "OK", Data("<title>embed</title><iframe id=f src=\"\(src)\"\(attribute)></iframe>".utf8), "text/html")
     default:
       var rel = path.removingPercentEncoding ?? path
       if rel.hasSuffix("/") { rel += "index.html" }

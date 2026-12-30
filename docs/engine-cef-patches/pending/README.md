@@ -44,6 +44,17 @@ copy, and builds no official engine for the whole pending set, new patches inclu
   `dew_display_capture_reports_tabs_v1`; without it the app refuses these captures, as it did before, because the page's
   row could neither show nor stop one.
 
+- `0119-dew-cookies-with-partitions.patch` (one new file of the browser process): a profile's cookies with each one's
+  partition, and which sites' cookies changed. CEF's cookie visitor drops the partition key, so a partitioned (CHIPS)
+  cookie reads as a plain one. `dew_cookies_v1` reads every cookie of a profile on disk from its network service, with
+  its partition's top-level site and cross-site ancestor bit, or `opaque` when the key doesn't serialize (an opaque top
+  site or a nonce, such as a `credentialless` frame's). `dew_cookies_watch_v1` names the sites whose cookies changed,
+  coalesced over 250 ms: the listed sites a changed cookie's domain is or is under, or with no list each change's
+  registrable domain. It never passes a cookie's name or value, and leaves out partitioned cookies and overwrites that
+  change nothing. When the network service restarts it listens again and says once that changes were missed.
+  `dew_cookies_unwatch_v1` stops it. Regular profiles only. Without the exports Dew reads cookies with CEF's visitor and
+  watches nothing. Engine self-test: `cookiepartitions`.
+
 On 2026-12-29: 0118 (Dew's own Picture in Picture takes a video the page blocks, `dew_float_video_v1`,
 `dew_allow_video_float_v1`) moved to the top level, with the official 158 engine that holds it
 (`4C4C4449-5555-3144-A187-F894169B55A4`, and `4C4C4473-5555-3144-A151-D91802F82F91` for Intel); its story is in

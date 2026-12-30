@@ -193,12 +193,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
-  func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+  func allCookies(profile: ProfileKind) async -> [CookieRecord] { await readCookies(profile: profile) ?? [] }
+
+  func readCookies(profile: ProfileKind) async -> [CookieRecord]? {
     let (kind, id) = Self.coreProfile(profile)
-    let list = await withCheckedContinuation { (c: CheckedContinuation<[DewCookie], Never>) in
-      core.allCookies(forProfile: kind, profileID: id) { c.resume(returning: $0) }
+    let list = await withCheckedContinuation { (c: CheckedContinuation<[DewCookie]?, Never>) in
+      core.readCookies(profile: kind, profileID: id) { c.resume(returning: $0) }
     }
-    return list.map(Self.cookieRecord)
+    return list?.map(Self.cookieRecord)
   }
 
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
@@ -282,7 +284,24 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     let priority: CookieRecord.Priority = c.priority == .low ? .low : c.priority == .high ? .high : .medium
     return CookieRecord(domain: c.domain, name: c.name, path: c.path, value: c.value, isSecure: c.secure, isHTTPOnly: c.httpOnly,
                         sameSite: sameSite, expiresDate: c.expires, creationDate: c.creation, lastAccessDate: c.lastAccess,
-                        priority: priority)
+                        partitionKey: c.partitionKey, priority: priority)
+  }
+
+  func knowsCookiePartitions(profile: ProfileKind) -> Bool {
+    let (kind, id) = Self.coreProfile(profile)
+    return core.knowsCookiePartitions(profile: kind, profileID: id)
+  }
+
+  func watchCookieChanges(profile: ProfileKind, sites: Set<String>?, _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool {
+    let (kind, id) = Self.coreProfile(profile)
+    return core.watchCookieChanges(profile: kind, profileID: id, sites: sites.map { $0.sorted() }) { names, missed in
+      MainActor.assumeIsolated { changed(CookieChangeNotice(sites: Set(names), missed: missed)) }
+    }
+  }
+
+  func unwatchCookieChanges(profile: ProfileKind) {
+    let (kind, id) = Self.coreProfile(profile)
+    core.unwatchCookieChanges(profile: kind, profileID: id)
   }
 
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {

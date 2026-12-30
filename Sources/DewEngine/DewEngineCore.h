@@ -343,11 +343,18 @@ NS_SWIFT_UI_ACTOR
               profile:(DewProfileKind)kind
             profileID:(nullable NSString*)profileID
            completion:(void (^)(NSInteger stored))completion NS_SWIFT_NAME(importCookies(_:profile:profileID:completion:));
-/// Every cookie of a profile (CefCookieManager::VisitAllCookies; expired ones are not reported). Partitioned (CHIPS)
-/// cookies are included without their partition key: CefCookie has no such field.
+/// Every cookie of a profile, expired ones not reported: `readCookiesForProfile`'s, none when that read fails.
 - (void)allCookiesForProfile:(DewProfileKind)kind
                    profileID:(nullable NSString*)profileID
                   completion:(void (^)(NSArray<DewCookie*>* cookies))completion;
+/// Every cookie of a profile, expired ones not reported. With Chromium patch 0119, a profile on disk's always come with
+/// each one's partition (`DewCookie.partitionKey`), or the read fails (nil): one still loading is waited for, and the read
+/// asked again after the network service went. Otherwise (CefCookieManager::VisitAllCookies, and always for a private
+/// page's profile) partitioned (CHIPS) cookies come without their partition key: CefCookie has no such field.
+- (void)readCookiesForProfile:(DewProfileKind)kind
+                    profileID:(nullable NSString*)profileID
+                   completion:(void (^)(NSArray<DewCookie*>* _Nullable cookies))completion
+    NS_SWIFT_NAME(readCookies(profile:profileID:completion:));
 /// The native inventory of stored website data, keyed by site. Nil if the engine or profile cannot list it.
 - (void)websiteDataForProfile:(DewProfileKind)kind
                     profileID:(nullable NSString*)profileID
@@ -725,6 +732,30 @@ NS_SWIFT_UI_ACTOR
                            profile:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
     NS_SWIFT_NAME(revokeStorageAccess(forSite:onSite:profile:profileID:));
+@end
+
+/// Chromium's cookies with their partition, and which sites' cookies changed (pending Chromium patch 0119). Profiles on
+/// disk only; without the patch's exports every answer is NO and nothing is watched.
+@interface DewEngineCore (CookiePartitions)
+/// How many reads with partitions waited for a profile still loading, or asked again after the network service went
+/// (self-tests).
+@property(class, readonly) NSInteger cookieReadsAskedAgain;
+/// `readCookiesForProfile` gives this profile's cookies with their partitions, or fails.
+- (BOOL)knowsCookiePartitionsForProfile:(DewProfileKind)kind
+                              profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(knowsCookiePartitions(profile:profileID:));
+/// Calls `handler` on the main thread with the sites whose cookies changed, at most every 250 ms: the listed `sites`
+/// (registrable domains) a changed cookie's domain is, or is under; nil `sites`: every change, named by its cookie's
+/// registrable domain. Never for a partitioned cookie or an overwrite that changes nothing. `missed`: the engine's network
+/// service restarted, and changes until it came back weren't seen. A second call replaces the first. NO when it can't.
+- (BOOL)watchCookieChangesForProfile:(DewProfileKind)kind
+                           profileID:(nullable NSString*)profileID
+                               sites:(nullable NSArray<NSString*>*)sites
+                             handler:(void (^)(NSArray<NSString*>* sites, BOOL missed))handler
+    NS_SWIFT_NAME(watchCookieChanges(profile:profileID:sites:handler:));
+- (void)unwatchCookieChangesForProfile:(DewProfileKind)kind
+                             profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(unwatchCookieChanges(profile:profileID:));
 @end
 
 /// One extension, Chromium's, for pages Dew shows in another engine (Chromium patch 0077). Each such page has a stand-in, a

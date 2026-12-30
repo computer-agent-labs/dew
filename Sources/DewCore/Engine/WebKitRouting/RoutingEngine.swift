@@ -162,6 +162,12 @@ public final class RoutingEngine: BrowserEngine {
   public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
     await primary.cookies(profile: profile, mayBeIn: sites)
   }
+  public func knowsCookiePartitions(profile: ProfileKind) -> Bool { primary.knowsCookiePartitions(profile: profile) }
+  @discardableResult
+  public func watchCookieChanges(profile: ProfileKind, sites: Set<String>?, _ changed: @escaping @MainActor (CookieChangeNotice) -> Void) -> Bool {
+    primary.watchCookieChanges(profile: profile, sites: sites, changed)
+  }
+  public func unwatchCookieChanges(profile: ProfileKind) { primary.unwatchCookieChanges(profile: profile) }
   public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     let generation = accountGeneration
     var inventory = await primary.websiteDataInventory(profile: profile)

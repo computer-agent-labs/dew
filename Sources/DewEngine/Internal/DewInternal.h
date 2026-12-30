@@ -170,6 +170,15 @@ void InstallExtensionPopupHandler();
 void* FrameworkImage();
 // Pending patch 0054 (DewThirdPartyCookies.mm): all its exports are there.
 bool ThirdPartyCookiesPerSiteSupported();
+// Pending patch 0119 (DewCookiePartitions.mm): all its exports are there.
+bool CookiePartitionsSupported();
+// A profile on disk's cookies with their partitions (patch 0119): `done` once on the main thread, nil when the read
+// failed. A profile still loading is waited for, and the read asked again after the network service went. False (and
+// `done` never runs) without the patch, or for a private profile or one with no context.
+bool ReadCookiesWithPartitions(DewEngineCore* engine,
+                               DewProfileKind kind,
+                               NSString* _Nullable profileID,
+                               void (^done)(NSArray<DewCookie*>* _Nullable));
 // Registers the refused-storage-access signal with patch 0054 (once; no-op without it). After CefInitialize.
 void InstallStorageAccessSignals();
 // Patch 0054's login pop-up rule for a pop-up opened by a click on a page at `openerURL` (no-op without the patch).

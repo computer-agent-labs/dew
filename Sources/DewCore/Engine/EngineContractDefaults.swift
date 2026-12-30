@@ -94,6 +94,7 @@ public extension BrowserEngine {
     await flushCookies(profile: profile)
     return .onDisk
   }
+  func readCookies(profile: ProfileKind) async -> [CookieRecord]? { await allCookies(profile: profile) }
   func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
     await allCookies(profile: profile).filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }
   }

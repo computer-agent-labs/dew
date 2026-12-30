@@ -38,7 +38,7 @@ final class SelfTestRunner {
   func fixture(_ path: String) -> URL { URL(string: path, relativeTo: fixtures)!.absoluteURL }
   func altFixture(_ path: String) -> URL { URL(string: path, relativeTo: altFixtures)!.absoluteURL }
 
-  static let suites: [String] = ["smoke", "core", "popups", "prompts", "fedcm", "media", "extensions", "extpermissions", "worlds", "nodew", "slowmotion", "chrometabs", "flicker", "cookies", "cookieimport",
+  static let suites: [String] = ["smoke", "core", "popups", "prompts", "fedcm", "media", "extensions", "extpermissions", "worlds", "nodew", "slowmotion", "chrometabs", "flicker", "cookies", "cookieimport", "cookiepartitions",
                                  "profiles"]
   /// Suites that need the network; run only when named explicitly.
   static let networkSuites: [String] = ["webstore", "importext", "drm", "videoflicker"]
@@ -215,6 +215,7 @@ final class SelfTestRunner {
     case "quit": await suiteQuit()
     case "cookies": await suiteCookies()
     case "cookieimport": await suiteCookieImport()
+    case "cookiepartitions": await suiteCookiePartitions()
     case "perf": await suitePerf()
     case "stress": await suiteStress()
     case "memory": await suiteMemory()
