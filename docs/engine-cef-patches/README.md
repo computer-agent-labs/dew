@@ -955,3 +955,19 @@ define or flag for any other file.
   They are hidden where the media session builds them, so the artwork isn't downloaded for this either, and a title or
   picture still waiting to be sent goes when another session takes over. Play and pause work as before, and so do
   ordinary windows. No export: the app does nothing differently. Release engines have it from `4C4C44D2` on.
+
+0118 joined the 158 release engine (2026-12-29): engine `4C4C4449-5555-3144-A187-F894169B55A4`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C4473-5555-3144-A151-D91802F82F91` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C44D2`
+and `4C4C443F`, built `--official` with all 90 patches applied in name order: `4C4C44D2`'s 89 unchanged, and 0118. It
+changes no feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0118-dew-floats-blocked-video.patch` (Blink, two classes, and one file of the browser process): Dew's own Picture in
+  Picture, asked for by the person or on leaving the page, takes a video the page blocks, with `disablePictureInPicture`
+  or with its permissions policy (`picture-in-picture=()`). Chromium refuses both in `requestPictureInPicture()` and
+  again once the window is open. The export `dew_float_video_v1` floats the video the renderer helper left in the
+  current V8 context, past those two refusals only: a video with nothing loaded or no picture, Picture in Picture off
+  and a document Picture in Picture window still refuse. The browser process ends a page that asks for the window
+  against its policy, so `dew_allow_video_float_v1` lets that one document ask once, right before. A player that marks
+  its floating video again doesn't close it. The page's own request is refused as in Chrome. Release engines have it
+  from `4C4C4449` on. E2E: `ui/auto picture in picture: a page that blocks it*`.

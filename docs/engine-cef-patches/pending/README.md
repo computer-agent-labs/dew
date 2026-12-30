@@ -20,17 +20,12 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
+Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
 
-- `0118-dew-floats-blocked-video.patch` (Blink, two classes, and one file of the browser process): Dew's own Picture in
-  Picture, asked for by the person or on leaving the page, takes a video the page blocks, with `disablePictureInPicture`
-  or with its permissions policy (`picture-in-picture=()`). Chromium refuses both in `requestPictureInPicture()` and
-  again once the window is open. The export `dew_float_video_v1` floats the video the renderer helper left in the
-  current V8 context, past those two refusals only: a video with nothing loaded or no picture, Picture in Picture off
-  and a document Picture in Picture window still refuse. The browser process ends a page that asks for the window
-  against its policy, so `dew_allow_video_float_v1` lets that one document ask once, right before. A player that marks
-  its floating video again doesn't close it. The page's own request is refused as in Chrome. Without the export Dew
-  leaves such videos out, as before. E2E: `ui/auto picture in picture: a page that blocks it*`.
+On 2026-12-29: 0118 (Dew's own Picture in Picture takes a video the page blocks, `dew_float_video_v1`,
+`dew_allow_video_float_v1`) moved to the top level, with the official 158 engine that holds it
+(`4C4C4449-5555-3144-A187-F894169B55A4`, and `4C4C4473-5555-3144-A151-D91802F82F91` for Intel); its story is in
+`../README.md`.
 
 On 2026-12-29: 0114 (a right click on a picture no longer connects to Google Lens) and 0115 (a private window's media
 shows no title or artwork in macOS's media controls) moved to the top level, with the official 158 engine that holds
