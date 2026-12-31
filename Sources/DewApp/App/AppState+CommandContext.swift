@@ -211,6 +211,14 @@ extension AppState: CommandContext {
     }
   }
 
+  /// The page an extension's click acts on: the active one. With a New Page's own search open it's that New Page: the
+  /// search's field is the window's, not a page's, and `activeTabID` would say Main's page over Side's New Page.
+  var pageExtensionsActOn: BrowserTab? {
+    if let env = commandSystem?.env, env.isEmbeddedNewPageSearch(env.modals.modal), case .lazySearch(let request)? = env.modals.modal,
+       let page = request.newPageID.flatMap(findTab) { return page }
+    return activeTabID.flatMap(findTab)
+  }
+
   var sidePageShown: Bool { rightPanel.isShowingOrOpening && rightPanel.sideViewType == .sideWebView }
 
   var isEditableFocused: Bool { focusedTab?.liveState.isEditableFocused ?? false }
@@ -280,12 +288,14 @@ extension AppState: CommandContext {
       return
     }
     let hadBrowser = runtime.browser(for: tab) != nil
+    // (A tab behind a New Page isn't shown yet: its first address shows it, as a new page's browser.)
+    let showsBrowser = !hadBrowser || tab.isNewPage
     if !hadBrowser, let allowHTTPSUpgrade = commandBarPreloadUpgrade {
       runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
     }
     let isDisplayed = displayedPrimaryTab === tab || displayedSecondaryTab === tab
     runtime.navigate(tab, to: url, startsHidden: isDisplayed ? false : nil)
-    if !hadBrowser, displayedPrimaryTab === tab, runtime.browser(for: tab) != nil,
+    if showsBrowser, displayedPrimaryTab === tab, runtime.browser(for: tab) != nil,
        !requiresSignIn, onboarding == nil, presentationHold == nil {
       attachPrimaryBrowserImmediately?(tab)
       runtime.activate(tab)
@@ -415,6 +425,7 @@ extension AppState: CommandContext {
   }
 
   func keepsEmptyPage(_ tabID: UUID) -> Bool { findTab(tabID)?.staysEmpty == true }
+  func holdsExtensionsTab(_ tabID: UUID) -> Bool { findTab(tabID)?.liveState.keptForExtension == true }
 
   func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?) {
     guard let tab = findTab(tabID) else { return }

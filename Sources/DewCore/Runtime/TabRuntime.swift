@@ -48,6 +48,9 @@ public protocol TabRuntimeHost: AnyObject {
   /// showing it comes forward, out of the Dock if it was minimized, and Dew with it, on its desktop
   /// (`TabRuntime.activationRequested`).
   func bringPageForward(_ tab: BrowserTab)
+  /// An extension opened `tab`, a New Page, in front, or sent the page it showed there (`TabRuntime.becomeNewPage`): its
+  /// search opens if it's what the person is on, as other browsers put the caret in the address bar.
+  func extensionShowedNewPage(_ tab: BrowserTab)
   /// The page in the mini-window in focus, if any (the key one; behind another app, the one that was key last): an
   /// extension's popup window then shows over it (`TabRuntime.unparented`).
   func pageInFocusedMiniWindow() -> BrowserTab?
@@ -127,6 +130,7 @@ public extension TabRuntimeHost {
   func bringMiniWindowForward(of tab: BrowserTab) {}
   func refreshWindow(showing tab: BrowserTab) {}
   func bringPageForward(_ tab: BrowserTab) {}
+  func extensionShowedNewPage(_ tab: BrowserTab) {}
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func pageInFocusedWindow() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)?) -> Bool { false }
@@ -1946,12 +1950,13 @@ public final class TabRuntime {
       return
     }
     crashReloads[tab.id] = nil
-    let wasBlank = tab.isFreshNewPage
-    if let browser = browsers[tab.id], lastDocumentHosts[registeredID(of: browser)] == nil {
+    let wasBlank = tab.isFreshNewPage, wasNewPage = tab.isNewPage
+    if !wasNewPage, let browser = browsers[tab.id], lastDocumentHosts[registeredID(of: browser)] == nil {
       let previousURL = browser.state.documentURL ?? browser.state.url ?? tab.url
       lastDocumentHosts[registeredID(of: browser)] = PagePreference.normalizedHost(previousURL?.host())
     }
     tab.url = url
+    tab.liveState.keptForExtension = false
     offerKeptName(to: tab, at: url)
     tab.liveState.lastErrorCleared()
     // A New Page shown during a ⌥[ walk leaves the walk as it is while it's blank (`BrowserActions.setPrimary`): its
@@ -1964,7 +1969,8 @@ public final class TabRuntime {
     pendingSiteZoomTabs.remove(tab.id)
     pendingSiteZoomDocuments.remove(tab.id)
     pendingSiteZoomDocumentHosts.removeValue(forKey: tab.id)
-    if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
+    guard let b = browsers[tab.id] else { ensureBrowser(for: tab, startsHidden: hidden); return }
+    if wasNewPage { loadFromNewPage(url, in: tab, b, hidden: hidden) } else { b.load(url) }
   }
 
   public func goBack(_ tab: BrowserTab) {
@@ -3840,7 +3846,9 @@ public final class TabRuntime {
   /// (muted, stopped, no longer the tab's) until the new one's first document draws (`finishEngineSwitch`), so the switch
   /// shows no blank frame. Back returns to the page it left (`crossEngineBack`; `recordsBack` false: this switch is that
   /// Back).
-  public func switchEngine(_ tab: BrowserTab, to pageEngine: PageEngine, url: URL, recordsBack: Bool = true) {
+  /// `load`: what the new page does instead of loading `url` (`openNewTab(in:)`).
+  public func switchEngine(_ tab: BrowserTab, to pageEngine: PageEngine, url: URL, recordsBack: Bool = true,
+                           load: (@MainActor (any BrowserHandle) -> Void)? = nil) {
     guard let old = browsers[tab.id] else { return }
     guard old.pageEngine != pageEngine else { old.load(url); return }
     // A switch still showing the page before: that page's keyboard goes to this switch's new page, and that page stays
@@ -3862,7 +3870,9 @@ public final class TabRuntime {
     // Made as a spare is, it's a page in use from the start: not muted as a spare's preload is (as a spare taken).
     if pageEngine == .chromium { handle.setSpeculativePreload(false) }
     takeOver(tab, from: old, with: handle, shown: shown, focusCarried: focusCarried, focusWindow: focusWindow, url: url)
-    if pageEngine == .webkit {
+    if let load {
+      load(handle)
+    } else if pageEngine == .webkit {
       let tabID = tab.id
       webKitRouting.willLoad(handle, in: tab, url: url, source: old, sourceDone: { [weak self, weak old] in
         guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
@@ -3870,17 +3880,21 @@ public final class TabRuntime {
       })
     } else {
       // Back in Chromium: what the WebKit page changed of the site's cookies comes back first (read through `old`).
-      let userAgent = userAgent(for: url, isPrivate: isPrivate(tab))
       webKitRouting.willLoad(handle, in: tab, url: url, source: old, load: { [weak self, weak handle, weak tab] in
         guard let self, let handle, let tab else { return }
-        guard let userAgent else { handle.load(url); return }
-        self.setAppliedUserAgent(userAgent, of: handle)
-        // Only while it's still the tab's page (a switch undone meanwhile closed it).
-        self.applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
-          guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
-          handle.load(url)
-        }
+        self.loadFirst(url, in: handle, of: tab)
       })
+    }
+  }
+
+  /// `url` in `handle`, `tab`'s page with nothing loaded in it yet: its site's "User agent" is set before the request.
+  private func loadFirst(_ url: URL, in handle: any BrowserHandle, of tab: BrowserTab) {
+    guard let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) else { handle.load(url); return }
+    setAppliedUserAgent(userAgent, of: handle)
+    // Only while it's still the tab's page (a switch undone meanwhile closed it).
+    applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
+      guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
+      handle.load(url)
     }
   }
 
@@ -4192,7 +4206,7 @@ public final class TabRuntime {
   }
   private var prePaintHolds: [UUID: PrePaintHold] = [:]
   private var prePaintTokens = 0
-  /// Ends a pre-paint hold at its cap (tests set a `ManualScheduler`).
+  /// Ends a pre-paint hold at its cap, and an extension's new tab's (tests set a `ManualScheduler`).
   var prePaintScheduler: any ShellScheduler = ClockScheduler()
   /// The longest the pre-paint cover stays from the first document's commit: a page that draws nothing by then (its stylesheet
   /// or a script slower than that, or hidden) shows anyway.
@@ -4395,6 +4409,159 @@ public final class TabRuntime {
     browsers[tab.id]?.mediaControl(action)
   }
 
+  // MARK: Tabs behind New Pages
+
+  /// The New Page `tab` gets a blank Chromium tab behind it, for the extension the person used on it: the search's spare,
+  /// else a new one. It has no document, so the first address loads in it as in a new page. Made only then: a New Page has
+  /// none otherwise. Always Chromium's: extensions run there.
+  @discardableResult
+  public func openTab(behindNewPage tab: BrowserTab) -> (any BrowserHandle)? {
+    guard tab.isNewPage, !tab.liveState.pendingDeletion, let workspace = tab.workspace, library.contains(workspace),
+          !workspace.browsingBlocked(forPage: tab.id) else { return nil }
+    tab.liveState.keptForExtension = true
+    if let b = browsers[tab.id] {
+      if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
+      return b
+    }
+    if sentWorkerUserAgents == nil || engine.decidesSiteUserAgents { syncWorkerUserAgents() }
+    let profile = expectedProfile(for: tab)
+    let spare = profile.isIncognito ? nil
+      : takeSpareBrowser(for: tab.id, matching: profile, engine: .chromium, targetURL: BrowserTab.newPageURL)
+    let handle = spare?.handle ?? engine.createBrowser(BrowserConfig(
+      initialURL: nil, profile: profile, startsHidden: true, engine: .chromium, deferCreationUntilLoad: false,
+      initialSize: preferredBrowserSize?(tab) ?? .zero, emptySpare: true))
+    savedSiteSettings.profileWillLoad(handle.profile)
+    if handle.profile.isIncognito {
+      for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: nil, to: handle.profile) }
+    }
+    // Made as a spare is, it's a page in use: not muted as a spare's preload is.
+    let wantedMuted = tab.liveState.isMuted
+    handle.setSpeculativePreload(false)
+    handle.setAudioMuted(wantedMuted)
+    attach(handle, to: tab, applyLoading: false)
+    if tab.liveState.isMuted != wantedMuted { tab.liveState.isMuted = wantedMuted }
+    if visibleTabIDs.contains(tab.id) { handle.setVisible(true) }
+    handle.setNotificationsMuted(WebNotificationFilter.isMuted(preferences.notificationSetting, inCurrentWorkspace: true))
+    log.info("a New Page got a tab for an extension (\(spare == nil ? "made" : "the search's spare", privacy: .public))")
+    return handle
+  }
+
+  /// The New Page's address, typed or picked: it loads in the tab behind it. A site that opens in WebKit can't: it gets a
+  /// page of its own as from any New Page, or, with a page to go back to in the tab, an engine switch's.
+  private func loadFromNewPage(_ url: URL, in tab: BrowserTab, _ handle: any BrowserHandle, hidden: Bool) {
+    if webKitRouting.wouldRouteToWebKit(url: url, profile: handle.profile) {
+      if canGoBack(tab) { return switchEngine(tab, to: .webkit, url: url) }
+      unload(tab)
+      ensureBrowser(for: tab, startsHidden: hidden)
+      return
+    }
+    tab.liveState.loadState = .loading(0)
+    if !hidden {
+      onBrowserBeforeLoad?(tab, handle)
+      handle.setVisible(true)
+    }
+    webKitRouting.willLoad(handle, in: tab, url: url, load: { [weak self, weak handle, weak tab] in
+      guard let self, let handle, let tab else { return }
+      self.loadFirst(url, in: handle, of: tab)
+    })
+  }
+
+  /// An extension sent `tab`, a WebKit page, to a New Tab page (`tabs.update`; a Chromium page's engine opens the blank
+  /// document itself): a Chromium tab takes its place there, New Page over it, and Back returns to the page it left.
+  public func openNewTab(in tab: BrowserTab) {
+    guard browsers[tab.id] != nil, Self.showsNewTabAsNewPage(tab) else { return }
+    switchEngine(tab, to: .chromium, url: BrowserTab.newPageURL) { $0.openNewTabPage() }
+    // Dew draws the page: nothing to wait for behind the one it left.
+    finishEngineSwitch(of: tab)
+  }
+
+  /// Whether `tab`, at a New Tab page, shows Dew's New Page: a page of the sidebar's own. A pinned page, a favorite, a
+  /// mini-window's and an agent's keep the blank page.
+  public static func showsNewTabAsNewPage(_ tab: BrowserTab) -> Bool {
+    !tab.pinned && !tab.isFavorite && tab.liveState.miniWindowID == nil && tab.workspace?.isAgents == false
+      && (tab.isNewPage || !tab.isNativePage)
+  }
+
+  /// The engine's changes `apply` takes from a tab that is, or was, behind a New Page. Behind one, its address, title,
+  /// icon, load, colors and crash are the blank document's, not the page's. Gone somewhere (the extension sent it to an address,
+  /// Back), it's that page: everything of it.
+  private func newPageFields(_ state: BrowserState, of tab: BrowserTab, changed: BrowserState.Fields) -> BrowserState.Fields {
+    let hold = newTabHolds[tab.id]
+    if let timeIsUp = hold {
+      if state.showsNewTabPage, !timeIsUp || state.navigationPendingSince != nil { return changed }
+      newTabHolds[tab.id] = nil
+    }
+    if state.showsNewTabPage, !tab.isNewPage, hold != nil || changed.contains(.url), Self.showsNewTabAsNewPage(tab) { becomeNewPage(tab) }
+    guard tab.isNewPage else { return changed }
+    let address = state.url?.absoluteString ?? ""
+    // (An about:blank its extension asked for by name, once it's the document there, is that.)
+    let blankByName = address == "about:blank" && !state.showsNewTabPage && state.documentURL == state.url
+    guard blankByName || !address.isEmpty && address != "about:blank" else {
+      return changed.subtracting([.url, .title, .loading, .content, .favicon, .colors, .crash])
+    }
+    tab.liveState.keptForExtension = false
+    if blankByName { tab.url = state.url }
+    if tab.isPrimary || tab.isSecondary { actions.newPageGotItsAddress(tab) }
+    // (The blank document's title, until the page says its own.)
+    let titled = changed.contains(.title) || Self.sameRoute(state.titleURL, state.url)
+    return titled ? .all : BrowserState.Fields.all.subtracting(.title)
+  }
+
+  /// An extension's new tab stays the blank page it is for this long before it's a New Page, and while it's on its way
+  /// somewhere: many are sent to an address at once, and a New Page would only flash.
+  static let newTabHold: Duration = .milliseconds(100)
+  /// The tabs held so, and whether the time is up.
+  private var newTabHolds: [UUID: Bool] = [:]
+
+  private func holdNewTab(_ tab: BrowserTab) {
+    let id = tab.id
+    newTabHolds[id] = false
+    prePaintScheduler.schedule(after: Self.newTabHold) { [weak self, weak tab] in
+      guard let self, self.newTabHolds[id] != nil else { return }
+      guard let tab, let browser = self.browsers[id] else { self.newTabHolds[id] = nil; return }
+      self.newTabHolds[id] = true
+      self.apply(browser.state, to: tab, changed: .url)
+    }
+  }
+
+  /// `tab`'s page is at a New Tab page (an extension's new tab, or its `tabs.update`): Dew's New Page shows, with nothing
+  /// left of the page before in its row. Its browser stays, Back in it returning there.
+  private func becomeNewPage(_ tab: BrowserTab) {
+    let live = tab.liveState
+    tab.url = BrowserTab.newPageURL
+    tab.title = nil
+    tab.faviconURL = nil
+    if live.faviconImage != nil { live.faviconImage = nil }
+    faviconAccentImageID[tab.id] = nil
+    if live.faviconAccentColor != nil { live.faviconAccentColor = nil }
+    live.keptForExtension = true
+    live.goesWhenLeft = false
+    comebacks.unloaded(tab)
+    errorHolds[tab.id] = nil
+    if live.loadErrorHeld { live.loadErrorHeld = false }
+    errorRetry.forget(tab.id)
+    forgetTrouble(of: tab.id)
+    typedTabs.remove(tab.id)
+    pendingSiteZoomTabs.remove(tab.id)
+    pendingSiteZoomDocuments.remove(tab.id)
+    pendingSiteZoomDocumentHosts.removeValue(forKey: tab.id)
+    pendingHistoryTitle[tab.id] = nil
+    lastRecordedURL[tab.id] = nil
+    lastRealTitle[tab.id] = nil
+    lastDocumentLoaded[tab.id] = nil
+    keptNameURL[tab.id] = nil
+    keptNamePage[tab.id] = nil
+    cancelSlowPageCheck(for: tab.id)
+    live.loadState = .notLoaded
+    live.mainContentLoadedAt = nil
+    live.navigationPendingSince = nil
+    live.safetyTip = nil
+    live.startedFirstLoad = false
+    dropPrePaintHold(of: tab)
+    host?.pageQuestionsEnded(of: tab)
+    if tab.isPrimary || tab.isSecondary { host?.extensionShowedNewPage(tab) }
+  }
+
   // MARK: State mirroring
 
   func apply(_ state: BrowserState, to tab: BrowserTab, changed: BrowserState.Fields) {
@@ -4402,10 +4569,11 @@ public final class TabRuntime {
     // A page whose first load waits for its site's cookies (`WebKitRouting.willLoad`): what it reports before that load
     // is its empty start (Chromium's about:blank), not the page; the tab reads as loading meanwhile.
     let loadHeld = heldLoads[tab.id].map { held in browsers[tab.id].map(ObjectIdentifier.init) == held.page } ?? false
+    let changed = loadHeld ? changed : newPageFields(state, of: tab, changed: changed)
     let previousURL = tab.url
     let previousTitle = tab.title
     var urlChanged = false
-    if changed.contains(.url), let previousURL, state.url != previousURL, let browser = browsers[tab.id],
+    if changed.contains(.url), !tab.isNewPage, let previousURL, state.url != previousURL, let browser = browsers[tab.id],
        lastDocumentHosts[registeredID(of: browser)] == nil {
       lastDocumentHosts[registeredID(of: browser)] = PagePreference.normalizedHost(previousURL.host())
     }
@@ -5035,7 +5203,7 @@ public final class TabRuntime {
   fileprivate func faviconChanged(_ browser: any BrowserHandle, _ image: NSImage?) {
     // A Peek's: its page's row shows it in its corner.
     updatePeekFace(browser, image: .some(image))
-    guard let tab = tab(for: browser) else { return }
+    guard let tab = tab(for: browser), image == nil || !tab.isNewPage else { return }
     if tab.liveState.faviconImage !== image { tab.liveState.faviconImage = image }
     faviconAccentImageID[tab.id] = nil
     if tab.liveState.faviconAccentColor != nil { tab.liveState.faviconAccentColor = nil }
@@ -5558,6 +5726,14 @@ public final class TabRuntime {
     // A page freed in place has no document to lose (a renderer it shared with another page crashed): not a page crash,
     // it loads again when shown, with its history. The engine doesn't report it either (`DewBrowser`).
     guard !tab.liveState.isDiscarded else { return }
+    // The blank tab behind a New Page: nothing of the person's was in it, and the New Page goes on without one.
+    if tab.isNewPage {
+      DispatchQueue.main.async { [weak self, weak tab] in
+        guard let self, let tab, tab.isNewPage, self.browsers[tab.id] === browser else { return }
+        self.unload(tab)
+      }
+      return
+    }
     tab.liveState.isCrashed = true
     endPrePaintHold(tab)
     // Its questions went with its document: a card left up over the crash card would answer nothing.
@@ -6158,8 +6334,13 @@ public final class TabRuntime {
     let foreground = disposition != .newBackgroundTab
     // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
     let here = workspace == nil || workspace === library.currentWorkspace
+    let favorite = library.activeFavorite
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && here) {
       keepPageProfile(browser.profile, for: tab)
+      if browser.state.showsNewTabPage {
+        if foreground, here { tab.liveState.favoriteBeforeNewPage = favorite }  // Esc on its New Page goes back to it
+        holdNewTab(tab)
+      }
       adopt(browser, for: tab)
       if foreground, !here { actions.goToTab(tab, userInitiated: false) }
       if foreground { host?.flushDisplayedTabsImmediately() }

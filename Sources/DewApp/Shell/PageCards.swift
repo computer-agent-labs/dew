@@ -635,7 +635,15 @@ final class PageCardsLayerView: NSView {
           let fa = a.convert(a.bounds, to: nil), fb = b.convert(b.bounds, to: nil)
           return abs(fa.maxY - fb.maxY) > 1 ? fa.maxY > fb.maxY : fa.minX < fb.minX
         }
-        if let first { window.makeFirstResponder(first) } else if tries > 1 { self.focusCardField(tries: tries - 1) }
+        if let first {
+          window.makeFirstResponder(first)
+        } else if tries > 1 {
+          self.focusCardField(tries: tries - 1)
+        } else if app.focusedTab?.id == tabID, app.focusedTab?.isNewPage == true, window.firstResponder is NSTextView {
+          // A card with no field, over a New Page: its search lets go, so nothing is typed under the card. It has the
+          // keyboard back once the card goes (`AppState.shellModalShownChanged`).
+          window.makeFirstResponder(nil)
+        }
       }
     }
   }

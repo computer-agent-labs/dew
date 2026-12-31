@@ -98,6 +98,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.topEdgeSampled = core.topEdgeSampled
     s.topEdgeIsProvisional = core.topEdgeIsProvisional
     s.documentURL = core.documentURL
+    s.showsNewTabPage = core.showsNewTabPage
     s.pageScrolledFromTop = core.pageScrolledFromTop
     s.scrollSettles = Int(core.scrollSettles)
     s.pageUnderBar = core.underBarShowsTop ? .top : Self.cachedRGBA(core.underBarColor, cache: &underBarColorCache).map { .color($0) }
@@ -217,6 +218,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   /// `dew://extensions` is Chromium's `chrome://extensions` (`EnginePages`): loaded as that, reported back as Dew's.
   func load(_ url: URL) { core.load(EnginePages.engineURL(url)) }
+  func openNewTabPage() { core.openBlankForNewTabPage() }
   func goBack() { core.goBack() }
   func goForward() { core.goForward() }
   func goToHistoryOffset(_ offset: Int) { core.go(toHistoryOffset: offset) }

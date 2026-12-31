@@ -655,6 +655,27 @@ final class PinnedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["──", "+", "", ""])
   }
 
+  /// A New Page an extension holds is a page of its own: the button stays beside it, ⌘T makes another, leaving it keeps
+  /// it and what was typed, and an unused one still goes. Esc on its own search gives it up.
+  func testANewPageAnExtensionHoldsStaysUntilClosed() throws {
+    let a = tab("a")
+    let kept = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    kept.liveState.keptForExtension = true
+    XCTAssertTrue(kept.staysWhenLeft)
+    XCTAssertFalse(kept.staysEmpty, "Esc gives it up")
+    XCTAssertFalse(ws.holdsFreshNewPage(inSide: false))
+    let other = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertFalse(other === kept)
+    XCTAssertTrue(ws.tabs.contains(kept))
+    actions.goToTab(a)
+    XCTAssertTrue(ws.tabs.contains(kept), "left: it stays")
+    XCTAssertFalse(ws.tabs.contains(other), "an unused one goes")
+    actions.goToTab(kept)
+    actions.discardNewPage(kept)
+    XCTAssertEqual(ws.tabs, [a])
+    XCTAssertTrue(ws.primaryTab === a)
+  }
+
   /// Anything else in the workspace keeps the button with the New Page under it.
   func testTheButtonStaysOverANewPageWithAnythingElseInTheWorkspace() throws {
     let s = tab("s", side: true)

@@ -688,7 +688,8 @@ public extension CommandEnvironment {
   /// ⌘T never takes a New Page away: on a New Page already (its own search up, or a New Page's floating bar) it stays
   /// there, the caret back in its field; Esc is what gives it up. Over any other Lazy Search the bar closes, except from
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
-  /// With "Allow multiple empty pages" on, ⌘T on a New Page opens another.
+  /// With "Allow multiple empty pages" on, ⌘T on a New Page opens another, and so it does on one an extension's tab is
+  /// behind (`CommandContext.holdsExtensionsTab`): that one is in use.
   func newPageCommand(inSide: Bool) {
     // From a mini-window: the browser window comes forward, and ⌘T does there what it does in that window (nothing under
     // a dialog or a sign-in pop-up). An agent's leaves the person's mini-window the keyboard, as its other commands do.
@@ -708,7 +709,9 @@ public extension CommandEnvironment {
       $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
     } ?? false
     openedAfterNaming = nil
-    let opensAnother = context.boolPreference(.multipleEmptyPages)
+    var opensAnother = context.boolPreference(.multipleEmptyPages)
+    if case .lazySearch(let request)? = modals.modal, let page = request.newPageID ?? context.primaryTabID,
+       context.holdsExtensionsTab(page) { opensAnother = true }
     if !inSide, isEmbeddedNewPageSearch(modals.modal) {
       // ⌘T on the New Page's own search, main's or the Side Page's: the page stays, whatever is in the field (it never
       // toggles back to the page before, nor empties an incognito workspace, which would leave it), and the caret goes

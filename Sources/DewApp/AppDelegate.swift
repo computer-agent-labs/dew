@@ -1873,8 +1873,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.connectExtensionsToLiveSync()
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in
-      guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
+      guard let app = self?.appState, let tab = app.pageExtensionsActOn else { return nil }
       return app.runtime.browser(for: tab)
+    }
+    extensions.openTabBehindNewPage = { [weak self] in
+      guard let app = self?.appState, let tab = app.pageExtensionsActOn, tab.isNewPage,
+            let handle = app.runtime.openTab(behindNewPage: tab) else { return nil }
+      app.runtime.activate(tab)
+      return handle
     }
     extensions.focusPage = { [weak self] page in self?.appState?.runtime.focusPage(page) }
     // A camera or microphone question from an extension's popup or side panel: Dew's card on the page it acts on, gone

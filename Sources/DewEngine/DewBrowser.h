@@ -185,6 +185,11 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL topEdgeSampled;
 /// The committed main document's URL (from its load start; `url` can already show a pending navigation).
 @property(nonatomic, readonly, copy, nullable) NSURL* documentURL;
+/// The tab is on the about:blank opened in place of a New Tab page (an extension's new tab, or one it sent there), not
+/// one asked for by name. Told with the address.
+@property(nonatomic, readonly) BOOL showsNewTabPage;
+/// Opens that about:blank, in any tab.
+- (void)openBlankForNewTabPage;
 /// The address of the frame that has the keyboard (CEF `GetFocusedFrame`): the page's, one of its frames', or an
 /// extension's frame in it (a password manager's menu). Nil when the browser has none.
 @property(nonatomic, readonly, copy, nullable) NSURL* focusedFrameURL;

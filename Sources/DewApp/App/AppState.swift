@@ -441,7 +441,12 @@ final class AppState {
       WebKitExtensionBridge.shared.pageCallHandlers.append { [weak self] page, call in
         guard let self, !self.isClosed, let tab = self.runtime.tab(for: page) else { return false }
         switch call {
-        case .navigate(let url): self.runtime.navigate(tab, to: url)
+        case .navigate(let url):
+          if BrowserTab.isEngineNewTabAddress(url), TabRuntime.showsNewTabAsNewPage(tab) {
+            self.runtime.openNewTab(in: tab)
+          } else {
+            self.runtime.navigate(tab, to: url)
+          }
         case .reload(let ignoringCache): self.runtime.reload(tab, ignoringCache: ignoringCache)
         case .goBack: self.runtime.goBack(tab)
         case .goForward: self.runtime.goForward(tab)

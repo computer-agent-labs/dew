@@ -287,6 +287,10 @@ public final class TabLiveState {
   /// left unused it goes, with "Allow multiple empty pages" on too (`BrowserTab.staysEmpty`), so passing through
   /// workspaces leaves none behind.
   public var goesWhenLeft = false
+  /// An extension opened this New Page, sent its page to New Tab, or was used on it: it holds that extension's tab, so it
+  /// stays in the list until it's closed, and ⌘T makes another (`BrowserTab.isUnusedNewPage`). Not saved: after a restart
+  /// it's a New Page as any other.
+  public var keptForExtension = false
   /// This New Page's own search while its page is shown (`NewPageSearchHost`), and what was in it when the page was left,
   /// for when it's shown again (`BrowserTab.takeSearchDraft`).
   @ObservationIgnored public weak var searchModel: LazySearchModel?

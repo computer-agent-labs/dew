@@ -243,9 +243,9 @@ public final class BrowserActions {
   /// (`sideBefore` is what the split screen showed as the bar opened, nil while it was closed): a ⇧ command row with
   /// Side already in front changes nothing.
   /// With no other Main page of that workspace to show (as Esc's successor), the New Page stays: an empty pane is no
-  /// better. So does one that Esc wouldn't take (`BrowserTab.staysEmpty`).
+  /// better. So does one that Esc wouldn't take (`BrowserTab.staysEmpty`), and an extension's.
   public func dropNewPageAfterSidePick(_ tab: BrowserTab, sideBefore: UUID?) {
-    guard tab.isFreshNewPage, !tab.staysEmpty, !tab.displayInSideView, let workspace = tab.workspace, workspace.primaryTab === tab,
+    guard tab.isUnusedNewPage, !tab.staysEmpty, !tab.displayInSideView, let workspace = tab.workspace, workspace.primaryTab === tab,
           workspace.liveState.focusedOn == .secondary, let side = workspace.secondaryTab, side.id != sideBefore,
           !side.isFreshNewPage else { return }
     let mainLeft = navigationList(workspace, primary: true)
@@ -325,7 +325,7 @@ public final class BrowserActions {
   /// (`BrowserTab.staysWhenLeft`), and an emptied incognito workspace closes. One that closes when empty and holds nothing
   /// but empty pages closes too: none is kept in it.
   public func windowDidLeave(_ workspace: Workspace) {
-    let closes = workspace.closesWhenEmpty && workspace.tabs.allSatisfy(\.isFreshNewPage)
+    let closes = workspace.closesWhenEmpty && workspace.tabs.allSatisfy(\.isUnusedNewPage)
     let freshPages = workspace.tabs.filter { $0.isFreshNewPage && (closes || !$0.staysWhenLeft) }
     for page in freshPages { pruneFreshNewPage(page) }
     checkToClosePrivateWorkspace(workspace)
@@ -825,7 +825,7 @@ public final class BrowserActions {
     let inSide = newPage.displayInSideView
     func isThere(_ page: BrowserTab) -> Bool {
       page !== newPage && page.workspace === workspace && page.displayInSideView == inSide && !page.liveState.pendingDeletion
-        && (!page.isFreshNewPage || page.staysEmpty)
+        && (!page.isUnusedNewPage || page.staysEmpty)
     }
     if let before = newPage.liveState.shownBeforeNewPage, isThere(before) { return before }
     return workspace.tabsArray.filter { isThere($0) && $0.lastAccessed != nil }
@@ -947,8 +947,8 @@ public final class BrowserActions {
     // The fresh New Page already there is reused: a loose one moves to the configured edge; one inside a folder stays
     // where it was made (`newPage(in:)`). (With Classic sidebar on: any fresh New Page of the list, where it is.)
     // With "Allow multiple empty pages" on, only one that opened by itself is taken again, and only by itself: the
-    // person's always makes another, and the one they were on is theirs from then on.
-    var sectionTabs = inSide ? workspace.secondaryTabs : workspace.primaryTabs
+    // person's always makes another, and the one they were on is theirs from then on. Never one an extension holds.
+    var sectionTabs = (inSide ? workspace.secondaryTabs : workspace.primaryTabs).filter { !$0.liveState.keptForExtension }
     if preferences.multipleEmptyPages {
       if !byItself, let shown = inSide ? workspace.secondaryTab : workspace.primaryTab, shown.isFreshNewPage {
         shown.liveState.goesWhenLeft = false

@@ -120,6 +120,8 @@ public protocol CommandContext: AnyObject {
   func discardNewPage(_ tabID: UUID)
   /// The page is an empty New Page that stays until it's closed (`BrowserTab.staysEmpty`): Esc never gives it up.
   func keepsEmptyPage(_ tabID: UUID) -> Bool
+  /// The page is a New Page an extension holds (`TabLiveState.keptForExtension`): only its own Esc gives it up.
+  func holdsExtensionsTab(_ tabID: UUID) -> Bool
   /// A page picked into Side from a Main New Page's command bar: that New Page goes as Esc's would, Main back on the page
   /// it showed before (`BrowserActions.dropNewPageAfterSidePick`); `sideBefore` is what the split screen showed as the bar
   /// opened (nil while it was closed).
@@ -670,6 +672,7 @@ public extension CommandContext {
 }
 
 public extension CommandContext {
+  func holdsExtensionsTab(_ tabID: UUID) -> Bool { false }
   func dismissToast(id: String) {}
   func showToastSoon(_ toast: ToastRequest) { showToast(toast) }
   func openNewPrivateWindow() {}

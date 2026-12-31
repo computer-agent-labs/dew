@@ -1233,6 +1233,35 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(chromium.browsers.count, made, "it took the Chromium spare")
   }
 
+  /// An extension sends a WebKit page to New Tab: a Chromium tab there, New Page over it, and Back returns to the page. A
+  /// site that opens in WebKit, typed on a New Page an extension holds, still does.
+  func testAWebKitPageSentToNewTabIsANewPageOverAChromiumTab() async throws {
+    webKit.canDiscardPages = true
+    webKit.webKitPagesCanBeFreed = true
+    let netflix = URL(string: "https://www.netflix.com/watch/1")!
+    let tab = await openTab(netflix.absoluteString)
+    let left = page(tab)
+    XCTAssertEqual(left.pageEngine, .webkit)
+    runtime.openNewTab(in: tab)
+    await settle()
+    XCTAssertTrue(tab.isFreshNewPage && tab.liveState.keptForExtension)
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertNil(tab.title)
+    XCTAssertTrue(runtime.canGoBack(tab))
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertTrue(page(tab) === left)
+    XCTAssertEqual(tab.url, netflix)
+
+    let fresh = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(runtime.openTab(behindNewPage: fresh)?.pageEngine, .chromium)
+    runtime.navigate(fresh, to: netflix)
+    await settle()
+    XCTAssertEqual(page(fresh).pageEngine, .webkit)
+    XCTAssertEqual(fresh.url, netflix)
+    XCTAssertFalse(fresh.liveState.keptForExtension)
+  }
+
   /// The page an engine switch left is frozen in place once it's off screen, not closed: Back from the new page's first
   /// entry brings it back with its whole history, Forward returns to the page Back left (frozen the same way), and a new
   /// entry at the end of the history closes what was ahead.

@@ -108,8 +108,10 @@ final class CommandSystem {
           return id.flatMap { app.findTab($0) }
         }()
         // Never arm or preload over a tab that already has a live browser (Replace keeps its Back/Forward history),
-        // an orphaned/favorite tab with no workspace, or any private tab/workspace.
+        // an orphaned/favorite tab with no workspace, or any private tab/workspace. Nor for a New Page an extension's tab
+        // is behind: what's typed loads in that one.
         let armProfile: ProfileKind? = {
+          if Self.newPageHoldsTab(request.newPageID, app: app) { return nil }
           if let target = replaceTarget {
             guard let targetWS = target.workspace, !targetWS.isPrivate, !app.runtime.isPrivate(target),
                   app.runtime.browser(for: target) == nil else { return nil }
@@ -253,6 +255,12 @@ final class CommandSystem {
     Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
   }
 
+  /// The search is a New Page's own, and that page has a tab behind it (an extension's).
+  private static func newPageHoldsTab(_ id: UUID?, app: AppState) -> Bool {
+    guard let page = id.flatMap({ app.findTab($0) }), page.isNewPage else { return false }
+    return app.runtime.browser(for: page) != nil
+  }
+
   private struct LivePreloadTarget {
     let profile: ProfileKind
     let targetTabHasLiveBrowser: Bool
@@ -263,6 +271,7 @@ final class CommandSystem {
   /// Resolves the live target workspace, privacy, and Chromium profile fresh on every check so a workspace switch
   /// while the bar is open or an unloaded favorite/private page never sends speculative requests with the wrong cookies.
   private static func resolveLivePreloadTarget(for model: LazySearchModel, app: AppState) -> LivePreloadTarget? {
+    if newPageHoldsTab(model.newPageID, app: app) { return nil }
     if model.highlightedOptionReplacesCurrentTab {
       guard let replaceTab = model.replaceTargetTabID.flatMap({ app.findTab($0) }),
             let tabWS = replaceTab.workspace, !tabWS.isPrivate, !app.runtime.isPrivate(replaceTab) else { return nil }

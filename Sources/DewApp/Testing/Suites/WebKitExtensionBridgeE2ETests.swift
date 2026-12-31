@@ -1396,6 +1396,60 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(bridge.standInCount, standIns, "no stand-in left over: one for the page, as before it left")
       }
 
+      s.test("with WebKit for everything, a WebKit page an extension sends to New Tab is a New Page over a Chromium tab and Back returns to it; an extension used on a New Page gets a Chromium tab, and what's typed there opens in WebKit",
+             timeout: 150, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let library = app.library
+        let choice = library.defaultPagePreference.engine
+        library.defaultPagePreference.engine = .webkit  // Websites › Default settings › Engine: WebKit
+        ctx.onCleanup { library.defaultPagePreference.engine = choice }
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let address = f.url("/extension-matrix/light.html", ["n": "to-new-tab"], alt: true)
+        let tree = try await ctx.workspace(d, "WebKit to New Tab", tree: [("page", [])], urls: [address])
+        try await ctx.clickRow(d, w, tree["page"])
+        let page = try await ctx.readyBrowser(d, w, tree["page"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(page.pageEngine, .webkit, "a WebKit page")
+        let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "page tab")
+        _ = try await ctx.js(page, "(window.__bppOld = true, true)")
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "!window.__bppOld && document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'",
+                                timeout: 15)
+        _ = try await ctx.js(page, "(window.postMessage({bpp: 'tabCall', v: {call: 'navigate', url: 'chrome://newtab/'}}, '*'), true)")
+        try await ctx.waitUntil("New Page over a Chromium tab", timeout: 15) {
+          tab.isNewPage && app.runtime.browser(for: tab)?.pageEngine == .chromium
+        }
+        await ctx.sleep(0.8)
+        ctx.expect(tab.isNewPage && tab.title == nil && tab.faviconURL == nil, "nothing of the page left in its row")
+        ctx.capture(w, "webkit page sent to new tab")
+        app.runtime.goBack(tab)
+        try await ctx.waitUntil("Back: the page, in WebKit", timeout: 30) {
+          tab.url == address && app.runtime.browser(for: tab)?.pageEngine == .webkit
+        }
+
+        let fresh = try ctx.unwrap(app.actions.newPage(openCommandBar: false), "a New Page")
+        ctx.onCleanup { if !fresh.liveState.pendingDeletion { app.actions.removeTab(fresh, canUndo: false) } }
+        try await ctx.waitUntil("New Page in front", timeout: 5) { app.focusedTab === fresh }
+        let system = try ctx.unwrap(app.extensions, "extensions")
+        ctx.onCleanup { system.closePopup() }
+        system.togglePopup(id)
+        try await ctx.waitUntil("a tab for the extension", timeout: 8) { app.runtime.browser(for: fresh) != nil }
+        ctx.expectEqual(app.runtime.browser(for: fresh)?.pageEngine, .chromium, "Chromium's: extensions run there")
+        let typed = f.url("/extension-matrix/light.html", ["n": "typed-new-page"], alt: true)
+        app.navigate(tabID: fresh.id, to: typed)
+        try await ctx.waitUntil("typed: in WebKit, as pages open there", timeout: 30) {
+          let now = app.runtime.browser(for: fresh)
+          return now?.pageEngine == .webkit && now?.state.url == typed && now?.state.isLoading == false
+        }
+      }
+
       s.test("a stand-in whose renderer ends comes back in place: every WebKit page's message, its worker's tab message and a script work again under the same tab id, with no page touched",
              timeout: 240, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

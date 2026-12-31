@@ -1770,8 +1770,9 @@ final class PageCard: NSView {
     // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine. A setup's live
     // chat in the hub's middle takes this place whatever the page under it is.
     let live = page.hubLiveChat != nil
-    // The page's own cards show over it here while it's a web page in this pane (`PageCardsLayer`'s condition).
-    let cardsShown = !page.isNativePage && !page.away && !page.engineFullscreenWindow
+    // The page's own cards show over it here while it's a web page in this pane (`PageCardsLayer`'s condition), and over a
+    // New Page: a site its extension sends the tab behind it to can ask before anything of it shows.
+    let cardsShown = (!page.isNativePage || tab?.isNewPage == true) && !page.away && !page.engineFullscreenWindow
     cardsLayer.show(cardsShown ? tab?.id : nil, app: app, style: .pane, keysBlocked: false)
     guard let tab, !page.isNativePage, !live else {
       attach.release(frame: contentInClip)

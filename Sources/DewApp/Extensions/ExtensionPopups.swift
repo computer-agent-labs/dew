@@ -1357,8 +1357,10 @@ final class ExtensionAnchoredPopupLayer: NSView {
     if !KeyPathSwitch.full, event.type == .keyDown, event.keyCode != 53 { return event }
     // The popover still shown, not only still drawn: closed (an Esc its page passed on, a page change), its card goes at
     // the next layout pass and acts on nothing meanwhile.
+    // (A New Page's own search is up under it as a page would be, not over it.)
     guard let window, event.window === window, let layout = layoutNow, session != nil,
-          !(system.env.modals.modal != nil || system.context.isShowingUIModal) else { return event }
+          system.env.modals.modal == nil || system.env.isEmbeddedNewPageSearch(system.env.modals.modal),
+          !system.context.isShowingUIModal else { return event }
     if event.type == .keyDown {
       guard event.keyCode == 53 else { return event }  // Esc
       if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return event }

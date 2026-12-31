@@ -223,6 +223,10 @@ public struct BrowserState: Equatable, Sendable {
   public var topEdgeIsProvisional: Bool = false
   /// The committed main document's URL, from its load start (`url` can already show a pending navigation).
   public var documentURL: URL?
+  /// The tab is on the blank document that stands for a New Tab page: one an extension opened there or sent there
+  /// (`tabs.create({})`, `tabs.update` to `chrome://newtab`), not an `about:blank` it asked for by name. Dew shows its New
+  /// Page there (`TabRuntime.becomeNewPage`). Told with `.url`.
+  public var showsNewTabPage: Bool = false
   /// The last accepted top measurement: which page it was captured on and the page's colors then (the look remembered
   /// for that page). Color reports from the page don't change it.
   public var topEdgeSample: TopEdgeSample?
@@ -987,6 +991,8 @@ public struct PageSiteSettings: Equatable, Sendable {
   func connection() -> PageConnection?
 
   func load(_ url: URL)
+  /// Opens the blank document that stands for a New Tab page (`BrowserState.showsNewTabPage`).
+  func openNewTabPage()
   func goBack()
   func goForward()
   func goToHistoryOffset(_ offset: Int)

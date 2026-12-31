@@ -894,9 +894,11 @@ extension CommandEnvironment: ModalCenterDelegate {
   public func modalCenterLazySearchClickOut(keyboardShortcut: Bool) {
     // Remove the fresh new pages (no undo); Q's goes back to where Q was pressed (`BrowserActions.discardNewPage`); leave an
     // empty incognito workspace that closes. The New Page's own Esc gives up only its pane's page; a bar over a New
-    // Page that showed its own search (Space, ⌘J) leaves it and its search as they are; a New Page with only the
-    // floating bar over it goes, as before.
-    var panes = [context.primaryTabID, context.secondaryTabID].filter { $0.map { !ownSearch.pages.contains($0) } ?? false }
+    // Page that showed its own search (Space, ⌘J), or that an extension holds, leaves it and its search as they are; a New
+    // Page with only the floating bar over it goes, as before.
+    var panes = [context.primaryTabID, context.secondaryTabID].filter {
+      $0.map { !ownSearch.pages.contains($0) && !context.holdsExtensionsTab($0) } ?? false
+    }
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
       panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]
     }

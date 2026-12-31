@@ -380,15 +380,16 @@ public final class MockBrowserEngine: BrowserEngine {
   /// popup), in `profile` (the extension's / page's).
   /// `size`: an extension's popup window's size (`chrome.windows.create` width / height), known when it's delivered.
   /// `opener`: the page the engine made it for (FedCM's sign-in pop-up, `BrowserHandle.unparentedOpener`).
+  /// `newTab`: an extension's new tab, on the blank document of a New Tab page (`openNewTabPage`), `url` unused.
   @discardableResult
   public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared, disposition: OpenDisposition = .newForegroundTab,
                                         size: CGSize? = nil, opener: (any BrowserHandle)? = nil,
-                                        extensionOpener: ExtensionOpener? = nil) -> MockBrowserHandle {
-    let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: profile), engine: self)
+                                        extensionOpener: ExtensionOpener? = nil, newTab: Bool = false) -> MockBrowserHandle {
+    let handle = MockBrowserHandle(config: BrowserConfig(initialURL: newTab ? nil : url, profile: profile), engine: self)
     handle.unparentedOpener = opener
     handle.extensionOpener = extensionOpener
     browsers[handle.id] = handle
-    handle.start()
+    if newTab { handle.openNewTabPage() } else { handle.start() }
     if let size { handle.simulatePreferredSize(size) }
     delegate?.engine(self, didCreateUnparentedBrowser: handle, disposition: disposition)
     return handle
@@ -458,6 +459,15 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: false, isRedirect: false, transition: "typed"))
   }
 
+  /// The history's entries that are a New Tab page's blank document (`BrowserState.showsNewTabPage`).
+  private var newTabEntries: Set<Int> = []
+  private var opensNewTabPage = false
+  public func openNewTabPage() {
+    opensNewTabPage = true
+    defer { opensNewTabPage = false }
+    load(URL(string: "about:blank")!)
+  }
+
   /// DevTools protocol answers by method (callers that read a page's DevTools, the cookie port's check); a method
   /// without one throws as an engine without DevTools.
   public var devToolsAnswers: [String: String] = [:]
@@ -505,6 +515,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     engine?.pageLoaded(profile: profile)
     history = Array(history.prefix(index + 1)) + [(url, MockPage.title(for: url))]
     index = history.count - 1
+    if opensNewTabPage { newTabEntries.insert(index) } else { newTabEntries.remove(index) }
     if !request.isRedirect || state.navigationPendingSince == nil {
       state.navigationPendingSince = Date()
       notify(.content)
@@ -534,6 +545,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     // Like the CEF engine (`onLoadStartMainFrame`): the new page's colors come with it, and the previous page's are
     // cleared before the new document is announced.
     state.documentURL = url
+    state.showsNewTabPage = newTabEntries.contains(index)
     state.titleURL = nil
     state.themeColor = nil
     state.pageTopColor = nil
@@ -851,6 +863,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.lastError = nil
     state.mainContentLoadedAt = Date()
     state.navigationPendingSince = state.navigationPendingSince ?? Date()
+  }
+
+  /// Simulates a navigation the page or an extension started (or, false, one that came to nothing): the address and the
+  /// document stay as they are until it commits.
+  public func simulatePendingNavigation(_ pending: Bool) {
+    state.navigationPendingSince = pending ? Date() : nil
+    notify(.content)
   }
 
   /// Simulates a navigation that ended without committing a document (e.g. HTTP 204 No Content).

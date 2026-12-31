@@ -691,6 +691,8 @@ public final class LazySearchModel {
   /// The New Page's own search (`NewPageSearchLook`, built into the page), not a bar over the window: opened as its page's
   /// (`LazySearchRequest.newPageID`), whichever window is in front now (behind another window it keeps its look).
   public var isNewPagesOwnSearch: Bool { env.isNewPageSearchSession(.lazySearch(openedAs)) }
+  /// The New Page it was opened as the search of.
+  public var newPageID: UUID? { openedAs.newPageID }
 
   /// Something is in the field: text, or a mode or site-search chip (the New Page's own search shows its rows then).
   public var hasSomethingInField: Bool { !text.isEmpty || filterValue != nil || siteSearch != nil }

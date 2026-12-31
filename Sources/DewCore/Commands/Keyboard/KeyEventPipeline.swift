@@ -252,8 +252,12 @@ public final class KeyEventPipeline {
     if event.keyCode == KeyCode.escape {
       // A small panel over the modal / page (the import options) closes first, not what's under it.
       if flags.isEmpty, env.escapeClosesTransientPanel?() == true { return consumed(event) }
-      // Only from the window the modal shows in (the main window's Help stays when Esc is pressed in a mini-window).
-      if let modal = env.modals.modal, !modal.isPopup, env.modals.showingInMiniWindowTabID == snapshot.miniWindowTabID {
+      // An extension's popup open over a New Page, whose search is up under it, has its Esc first, as over a page.
+      if snapshot.responder == .extensionPopup, env.isEmbeddedNewPageSearch(env.modals.modal) { return .passThrough }
+      // Only from the window the modal shows in (the main window's Help stays when Esc is pressed in a mini-window). A card
+      // over a New Page (a site's sign-in) has its Esc before the page's own search.
+      if let modal = env.modals.modal, !modal.isPopup, env.modals.showingInMiniWindowTabID == snapshot.miniWindowTabID,
+         !(context.isShowingUIModal && env.isEmbeddedNewPageSearch(modal)) {
         // Settings' Esc clears its search first: a held Esc doesn't go on to close it.
         if event.isARepeat, case .accountPreferences = modal { return consumed(event) }
         env.modals.clickOut(keyboardShortcut: true)

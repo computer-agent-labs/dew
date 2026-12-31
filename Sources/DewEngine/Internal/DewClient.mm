@@ -587,7 +587,9 @@ void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fram
   }
   LaunchMark("engine.firstLoadStart");
   if (DewBrowser* b = Resolve(browser)) {
-    [b onLoadStartMainFrame:ToURL(frame->GetURL())];
+    [b onLoadStartMainFrame:ToURL(frame->GetURL())
+                historyMove:(transition_type & TT_FORWARD_BACK_FLAG) != 0
+                    fromAPI:(transition_type & TT_FROM_API_FLAG) != 0 && (transition_type & TT_SOURCE_MASK) != TT_RELOAD];
   }
 }
 
@@ -747,7 +749,7 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
           [b openBlankForChromeNewTabPage];
         } else if (sentThere) {
           Log("tab %ld sent to a New Tab page, not by Dew: opens about:blank", (long)b.handleIdentifier);
-          [b loadURL:[NSURL URLWithString:@"about:blank"]];
+          [b openBlankForNewTabPage];
         } else {
           [b loadURL:url];
         }

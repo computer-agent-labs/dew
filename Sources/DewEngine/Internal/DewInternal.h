@@ -899,7 +899,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onFullscreen:(BOOL)fullscreen;
 - (void)onLoadingProgress:(double)progress;
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward;
-- (void)onLoadStartMainFrame:(nullable NSURL*)documentURL;
+- (void)onLoadStartMainFrame:(nullable NSURL*)documentURL historyMove:(BOOL)historyMove fromAPI:(BOOL)fromAPI;
 - (void)onLoadEndMainFrame:(int)httpStatus;
 - (void)onMainFrameLoadEnded:(CefRefPtr<CefFrame>)frame;
 - (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect post:(BOOL)post;

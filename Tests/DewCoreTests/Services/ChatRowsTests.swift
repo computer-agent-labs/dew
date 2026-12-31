@@ -44,7 +44,9 @@ final class ChatRowsTests: XCTestCase {
     let above = Fixture.tab("https://above.com", title: "above", in: home)
     let empty = try XCTUnwrap(actions.newPage(in: home, openCommandBar: false))
     empty.parent = above
+    empty.liveState.keptForExtension = true
     XCTAssertTrue(actions.openChatInMain(id))
+    XCTAssertFalse(empty.liveState.keptForExtension, "an extension's tab behind it goes")
     XCTAssertTrue(home.primaryTab === empty && home.chatInMain == id, "the New Page is the chat")
     XCTAssertNil(empty.parent, "no page's subpage")
     XCTAssertEqual(home.tabs.filter { DewPage.agentThreadID($0.url) == id }.count, 1)

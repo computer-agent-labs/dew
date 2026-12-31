@@ -300,6 +300,7 @@ public extension BrowserHandle {
   var lastPicture: PagePicture? { nil }
   var unparentedOpener: (any BrowserHandle)? { nil }
   func retryFailedLoad() {}
+  func openNewTabPage() {}
   func continueToInsecureSite(_ url: URL) {}
   func answerSecurityWarning(_ url: URL, proceed: Bool) {}
   func answerSafetyTip(leave: Bool) {}

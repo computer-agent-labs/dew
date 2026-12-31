@@ -170,6 +170,9 @@ final class ExtensionsSystem {
 
   /// The page the extension acts on (active tab's browser).
   @ObservationIgnored var activeBrowser: () -> (any BrowserHandle)? = { nil }
+  /// The New Page in front gets a tab for the extension used on it (`TabRuntime.openTab(behindNewPage:)`), and is the
+  /// page it acts on from then. Nil when it's no New Page.
+  @ObservationIgnored var openTabBehindNewPage: () -> (any BrowserHandle)? = { nil }
   /// A camera or microphone question from one of the extension's pages Dew shows itself (its popup, its side panel),
   /// which no page's list would hear: Dew's card, on `page`, the page it acts on (`AppEffects.present(mediaCapture:)`),
   /// until it's answered or the extension's page closes (`extensionPageClosed`). Until the app sets it: refused.
@@ -672,7 +675,7 @@ final class ExtensionsSystem {
       reviewNewPermissions(id)
       return
     }
-    guard let tab = activeBrowser() else {
+    guard let tab = activeBrowser() ?? openTabBehindNewPage() else {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
     }
@@ -721,9 +724,11 @@ final class ExtensionsSystem {
   private func popupRequested(_ id: String, tab: any BrowserHandle, open: @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool {
     // A stand-in's popup shows over its WebKit page.
     let tab = shownPage(for: tab)
+    // (New Page's own search is the page, not something over it.)
+    let modalUp = env.modals.modal != nil && !env.isEmbeddedNewPageSearch(env.modals.modal)
     let allowed = model.allowsRequestedPopup(id, in: currentWorkspaceID, appActive: NSApp.isActive,
                                              pageInFront: activeBrowser() === tab, popupShowing: popup != nil,
-                                             popupOpening: pendingOpen != nil, somethingAsked: env.modals.modal != nil || isQuestionShowing())
+                                             popupOpening: pendingOpen != nil, somethingAsked: modalUp || isQuestionShowing())
     guard allowed else { return false }
     present(id, tab: tab, placement: nil, open: open)
     return true
@@ -896,7 +901,11 @@ final class ExtensionsSystem {
     switch session.placement {
     case .anchored:
       holdTopBarShown(false)
-      if refocusPage, let page = activeBrowser() { focusPage(page) }
+      if refocusPage, env.isEmbeddedNewPageSearch(env.modals.modal), let field = CommandBarFieldRegistry.field {
+        field.retakeKeyboard()  // over a New Page: back to its search, the caret where it was
+      } else if refocusPage, let page = activeBrowser() {
+        focusPage(page)
+      }
     case .center:
       if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }
     case .side:

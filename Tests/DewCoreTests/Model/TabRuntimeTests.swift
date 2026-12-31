@@ -52,6 +52,8 @@ final class TabRuntimeTests: XCTestCase {
     func bringMiniWindowForward(of tab: BrowserTab) { miniWindowsForward.append(tab) }
     var broughtForward: [BrowserTab] = []
     func bringPageForward(_ tab: BrowserTab) { broughtForward.append(tab) }
+    var newPagesShown: [BrowserTab] = []
+    func extensionShowedNewPage(_ tab: BrowserTab) { newPagesShown.append(tab) }
   }
 
   var engine: MockBrowserEngine!
@@ -2243,6 +2245,141 @@ final class TabRuntimeTests: XCTestCase {
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
     XCTAssertEqual(ws.tabs.count, 1)
     XCTAssertTrue(ws.tabs[0].liveState.hasBrowser)
+  }
+
+  // MARK: Tabs behind New Pages
+
+  /// An extension used on a New Page gives it a blank tab: the page and its row don't change, and a typed address loads in
+  /// that same tab. Nothing is made before, a second use makes no other, and the search's spare is taken when it's there.
+  func testAnExtensionUsedOnANewPageGivesItATabTheAddressLoadsIn() throws {
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertNil(runtime.browser(for: page), "none until an extension is used")
+    runtime.setVisibleTabs([page])
+    let behind = try XCTUnwrap(runtime.openTab(behindNewPage: page) as? MockBrowserHandle)
+    XCTAssertTrue(page.isFreshNewPage && page.liveState.keptForExtension)
+    XCTAssertTrue(behind.isVisible, "the page the person sees")
+    XCTAssertTrue(behind.loadedURLs.isEmpty, "no document: no step Back would go to")
+    XCTAssertTrue(runtime.openTab(behindNewPage: page) === behind)
+
+    runtime.navigate(page, to: URL(string: "https://a.com")!)
+    XCTAssertTrue(runtime.browser(for: page) === behind)
+    XCTAssertEqual(behind.loadedURLs.map(\.absoluteString), ["https://a.com"])
+    XCTAssertEqual(page.url?.host(), "a.com")
+    XCTAssertFalse(page.liveState.keptForExtension)
+    XCTAssertFalse(runtime.canGoBack(page))
+    XCTAssertNil(runtime.openTab(behindNewPage: page), "a page has its own")
+  }
+
+  /// An extension's new tab is a New Page with its tab behind it, in front or behind, once it has stayed blank a moment.
+  /// Sent to an address, it's that page; an about:blank asked for by name stays one, from the start or later.
+  func testAnExtensionsNewTabIsANewPageUntilItGoesSomewhere() throws {
+    let blank = URL(string: "about:blank")!, site = URL(string: "https://a.com/x")!
+    let clock = ManualScheduler()
+    runtime.prePaintScheduler = clock
+    func opened(_ disposition: OpenDisposition = .newForegroundTab, newTab: Bool = true) throws -> (MockBrowserHandle, BrowserTab) {
+      let tab = engine.simulateUnparentedBrowser(url: blank, disposition: disposition, newTab: newTab)
+      return (tab, try XCTUnwrap(ws.tabs.first { runtime.browser(for: $0) === tab }))
+    }
+    for front in [true, false] {
+      host.newPagesShown = []
+      let (tab, page) = try opened(front ? .newForegroundTab : .newBackgroundTab)
+      XCTAssertEqual(page.url, blank, "blank first")
+      XCTAssertEqual(ws.primaryTab === page, front)
+      clock.advance(by: TabRuntime.newTabHold)
+      XCTAssertTrue(page.isFreshNewPage && page.liveState.keptForExtension, "front \(front)")
+      XCTAssertEqual(page.title ?? "", "")
+      XCTAssertNil(page.faviconURL)
+      XCTAssertEqual(host.newPagesShown, front ? [page] : [], "its search opens only in front")
+      tab.simulateNavigation(to: site, isRedirect: false)
+      XCTAssertEqual(page.url, site)
+      XCTAssertEqual(page.title, tab.state.title)
+      XCTAssertFalse(page.liveState.keptForExtension)
+      XCTAssertEqual(page.liveState.loadPhase, .loaded(nil))
+      actions.removeTab(page, userInitiated: false, canUndo: false)
+    }
+    // Sent on before that: never a New Page, also when its address takes longer than the wait to come.
+    host.newPagesShown = []
+    let (quick, sent) = try opened()
+    quick.simulatePendingNavigation(true)
+    clock.advance(by: TabRuntime.newTabHold)
+    XCTAssertEqual(sent.url, blank, "on its way")
+    quick.simulateNavigation(to: site, isRedirect: false)
+    XCTAssertEqual(sent.url, site)
+    // One that came to nothing (a download) leaves an empty tab: a New Page.
+    let (idle, stays) = try opened()
+    idle.simulatePendingNavigation(true)
+    clock.advance(by: TabRuntime.newTabHold)
+    XCTAssertEqual(stays.url, blank)
+    XCTAssertEqual(host.newPagesShown, [])
+    idle.simulatePendingNavigation(false)
+    XCTAssertTrue(stays.isFreshNewPage)
+
+    // Given up, it goes back to the favorite it covered.
+    let favorite = BrowserTab(url: URL(string: "https://mail.example/")!, title: "Mail")
+    library.insertFavorite(favorite, in: .shared)
+    actions.goToFavorite(favorite)
+    let (_, over) = try opened()
+    clock.advance(by: TabRuntime.newTabHold)
+    XCTAssertTrue(over.isFreshNewPage && library.activeFavorite == nil)
+    actions.discardNewPage(over)
+    XCTAssertTrue(library.activeFavorite === favorite)
+
+    let (_, named) = try opened(newTab: false)
+    clock.advance(by: TabRuntime.newTabHold)
+    XCTAssertEqual(named.url, blank, "asked for by name")
+    let (other, page) = try opened()
+    clock.advance(by: TabRuntime.newTabHold)
+    other.simulateNavigation(to: blank, isRedirect: false)
+    XCTAssertEqual(page.url, blank, "sent to one by name")
+  }
+
+  /// A website an extension sends to New Tab: a New Page with nothing of the site left in its row, Back returning to it,
+  /// Forward to the New Page. A pinned page, a favorite and a page in a mini-window stay the blank page they were.
+  func testAWebsiteSentToNewTabIsANewPageAndBackReturns() throws {
+    let tab = openTab("https://a.com")
+    let browser = mock(tab)
+    tab.liveState.faviconImage = NSImage()
+    browser.openNewTabPage()
+    XCTAssertTrue(tab.isFreshNewPage && tab.liveState.keptForExtension)
+    XCTAssertNil(tab.title)
+    XCTAssertNil(tab.faviconURL)
+    XCTAssertNil(tab.liveState.faviconImage)
+    XCTAssertEqual(tab.liveState.loadPhase, .notLoaded)
+    XCTAssertEqual(host.newPagesShown, [tab])
+    XCTAssertTrue(runtime.canGoBack(tab))
+    runtime.goBack(tab)
+    XCTAssertEqual(tab.url?.host(), "a.com")
+    XCTAssertEqual(tab.title, browser.state.title)
+    XCTAssertNotNil(tab.faviconURL)
+    runtime.goForward(tab)
+    XCTAssertTrue(tab.isFreshNewPage)
+    runtime.navigate(tab, to: URL(string: "https://b.com")!)
+    XCTAssertTrue(mock(tab) === browser)
+    XCTAssertEqual(tab.url?.host(), "b.com")
+
+    let pinned = openTab("https://pinned.com"), mini = openTab("https://mini.com")
+    pinned.pinned = true
+    mini.liveState.miniWindowID = UUID()
+    for page in [pinned, mini] {
+      mock(page).openNewTabPage()
+      XCTAssertFalse(page.isNewPage)
+      XCTAssertFalse(page.liveState.keptForExtension)
+    }
+  }
+
+  /// The tab behind a New Page goes without a word: crashed, or freed for memory, the New Page stays as it is, and the next
+  /// use of an extension makes another.
+  func testANewPageOutlivesTheTabBehindIt() async throws {
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    let first = try XCTUnwrap(runtime.openTab(behindNewPage: page) as? MockBrowserHandle)
+    first.simulateCrash()
+    await drainDrawCheck()
+    for _ in 0..<1_000 where runtime.browser(for: page) != nil { await Task.yield() }
+    XCTAssertNil(runtime.browser(for: page))
+    XCTAssertFalse(page.liveState.isCrashed)
+    XCTAssertTrue(page.isFreshNewPage && page.liveState.keptForExtension)
+    let second = try XCTUnwrap(runtime.openTab(behindNewPage: page))
+    XCTAssertFalse(second === first)
   }
 
   /// While the app holds them (Set Up and the tour after it), a tab Chrome made by itself waits, alive, not a page; let

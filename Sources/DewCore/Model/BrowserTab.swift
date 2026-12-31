@@ -250,6 +250,13 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var childTabs: [BrowserTab] { children }
   public var isSubTab: Bool { parent != nil }
   public var urlString: String { url?.absoluteString ?? "" }
+  /// One of Chromium's New Tab pages, as an extension names it (`DewIsEngineNewTabPage`).
+  public nonisolated static func isEngineNewTabAddress(_ url: URL) -> Bool {
+    let address = url.absoluteString.lowercased()
+    guard let scheme = ["chrome:", "about:"].first(where: address.hasPrefix) else { return false }
+    let rest = address.dropFirst(scheme.count).drop { $0 == "/" }
+    return ["newtab", "new-tab-page", "new-tab-page-third-party"].contains(rest.prefix { !"/?#".contains($0) })
+  }
   public var isNewPage: Bool { urlString.hasPrefix(BrowserTab.newPageURLPrefix) }
   /// One of Dew's own pages other than New Page (`DewPage`), drawn natively.
   public var dewPage: DewPage? { DewPage.page(url) }
@@ -260,22 +267,25 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// A New Page with nothing on it: a Look it up report an earlier build
   /// saved, and its sources (children), make it a page to keep.
   public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && liveState.keptReportJSON == nil && !children.contains { !$0.liveState.pendingDeletion } }
+  /// A New Page nothing was done with: no page yet, and no extension's either (`TabLiveState.keptForExtension`).
+  public var isUnusedNewPage: Bool { isFreshNewPage && !liveState.keptForExtension }
   /// An empty New Page that stays until it's closed, as other browsers' tabs do: with "Allow multiple empty pages" on, one
   /// the person opened. Leaving it, Esc and New page don't take it. Off, or one that opened by itself: false.
   public var staysEmpty: Bool {
     isFreshNewPage && !liveState.goesWhenLeft && workspace?.library?.multipleEmptyPagesSetting() == true
   }
   /// Leaving this New Page for another page or workspace keeps it: one that stays, or, with the same switch on, one that
-  /// opened by itself with something typed in its search. (Esc still gives that one up.)
+  /// opened by itself with something typed in its search, or an extension's. (Esc still gives those up.)
   public var staysWhenLeft: Bool {
-    staysEmpty || (isFreshNewPage && liveState.hasSearchText && workspace?.library?.multipleEmptyPagesSetting() == true)
+    staysEmpty || (isFreshNewPage && liveState.keptForExtension)
+      || (isFreshNewPage && liveState.hasSearchText && workspace?.library?.multipleEmptyPagesSetting() == true)
   }
-  /// What was typed in this New Page's search when it was left, for its search now: once, and nothing with "Allow multiple
-  /// empty pages" off or for a page used since.
+  /// What was typed in this New Page's search when it was left, for its search now: once, and nothing for a page that
+  /// doesn't stay ("Allow multiple empty pages" off, and no extension's) or used since.
   public func takeSearchDraft() -> LazySearchModel.Draft? {
     let draft = liveState.searchDraft
     liveState.searchDraft = nil
-    return isFreshNewPage && workspace?.library?.multipleEmptyPagesSetting() == true ? draft : nil
+    return isFreshNewPage && (liveState.keptForExtension || workspace?.library?.multipleEmptyPagesSetting() == true) ? draft : nil
   }
   /// The page is its workspace's main-pane page. Read through `primaryOf` first: a view that asks of a page that isn't
   /// (every sidebar row but one) then depends on that page's own count, not on the workspace's `primaryTab`, so showing
@@ -384,7 +394,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// Only for drawing: the project's name is the folder's, so it never goes into
   /// anything sent off the Mac (Tidy, Dew Agent, naming), which read `userFacingTitle` / `titleForTabRow`.
   public var drawnTitle: String? {
-    if let project = liveState.localProjectName, dewPage == nil, overriddenTitle?.isEmpty ?? true,
+    if let project = liveState.localProjectName, dewPage == nil, !isNewPage, overriddenTitle?.isEmpty ?? true,
        SearchTerms.extract(from: url) == nil, DevServerTitles.isGeneric(title) { return DevServerTitles.drawn(project: project, url: url) }
     return userFacingTitle
   }

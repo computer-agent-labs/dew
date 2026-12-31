@@ -2367,6 +2367,8 @@ final class UISuites: E2ESuiteProvider {
       addArchivedWorkspacesTests(s)
       // MARK: An unused New Page left behind goes without a trace (UINewPageLeftBehindTests.swift)
       addNewPageLeftBehindTests(s)
+      // Extensions used on New Page, and new tabs they open (UIExtensionNewPageTests.swift)
+      addExtensionNewPageTests(s)
 
       // MARK: New Page row pinned to the bottom of a long list (UISidebarNewPagePinTests.swift)
       addNewPagePinTests(s)

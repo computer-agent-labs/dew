@@ -959,6 +959,17 @@ extension BrowserWindows: TabRuntimeHost {
     for entry in entries { entry.app.effects.bringMiniWindowForward(of: tab) }
   }
 
+  /// An extension's New Page in front (`TabRuntimeHost.extensionShowedNewPage`): its search opens, on the next turn, in the
+  /// active window's focused pane, with nothing else up and no tour card in the way.
+  func extensionShowedNewPage(_ tab: BrowserTab) {
+    DispatchQueue.main.async { [weak self, weak tab] in
+      guard let app = self?.active, let tab, tab.isNewPage, app.focusedTab === tab, app.effects.focusedMiniWindowTabID == nil,
+            let env = app.commandSystem?.env else { return }
+      env.dropEmbeddedNewPageSearchIfNotItsPages()
+      if env.newPageSearchComesBackByItself() { env.openEmbeddedNewPageSearch(inSide: tab.displayInSideView) }
+    }
+  }
+
   /// Back to tab on a floating video, or another request to bring its page forward while it floats
   /// (`TabRuntimeHost.bringPageForward`): the window showing `tab` (already switched to it)
   /// comes forward with Dew, as a click in it would bring it: out of the Dock if it was minimized. A page in a mini-window

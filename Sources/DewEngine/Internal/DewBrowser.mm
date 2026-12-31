@@ -1570,6 +1570,12 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _discarded;
   BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
   BOOL _openedForChromeNewTabPage;  // a tab Chrome made on a New Tab page, about:blank since and going nowhere else
+  // The about:blank opened in place of a New Tab page (`openBlankForNewTabPage`): on its way, the document showing now,
+  // and one somewhere in the history (a back or forward to about:blank goes to one). And one the app asked for by name.
+  BOOL _newTabBlankOnItsWay;
+  BOOL _namedBlankOnItsWay;
+  BOOL _documentIsNewTabBlank;
+  BOOL _historyHasNewTabBlank;
   // Freed because its renderer was evicted for memory (CEF 158's TS_EVICTED_FOR_MEMORY) while hidden: shown again, it
   // reloads its entry (the contents' renderer is gone, so a load-if-needed alone wouldn't).
   BOOL _evictedForMemory;
@@ -2630,7 +2636,20 @@ static NSString* DewSiteOfURL(NSURL* url) {
 - (void)openBlankForChromeNewTabPage {
   Log("Chrome-made tab %ld on a New Tab page: opens about:blank", (long)self.handleIdentifier);
   _openedForChromeNewTabPage = YES;
+  [self openBlankForNewTabPage];
+}
+
+- (void)openBlankForNewTabPage {
   [self loadURL:[NSURL URLWithString:@"about:blank"]];
+  _newTabBlankOnItsWay = YES;
+  _namedBlankOnItsWay = NO;
+  _historyHasNewTabBlank = YES;
+  // Said now, not at the commit: the app shows its own page at once, without the site's icon.
+  [self notify:DewStateFieldURL | [self forgetFavicon]];
+}
+
+- (BOOL)showsNewTabPage {
+  return (_newTabBlankOnItsWay || _documentIsNewTabBlank) && !_namedBlankOnItsWay && [_url.absoluteString isEqualToString:@"about:blank"];
 }
 
 - (BOOL)openedForChromeNewTabPage {
@@ -5046,6 +5065,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     url = WithPrivateStandIn(url);
   }
   _url = url;
+  _newTabBlankOnItsWay = NO;
+  _namedBlankOnItsWay = [url.absoluteString isEqualToString:@"about:blank"];
   _chromeMadeFirstPage = NO;
   // The error stays (its card with it) until this load's document commits or it fails too (`keepsErrorUntilCommit`).
   [self endDiscard];
@@ -6320,6 +6341,19 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
 }
 
+/// The page's icon goes, with any on its way; returns DewStateFieldFavicon if there was one.
+- (DewStateFields)forgetFavicon {
+  if (!_faviconURL && !_pendingFaviconURL) {
+    return 0;
+  }
+  _faviconURL = nil;
+  _faviconURLFetched = nil;
+  _pendingFaviconURL = nil;
+  ++_faviconFetchGen;
+  [self.delegate browser:self didUpdateFavicon:nil];
+  return DewStateFieldFavicon;
+}
+
 - (void)onAddressChange:(NSURL*)url {
   if ([url.absoluteString hasPrefix:@"chrome-error://"]) {
     return;
@@ -6353,13 +6387,8 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     _safetyTipSuggestedURL = nil;
     f |= DewStateFieldSafetyTip;
   }
-  if (hostChanged && (_faviconURL || _pendingFaviconURL)) {
-    _faviconURL = nil;
-    _faviconURLFetched = nil;
-    _pendingFaviconURL = nil;
-    ++_faviconFetchGen;
-    f |= DewStateFieldFavicon;
-    [self.delegate browser:self didUpdateFavicon:nil];
+  if (hostChanged) {
+    f |= [self forgetFavicon];
   }
   // Refresh history whenever this isn't a fresh doc-1 initial address (e.g. doc > 1, existing history, or SPA
   // `history.pushState` / `#fragment` change on doc 1 where `prevURL` already held a prior address).
@@ -6650,7 +6679,25 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
 }
 
-- (void)onLoadStartMainFrame:(NSURL*)documentURL {
+/// Whether the document committing at `url` is a New Tab page's about:blank: the one on its way, one of the history's gone
+/// back or forward to, or the one showing, loaded again (a tab Chrome made can commit about:blank twice). Not one asked
+/// for by name, by the app or by an extension (`fromAPI`).
+- (void)noteNewTabBlankCommitted:(NSURL*)url historyMove:(BOOL)historyMove fromAPI:(BOOL)fromAPI {
+  const BOOL shown = self.showsNewTabPage, blank = [url.absoluteString isEqualToString:@"about:blank"];
+  _documentIsNewTabBlank = blank && !_namedBlankOnItsWay && (_newTabBlankOnItsWay || historyMove || (_documentIsNewTabBlank && !fromAPI));
+  _namedBlankOnItsWay = NO;
+  if (blank) {
+    _newTabBlankOnItsWay = NO;  // (Another document's commit was on its way before it: it still comes.)
+  }
+  if (self.showsNewTabPage != shown) {
+    [self notify:DewStateFieldURL];
+  }
+}
+
+- (void)onLoadStartMainFrame:(NSURL*)documentURL historyMove:(BOOL)historyMove fromAPI:(BOOL)fromAPI {
+  if (_historyHasNewTabBlank) {
+    [self noteNewTabBlankCommitted:documentURL historyMove:historyMove fromAPI:fromAPI];
+  }
   if (_active) {
     DewPumpNoteFastLoadBurst();  // visible document commit: avoid 33 ms pump watchdog stall before FCP
   }
@@ -6818,6 +6865,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   _chromeMadeFirstPage = NO;
   if (![url.absoluteString isEqualToString:@"about:blank"]) {
     _openedForChromeNewTabPage = NO;  // on its way somewhere (an extension's tabs.update): no longer a blank anchor tab
+    _newTabBlankOnItsWay = NO;
   }
   _pendingNavigationURL = url;
   _lastNavigationIsPost = post;  // a redirect can turn a POST into a GET (302, 303)

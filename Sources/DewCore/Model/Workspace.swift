@@ -166,9 +166,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var tabsArray: [BrowserTab] { tabs }
 
   /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then (with
-  /// Classic sidebar on, as before the Pinned section). Not with "Allow multiple empty pages" on: the button opens another.
+  /// Classic sidebar on, as before the Pinned section). Not for one an extension holds, nor with "Allow multiple empty
+  /// pages" on: the button opens another.
   public func holdsFreshNewPage(inSide: Bool) -> Bool {
-    library?.multipleEmptyPagesSetting() != true && (inSide ? secondaryTabs : primaryTabs).contains(where: \.isFreshNewPage)
+    library?.multipleEmptyPagesSetting() != true && (inSide ? secondaryTabs : primaryTabs).contains(where: \.isUnusedNewPage)
   }
 
   public func addToTabs(_ tab: BrowserTab) {
@@ -543,8 +544,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isBuiltIn: Bool { isSpecial || isPlayground }
   public var isSelectMode: Bool { !liveState.selection.isEmpty }
   /// No folders, and no page but New Pages with nothing on them.
-  var holdsNothing: Bool { folders.isEmpty && tabs.allSatisfy(\.isFreshNewPage) }
-  public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isFreshNewPage) }
+  var holdsNothing: Bool { folders.isEmpty && tabs.allSatisfy(\.isUnusedNewPage) }
+  public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isUnusedNewPage) }
   /// Not private, on a profile other than Personal.
   public var hasOwnDataStore: Bool { !isPrivate && profileID != nil }
 

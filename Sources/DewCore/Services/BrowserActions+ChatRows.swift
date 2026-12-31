@@ -78,6 +78,9 @@ extension BrowserActions {
     } else if workspace === library.currentWorkspace, library.activeFavorite == nil, let empty = workspace.primaryTab,
               empty.isFreshNewPage, !empty.pinned {
       empty.liveState.goesWhenLeft = false
+      // An extension's tab behind it goes: the chat holds none.
+      empty.liveState.keptForExtension = false
+      fx.unload(empty)
       removeSubtab(empty, canUndo: false)
       empty.url = DewPage.agentThreadURL(id)
       row = empty

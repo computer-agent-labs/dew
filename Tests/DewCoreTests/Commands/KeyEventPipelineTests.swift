@@ -365,6 +365,27 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.lastExecutedCommandID, .newPage)
   }
 
+  /// Over a New Page its own search is up under the popup: the popup's page has Esc, and the search stays. Any other bar
+  /// or sheet over the page takes it.
+  func testEscInAnExtensionPopupOverANewPageIsThePopups() {
+    func escape() -> KeyDispatch {
+      pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1b}"), snapshot: popup(editable: false))
+    }
+    env.run(.newPage)
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+    XCTAssertEqual(escape(), .passThrough)
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "the search stays")
+    // A card over the page (a site's sign-in) has its Esc too, with the keyboard in it.
+    context.isShowingUIModal = true
+    let cardField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: true))
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1b}"), snapshot: cardField), .passThrough)
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "the search stays under the card")
+    context.isShowingUIModal = false
+    env.modals.dismiss()
+    env.modals.present(.help)
+    XCTAssertEqual(escape(), .consume, "Help's, not the popup's")
+  }
+
   func testExtensionPopupWithoutAFocusedFieldKeepsAppShortcuts() {
     XCTAssertEqual(env.strictMappingState(popup(editable: false)), .app, "old rule: Dew shortcuts work over a popup")
     XCTAssertEqual(press("d", [], popup(editable: false)).down, .consume)
