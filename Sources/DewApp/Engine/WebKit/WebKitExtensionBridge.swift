@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import DewEngine
-import JavaScriptCore
 import WebKit
 
 /// One extension, Chromium's, for WebKit pages: the router between a WebKit page's content scripts (Dew's shim,
@@ -1959,21 +1958,11 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
   }
 
-  /// `source` as the expression it is, when it's one (every `func` is: "(function)(arguments)"), else nil. JavaScriptCore's
-  /// parser decides: it runs nothing. It reads the text as an async arrow's body, as the page will await it, inside
-  /// brackets the page's wrapper doesn't use, so text that would close that wrapper isn't one.
+  /// `source` as the expression it is, when it's one that starts with "(" (every `func` is: "(function)(arguments)").
+  /// Anything else, a file, is a program (`WebKitScriptSource.expression`).
   static func expression(_ source: String) -> String? {
-    var expression = source.trimmingCharacters(in: .whitespacesAndNewlines)
-    if expression.hasSuffix(";") { expression.removeLast() }
-    guard expression.hasPrefix("(") else { return nil }
-    let parser = Self.parser ?? JSGlobalContextCreate(nil)
-    Self.parser = parser
-    let text = Array("async () => [(\n\(expression)\n)]".utf16)
-    let script = JSStringCreateWithCharacters(text, text.count)
-    defer { JSStringRelease(script) }
-    return JSCheckScriptSyntax(parser, script, nil, 0, nil) ? expression : nil
+    source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("(") ? WebKitScriptSource.expression(source) : nil
   }
-  private static var parser: JSGlobalContextRef?
 
   /// `source` in the page's own world, never through eval (a page's policy can refuse it there), as WebKit's own
   /// extensions run theirs. An `expression` is a function's body, after the origin check, and is awaited, as in Chrome.
@@ -1989,8 +1978,7 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       }
     }
     // The check goes first, so a file's own "use strict", after any comments, is said again ahead of it.
-    let directive = #"^(?:\s++|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+\*/)*+(["'])use strict\1"#
-    let strict = source.range(of: directive, options: .regularExpression) == nil ? "" : "'use strict'; "
+    let strict = WebKitScriptSource.strictPrefix(source)
     do {
       return try await webView.evaluateJavaScript("\(strict)if (location.origin !== \(jsonString(origin))) throw '\(movedOn)';\n\(source)",
                                                   in: frame, contentWorld: .page)

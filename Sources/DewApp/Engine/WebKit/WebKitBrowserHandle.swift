@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 import WebKit
 
 /// One WebKit page (`WebKitBrowserEngine`) behind Dew's `BrowserHandle`: a `WKWebView` in a view of the page's color.
@@ -976,12 +977,16 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
 
-  /// The result's JSON, as a Chromium page gives it (nil for undefined). WebKit gives every script a user gesture.
+  /// The result's JSON, as a Chromium page gives it (nil for undefined), in the page's own world and never through
+  /// `eval` (`WebKitScriptSource.evaluate`), which the page's policy may refuse and the page may replace. What it threw
+  /// is said as a Chromium page says it (`EngineError.javaScript`). WebKit gives every script a user gesture.
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     if refusesAppScripts { throw RefusedWithoutDew(description: DeveloperMode.refusedWithoutDew) }
-    let value = try await webView.callAsyncJavaScript("const v = await (0, eval)(s); return v === undefined ? null : JSON.stringify(v);",
-                                                      arguments: ["s": script], in: nil, contentWorld: .page)
-    return value as? String
+    do {
+      return try await WebKitScriptSource.evaluate(script, in: .page, of: webView)
+    } catch let error as WKError where error.code == .javaScriptExceptionOccurred {
+      throw EngineError.javaScript((error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription)
+    }
   }
 
   /// An app script call on a page running without Dew (`refusesAppScripts`).

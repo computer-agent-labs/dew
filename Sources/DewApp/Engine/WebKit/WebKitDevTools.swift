@@ -244,22 +244,39 @@ final class WebKitDevTools {
       // The expression as the function's body: nothing for a page's Content Security Policy to refuse.
       answer = try await webView.callAsyncJavaScript(wrap("const __v = (\n\(expression)\n)"), arguments: [:], in: nil, contentWorld: world)
     } catch {
-      // Only statements that aren't an expression (a SyntaxError) go again, through `eval` (which a page's policy may
-      // refuse in its own world), and only in the same document: anything else (a navigation meanwhile) is the answer.
+      // Only statements that aren't an expression (a SyntaxError) go again, and only in the same document: anything else
+      // (a navigation meanwhile) is the answer. In a world of its own, through `eval` (a page's policy doesn't reach it
+      // there, and the page can't replace it), awaited; in the page's own world, as a program (`eval` may be refused
+      // there), not awaited.
       let ns = error as NSError
       let message = ns.userInfo["WKJavaScriptExceptionMessage"] as? String ?? ""
       guard document == began else { return Self.exception("Execution context was destroyed.") }
       guard ns.domain == WKError.errorDomain, ns.code == WKError.javaScriptExceptionOccurred.rawValue, message.contains("SyntaxError") else {
         return Self.exception(message.isEmpty ? ns.localizedDescription : message)
       }
-      answer = try await webView.callAsyncJavaScript(wrap("const __v = (0, eval)(__e)"), arguments: ["__e": expression], in: nil,
-                                                     contentWorld: world)
+      guard worldName.isEmpty else {
+        return Self.result(try await webView.callAsyncJavaScript(wrap("const __v = (0, eval)(__e)"), arguments: ["__e": expression],
+                                                                 in: nil, contentWorld: world))
+      }
+      do {
+        return ["result": Self.remoteObject(try await WebKitScriptSource.program(expression, in: world, of: webView))]
+      } catch let error as WKError where error.code == .javaScriptResultTypeIsUnsupported {
+        return Self.exception(WebKitScriptSource.Unreturnable().description)
+      } catch {
+        let ns = error as NSError
+        return Self.exception(ns.userInfo["WKJavaScriptExceptionMessage"] as? String ?? ns.localizedDescription)
+      }
     }
+    return Self.result(answer)
+  }
+
+  /// The wrapper's answer (`finish`, or what it caught), as `Runtime.evaluate` answers.
+  private static func result(_ answer: Any?) -> [String: Any] {
     guard let object = answer as? [String: Any] else { return ["result": ["type": "undefined"]] }
     if let failure = object["m"] as? String {
       // WebKit's `stack` has no message: it goes first.
       let stack = (object["x"] as? String).flatMap { $0.isEmpty || $0 == failure ? nil : $0 }
-      return Self.exception(failure, stack: stack.map { "\(failure)\n\($0)" })
+      return exception(failure, stack: stack.map { "\(failure)\n\($0)" })
     }
     let type = object["t"] as? String ?? "undefined"
     var result: [String: Any] = ["type": type]
@@ -272,6 +289,25 @@ final class WebKitDevTools {
     }
     if let description = object["d"] as? String { result["description"] = description }
     return ["result": result]
+  }
+
+  /// A program's value, as WebKit hands it over, as `Runtime.evaluate` describes it.
+  private static func remoteObject(_ value: Any?) -> [String: Any] {
+    switch value {
+    case nil: return ["type": "undefined"]
+    case is NSNull: return ["type": "object", "subtype": "null", "value": NSNull()]
+    case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID():
+      return ["type": "boolean", "value": number.boolValue, "description": number.boolValue ? "true" : "false"]
+    case let number as NSNumber where !number.doubleValue.isFinite:
+      // JSON has no word for these (`JSONSerialization` would raise): the protocol's own, as on a Chromium page.
+      let word = number.doubleValue.isNaN ? "NaN" : number.doubleValue > 0 ? "Infinity" : "-Infinity"
+      return ["type": "number", "unserializableValue": word, "description": word]
+    case let number as NSNumber: return ["type": "number", "value": number, "description": number.stringValue]
+    case let text as String: return ["type": "string", "value": text, "description": text]
+    case let value?:
+      let json = WebKitScriptSource.json(value).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8), options: [.fragmentsAllowed]) }
+      return ["type": "object", "description": value is [Any] ? "Array" : "Object"].merging(json.map { ["value": $0] } ?? [:]) { a, _ in a }
+    }
   }
 
   private static func exception(_ text: String, stack: String? = nil) -> [String: Any] {

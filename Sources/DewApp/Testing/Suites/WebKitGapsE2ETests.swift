@@ -893,6 +893,77 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         app.setDeveloperSpeedFactor(1)
         _ = try await ctx.waitForJS(b, "window.__a.playbackRate === 1", timeout: 5)
       }
+
+      // Dew's own scripts in a WebKit page's world run without `eval`, which a page's policy can refuse there: they
+      // answer as on a page with no policy. An expression is awaited and its error is the caller's; statements can run
+      // twice (their `let` names stay in them), and their `var` names are the page's. With them, the checks that
+      // lift an engine switch's cover and offer translation.
+      s.test("page scripts: Dew's scripts answer on a WebKit page whose policy refuses eval: a value, a promise, an error, statements twice",
+             timeout: 60, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, b) = try await Self.page(ctx, app, d, w, "/webkit-scripts/strict.html")
+        ctx.expectEqual(try await b.evaluateJavaScript("document.title"), "\"A page that refuses eval\"", "an expression")
+        ctx.expectEqual(try await b.evaluateJavaScript("Promise.resolve(5)"), "5", "a promise, awaited")
+        ctx.expectEqual(try await b.evaluateJavaScript("void 0"), nil, "undefined")
+        var rejected: Error?
+        do { _ = try await b.evaluateJavaScript("Promise.reject(new Error('boom'))") } catch { rejected = error }
+        ctx.expect(rejected.map { "\($0)".contains("boom") } == true, "a rejection is the caller's error", rejected.map { "\($0)" } ?? "it answered")
+        var thrown: Error?
+        do { _ = try await b.evaluateJavaScript("throw new Error('bang')") } catch { thrown = error }
+        ctx.expect(thrown.map { "\($0)".contains("bang") } == true, "a throw is the caller's error", thrown.map { "\($0)" } ?? "it answered")
+        ctx.expectEqual(try await b.evaluateJavaScript("let a = 1; a + 1"), "2", "statements")
+        ctx.expectEqual(try await b.evaluateJavaScript("let a = 1; a + 1"), "2", "the same statements again")
+        ctx.expectEqual(try await b.evaluateJavaScript("var kept = 3; kept * 2"), "6", "var statements")
+        ctx.expectEqual(try await b.evaluateJavaScript("kept"), "3", "a var is the page's")
+        // Statements that end in a promise aren't awaited: they say so, never "no value".
+        var unreturnable: Error?
+        do { _ = try await b.evaluateJavaScript("const x = 1; Promise.resolve(x)") } catch { unreturnable = error }
+        ctx.expect(unreturnable is WebKitScriptSource.Unreturnable, "statements ending in a promise say they can't hand it back",
+                   unreturnable.map { "\($0)" } ?? "it answered")
+        ctx.expectEqual(try await b.evaluateJavaScript("navigator.userActivation.isActive", userGesture: true), "true", "with a user gesture")
+        ctx.expect(await b.drewSomething(), "the draw check answers")
+        ctx.expect(await b.sampleLanguage() != nil, "the language sample answers")
+      }
+
+      // A page that replaces `eval` doesn't get Dew's scripts through it. (It can still replace what a script calls,
+      // `JSON.stringify` among them, as before.)
+      s.test("page scripts: a WebKit page that replaces eval doesn't get Dew's scripts through it", timeout: 60, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, b) = try await Self.page(ctx, app, d, w, "/webkit-scripts/replaced-eval.html")
+        ctx.expectEqual(try await b.evaluateJavaScript("document.title"), "\"A page that replaces eval\"", "an expression")
+        ctx.expectEqual(try await b.evaluateJavaScript("let a = 1; a + 1"), "2", "statements")
+        ctx.expectEqual(try await b.evaluateJavaScript("window.evalCalls"), "0", "the page's eval was never called")
+      }
+
+      // `dew` on such a page: `js` answers, errors as errors; click and type (which first ask whether the page is
+      // hidden) reach it.
+      s.test("page scripts: dew js, click and type work on a WebKit page whose policy refuses eval", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let (dew, _) = try await UISuites().dewTool(ctx, delegate)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/webkit-scripts/strict.html")
+        let id = tab.id.uuidString
+        let title = await dew(["js", "--tab", id, "document.title"])
+        ctx.expect(title.status == 0 && title.stdout.contains("A page that refuses eval"), "dew js answers", title.stderr)
+        for run in 1...2 {
+          let statements = await dew(["js", "--tab", id, "let a = 1; a + 1"])
+          ctx.expect(statements.status == 0 && statements.stdout.contains("2"), "dew js statements, run \(run)", statements.stderr)
+        }
+        let thrown = await dew(["js", "--tab", id, "throw new Error('bang')"])
+        ctx.expect(thrown.status != 0 && thrown.stderr.contains("JavaScript error: Error: bang"), "dew js says the error as on a Chromium page",
+                   thrown.stderr)
+        let promised = await dew(["js", "--tab", id, "const x = 1; (async () => x + 1)()"])
+        ctx.expect(promised.status != 0 && promised.stderr.contains("the script ran") && promised.stderr.contains("one expression"),
+                   "dew js says the script ran, and to write it as one expression", promised.stderr)
+        let awaited = await dew(["js", "--tab", id, "(async () => { const x = 1; return x + 1; })()"])
+        ctx.expect(awaited.status == 0 && awaited.stdout.contains("2"), "as one expression it's awaited", awaited.stderr)
+        let clicked = await dew(["click", "#button", "--tab", id])
+        ctx.expect(clicked.status == 0, "dew click", clicked.stderr)
+        _ = try await ctx.waitForJS(b, "document.getElementById('button').textContent === 'Pressed'", timeout: 5)
+        let typed = await dew(["type", "Ada", "--into", "#name", "--tab", id])
+        ctx.expect(typed.status == 0, "dew type", typed.stderr)
+        _ = try await ctx.waitForJS(b, "document.getElementById('name').value === 'Ada'", timeout: 5)
+      }
     }]
   }
 

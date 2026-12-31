@@ -558,6 +558,11 @@ extension UISuites {
                       "an awaited value, by value")
       ctx.expectEqual(try await value("var q = 2; q * 3", in: world) as? Int, 6, "statements, not only an expression")
       ctx.expect((try await value("throw new Error('nope')", in: world) as? String)?.contains("nope") == true, "an exception says so")
+      // Statements in the page's own world ending in a number JSON has no word for: the protocol's word for it.
+      for (script, word) in [("let n; n + 1", "NaN"), ("var big = 1; big / 0", "Infinity"), ("var small = -1; small / 0", "-Infinity")] {
+        let result = try await call("Runtime.evaluate", ["expression": script, "returnByValue": true])["result"] as? [String: Any]
+        ctx.expectEqual(result?["unserializableValue"] as? String, word, "the page's world: \(script)")
+      }
 
       // A binding in that world: the page's calls come back as events of its context.
       var calls: [(String, Int)] = []
