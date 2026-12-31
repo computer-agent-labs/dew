@@ -719,6 +719,15 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, newPageBar(), "⌘T: its search again")
     env.modals.dismiss()
     XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "asked for again: it comes back by itself as before")
+    // Not while a mini-window has the keyboard, which it would take; back in the browser window it does.
+    env.modals.dismiss()
+    context.miniWindowTabID = UUID()
+    context.clearLog()
+    XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "a mini-window has the keyboard")
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains("bringWindowForward"))
+    context.miniWindowTabID = nil
+    XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "back in the browser window")
   }
 
   /// "Allow multiple empty pages" on: ⌘T on a New Page opens another, its search ready, and Esc leaves the page there in

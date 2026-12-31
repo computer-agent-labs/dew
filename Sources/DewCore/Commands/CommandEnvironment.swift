@@ -621,11 +621,12 @@ public final class CommandEnvironment {
   /// field. Only on a New Page that showed its own search (⌘T's, Q's, a New Page click's, New Side Page's) and, under
   /// Modern, whose search its Esc didn't leave (Classic, switched to since,
   /// shows it again), in the pane that has the keyboard, else the one the last search was in; only where the page's own
-  /// search may show, with no modal up, and not under the tour's card (`newPageSearchComesBackByItself`). True when it
-  /// presented one.
+  /// search may show, with no modal up, and not under the tour's card (`newPageSearchComesBackByItself`). Not while a
+  /// mini-window has the keyboard (Esc on Settings opened from it just gave it back): presenting it would bring the
+  /// browser window forward again; it comes back with that window (`NewPageSearchHost`). True when it presented one.
   @discardableResult
   public func restoreEmbeddedNewPageSearch() -> Bool {
-    guard modals.modal == nil, newPageSearchComesBackByItself() else { return false }
+    guard modals.modal == nil, context.miniWindowTabID == nil, newPageSearchComesBackByItself() else { return false }
     let inSide = ownSearchPaneIsSide
     guard let page = inSide ? context.secondaryTabID : context.primaryTabID, ownSearch.pages.contains(page),
           shortcuts.mappingMode != .modern || !ownSearch.left.contains(page),

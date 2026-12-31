@@ -335,6 +335,69 @@ extension UISuites {
       }
     }
 
+    // Settings or the command bar opened from a mini-window while the browser window shows a New Page with its own search:
+    // Esc gives the mini-window the keyboard and it keeps it (the New Page's search doesn't bring its window forward again).
+    // The search is back once the person goes to the browser window.
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      s.test("mini-window: Esc on what it opened over a New Page leaves it the keyboard (\(mode))",
+             requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let env = try ctx.unwrap(app.commandSystem?.env, "the command environment")
+        let t = try await ctx.workspace(d, "Mini over New Page", tree: [("shown", [])])
+        await d.e2eSelectTab(id: t["shown"])
+        let before = env.shortcuts.mappingMode
+        ctx.onCleanup { env.modals.dismiss(); env.setMappingMode(before) }
+        env.setMappingMode(mode)
+        @MainActor func searchUp() -> Bool {
+          w.isKeyWindow && env.isEmbeddedNewPageSearch(env.modals.modal)
+            && w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        }
+        try await ctx.env.ensureForeground(w)
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("a New Page with its own search, the caret in it", timeout: 5) {
+          app.displayedPrimaryTab?.isFreshNewPage == true && searchUp()
+        }
+        let m = try await LinkMiniWindow.open(ctx, d, try ctx.fixture("/tab", ["n": "70", "via": LinkMiniWindow.via()]))
+        try await ctx.waitUntil("the link's page shows", timeout: 10) {
+          d.e2eBrowser(tabID: m.link.id.uuidString).map { $0.view.window === m.mini && !$0.state.isLoading } == true
+        }
+        var became: [String] = []
+        let token = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { note in
+          let window = (note.object as AnyObject?).map(ObjectIdentifier.init)
+          MainActor.assumeIsolated {
+            became.append(window == ObjectIdentifier(m.mini) ? "mini-window" : window == ObjectIdentifier(w) ? "browser window" : "other")
+          }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        for (key, name) in [(",", "Settings"), ("k", "Command Line")] as [(Character, String)] {
+          try await ctx.env.ensureForeground(m.mini)
+          try await ctx.waitUntil("\(name): the mini-window has the keyboard", timeout: 3) { NSApp.keyWindow === m.mini }
+          await ctx.sleep(0.4)
+          let modifiers: NSEvent.ModifierFlags = key == "k" && mode == .classic ? [.command, .shift] : .command
+          for event in CommandTrackSuites.keyEvents(key, modifiers: modifiers, in: m.mini) { NSApp.postEvent(event, atStart: false) }
+          try await ctx.waitUntil("\(name): it opens in the browser window, in front", timeout: 5) {
+            guard w.isKeyWindow else { return false }
+            if key == "k" { return env.modals.modal?.isLazySearch == true && !env.isEmbeddedNewPageSearch(env.modals.modal) }
+            if case .accountPreferences? = env.modals.modal { return true }
+            return false
+          }
+          await ctx.sleep(0.5)
+          became = []
+          await E2EInput.press(.escape, in: w)
+          _ = await ctx.poll(timeout: 2) { became.contains("mini-window") }
+          // Long enough for the New Page's search to ask for itself back.
+          await ctx.sleep(1.5)
+          ctx.log("\(name): after Esc, the keyboard went to \(became.joined(separator: ", then ")); modal \(env.modals.modal == nil ? "none" : searchUp() ? "the New Page's search" : "another")")
+          ctx.expect(became.first == "mini-window", "\(name): Esc gives the mini-window the keyboard", became.joined(separator: ", "))
+          ctx.expect(NSApp.keyWindow === m.mini && !became.contains("browser window"), "\(name): and it keeps it", became.joined(separator: ", "))
+          w.makeKeyAndOrderFront(nil)
+          _ = await ctx.poll(timeout: 3) { searchUp() }
+          ctx.expect(searchUp() && app.displayedPrimaryTab?.isFreshNewPage == true, "\(name): back in the browser window, the New Page has its search, the caret in it")
+        }
+      }
+    }
+
     // A closed Peek comes back where it was too. One over the mini-window's own page comes back there, and the
     // mini-window stays in front: the browser window doesn't come forward. One closed in the browser window comes back
     // there, and that window comes forward with it. One over another mini-window's page comes back there, and that

@@ -165,6 +165,8 @@ final class NewPageSearchHost: NSView {
       r.add(env.modals.modalID)
       r.add(env.modals.modal != nil)
       r.add(self.app.isActiveWindow)
+      // The keyboard back from a mini-window: a search that didn't come back while it was there does now.
+      r.add(self.app.isKeyWindow)
       // The Side Page's search goes when the split screen closes under it (or another side view takes its place).
       if self.inSide { r.add(self.app.sidePageShown) }
       // The glass's tint follows the palette's background (Magic: the picture's color).
