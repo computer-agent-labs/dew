@@ -112,12 +112,15 @@ final class ApplePasswordsKeeperTests: XCTestCase {
     nc.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
     nc.arguments = ["-U", keeping.socketPath]
     let input = Pipe(), output = Pipe()
+    // The keeper may close the line before the hello is written, which ends `nc` first: the write then fails, quietly
+    // (a line closed before the hello is a refusal too), rather than ending this process with SIGPIPE.
+    _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
     nc.standardInput = input
     nc.standardOutput = output
     try nc.run()
     var hello = try JSONSerialization.data(withJSONObject: ["op": "hello", "v": ApplePasswordsKeeperWire.version])
     hello = withUnsafeBytes(of: UInt32(hello.count).littleEndian) { Data($0) } + hello
-    input.fileHandleForWriting.write(hello)
+    try? input.fileHandleForWriting.write(contentsOf: hello)
     // The keeper closes a refused line at once, which ends `nc`; one that answered instead leaves it open, so it's ended
     // after a while and what it heard read.
     DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if nc.isRunning { nc.terminate() } }
