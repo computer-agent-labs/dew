@@ -232,6 +232,9 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
         }
 
         @MainActor func submitLogin(_ username: String, _ password: String) async throws {
+          // The form goes once signed in: back for the next login.
+          _ = try await ctx.js(browser, "(window.__answer = 'in', showLogin(), true)")
+          try await ctx.waitUntil("the login form is found", timeout: 5) { passwords.controller.tabsWithLoginFields.contains(tab) }
           _ = try await ctx.js(browser, """
             (function () { var u = document.getElementById('u'), p = document.getElementById('p');
               u.value = '\(username)'; p.value = '\(password)'; document.getElementById('login').requestSubmit(); return true; })()
@@ -251,7 +254,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
             watch()
             return helper.panels - before == panels && outcome()
           }
-          _ = await ctx.poll(timeout: 1.5, interval: 0.1) {
+          _ = await ctx.poll(timeout: 3, interval: 0.1) {
             watch()
             return offered
           }
@@ -400,7 +403,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           passwords.applePasswords.e2eUse(helper, session: nil)
           passwords.askedToConnectAtField = false
           try await ctx.waitUntil("not paired", timeout: 5) { !passwords.applePasswordsPaired }
-          try await ctx.waitForJS(browser, "(() => { const u = document.getElementById('u'), p = document.getElementById('p'); u.value = ''; p.value = ''; u.blur(); return true })()",
+          try await ctx.waitForJS(browser, "(() => { const u = document.getElementById('u'), p = document.getElementById('p'); showLogin(); u.value = ''; p.value = ''; u.blur(); return true })()",
                                   timeout: 5)
           try await clickInPage(ctx, browser, w, "document.getElementById('u')")
           try await ctx.waitUntil("the code to type", timeout: 10) { passwords.connecting?.step == .enterCode }

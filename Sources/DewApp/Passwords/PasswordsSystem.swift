@@ -88,6 +88,13 @@ final class PasswordsSystem {
   /// The shell shows `savePopover(tabID:)` from the title-bar key button; otherwise prompts use the `.savePassword`
   /// modal.
   @ObservationIgnored var showsSavePromptInTitleBar = false
+  /// When the person last typed, and when a save prompt last came up by itself (system uptime).
+  @ObservationIgnored private var lastTypedAt: TimeInterval = 0
+  @ObservationIgnored private var promptCameUpAt: TimeInterval = 0
+  /// Per page, its prompt waiting for a pause in typing.
+  @ObservationIgnored private var promptsAfterTyping: [UUID: Task<Void, Never>] = [:]
+  /// The key button is asking: its prompt doesn't come up by itself.
+  @ObservationIgnored private var keyButtonAsks = false
   /// The pop-ups a page opened (a site's "Sign in" window), each a page of its own here, by its page id
   /// (`PasswordsSystem+Popups.swift`).
   @ObservationIgnored var popupPages: [UUID: PopupPage] = [:]
@@ -188,6 +195,11 @@ final class PasswordsSystem {
     controller.onTouchedRowAction = { [weak self] tabID, action, proof in self?.perform(action, tabID: tabID, proof: proof) }
     controller.offersUnsureLogins = true
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
+    controller.onWithdrawSave = { [weak self] _, pending in
+      guard let modals = self?.env.modals, case let .savePassword(host, username, _, _)? = modals.modal,
+            host == pending.host, username == pending.username else { return }
+      modals.dismiss()
+    }
     controller.onSavedThroughPanel = { Analytics.capture(.passwordSaved) }
     controller.onSavedStrongPassword = { [weak self] _ in
       Analytics.capture(.passwordSaved)
@@ -427,9 +439,10 @@ final class PasswordsSystem {
     return handled
   }
 
-  /// `url`: the new document's (nil: the page's as `mainFrameURL` reads it).
-  func tabDidNavigate(_ tabID: UUID, url: URL? = nil) {
-    controller.tabDidNavigate(tabID)
+  /// `url`: the new document's (nil: the page's as `mainFrameURL` reads it). `byPerson`: `TabRuntime.takePersonMove`.
+  func tabDidNavigate(_ tabID: UUID, url: URL? = nil, byPerson: Bool = false) {
+    let document = url ?? browserForTab(tabID)?.state.documentURL
+    controller.tabDidNavigate(tabID, byPerson: byPerson, failed: document?.scheme?.lowercased() == "chrome-error")
     // A server's sign-in answered on this page: the server let it through ("Save password?").
     controller.httpAuthPageLoaded(tabID: tabID, url: url)
     // Still watched for Dew Agent (the same site's next page, a two-step sign-in's): the login script goes on it again.
@@ -441,14 +454,16 @@ final class PasswordsSystem {
 
   /// The page's browser went away (marked done, its workspace deleted or archived, freed): its pending saves go,
   /// and so does a save prompt showing for it, which would otherwise stay over the next page.
-  func tabDidClose(_ tabID: UUID) {
+  /// `switchesEngine`: another engine loads the page again, and its logins to save stay.
+  func tabDidClose(_ tabID: UUID, switchesEngine: Bool = false) {
     let promptGoes: Bool
     switch env.modals.modal {
+    case .savePassword where switchesEngine: promptGoes = false
     case let .savePassword(host, username, _, _): promptGoes = controller.isPromptOrphaned(byClosing: tabID, host: host, username: username)
     case .saveCardDetails(let id), .saveAddress(let id): promptGoes = id == tabID
     default: promptGoes = false
     }
-    controller.tabDidClose(tabID)
+    if switchesEngine { controller.tabDidSwitchEngine(tabID) } else { controller.tabDidClose(tabID) }
     autofill?.tabDidClose(tabID)
     if promptGoes { env.modals.dismiss() }
   }
@@ -472,8 +487,11 @@ final class PasswordsSystem {
       presentSaveModal(pending, for: tabID)
       return
     }
-    if controller.offerUnsureLogin(tabID: tabID) {
-      // Asked already where the page is the key window's (`pendingSaveDidChange`), or by the password app's own panel.
+    keyButtonAsks = true
+    let offered = controller.offerUnsureLogin(tabID: tabID)
+    keyButtonAsks = false
+    if offered {
+      // Nothing pending: the password app's own panel asks.
       if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar, env.modals.modal == nil { presentSaveModal(pending, for: tabID) }
       return
     }
@@ -708,14 +726,39 @@ final class PasswordsSystem {
   // MARK: Save prompts
 
   /// Prompts right away for the page(s) of the key window: the key mini-window's (it asks there), else the main
-  /// window's visible pages. Other tabs keep theirs for the key button.
+  /// window's visible pages. Other tabs keep theirs for the key button. A login that worked can bring it up while the
+  /// person types on the page they landed on, so it waits for a pause.
   func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
     let keyWindowTabs = context.miniWindowTabID.map { [$0] } ?? [context.primaryTabID, context.secondaryTabID].compactMap { $0 }
-    guard !showsSavePromptInTitleBar, env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
+    promptsAfterTyping.removeValue(forKey: tabID)?.cancel()
+    guard !keyButtonAsks, !showsSavePromptInTitleBar, env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
+    let typingLeft = Self.typingPause - (ProcessInfo.processInfo.systemUptime - lastTypedAt)
+    guard typingLeft <= 0 else {
+      promptsAfterTyping[tabID] = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(typingLeft))
+        guard !Task.isCancelled, let self else { return }
+        promptsAfterTyping[tabID] = nil
+        guard controller.pendingSaves[tabID] == pending else { return }
+        pendingSaveDidChange(tabID, pending)
+      }
+      return
+    }
     presentSaveModal(pending, for: tabID)
+    promptCameUpAt = ProcessInfo.processInfo.systemUptime
+    env.modals.escapeOverride = { [weak self] in self?.promptJustCameUp == true }
+  }
+
+  private static let typingPause: TimeInterval = 1.5
+
+  /// A save prompt that came up by itself takes no key or click at first: they were meant for the page (design rule M11).
+  var promptJustCameUp: Bool { ProcessInfo.processInfo.systemUptime - promptCameUpAt < 0.5 }
+
+  func noteTyping(_ event: NSEvent) {
+    if event.modifierFlags.isDisjoint(with: [.command, .control]) { lastTypedAt = ProcessInfo.processInfo.systemUptime }
   }
 
   func presentSaveModal(_ pending: PasswordsController.PendingSave, for tabID: UUID) {
+    promptCameUpAt = 0
     env.modals.present(.savePassword(host: pending.host, username: pending.username, password: pending.password, editing: pending.isUpdate),
                        keyboardShortcut: false)
     controller.promptDidShow(for: tabID)

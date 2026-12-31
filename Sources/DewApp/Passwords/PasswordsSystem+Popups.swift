@@ -44,19 +44,25 @@ extension PasswordsSystem {
     tabDidNavigate(id)
   }
 
+  func popupDidFinishLoading(_ popup: any BrowserHandle) {
+    if let id = popupPageID(of: popup) { controller.tabDidFinishLoading(id) }
+  }
+
   /// A pop-up or Peek is no longer one (`TabRuntime.onPopupGone`): closed by its page, the person (Done, "Close pop-up?",
   /// a Peek's ✓) or Dew, or its browser now a page's (popped out, sent to the side, kept). Its state goes; an unanswered
   /// save of its login goes to the page its browser became, else to the page that opened it while that's still open,
   /// which asks. On the next turn: the caller dismisses its card first, and a page closing with it is gone by then.
-  func popupGone(_ popup: any BrowserHandle) {
+  /// `closedItself`: its page closed it, as a sign-in's does once it worked.
+  func popupGone(_ popup: any BrowserHandle, closedItself: Bool = false) {
     guard let id = popupPageID(of: popup), let page = popupPages.removeValue(forKey: id) else { return }
     if credentialsFillPage == id { credentialsFillPage = nil }
     autofill?.tabDidClose(id)
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let successor = self.pageOfBrowser(popup) ?? (self.browserForTab(page.openerTabID) != nil ? page.openerTabID : nil)
+      let itsPage = self.pageOfBrowser(popup)
+      let successor = itsPage ?? (self.browserForTab(page.openerTabID) != nil ? page.openerTabID : nil)
       guard let successor else { self.controller.tabDidClose(id); return }
-      if let handed = self.controller.tabDidClose(id, handingSaveTo: successor) { self.pendingSaveDidChange(successor, handed) }
+      if let handed = self.controller.tabDidClose(id, handingSaveTo: successor, closedItself: closedItself, isSamePage: itsPage != nil) { self.pendingSaveDidChange(successor, handed) }
     }
   }
 }

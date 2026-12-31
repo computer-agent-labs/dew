@@ -90,6 +90,7 @@ final class StrongPasswordTests: XCTestCase {
 
   private func submit(_ controller: PasswordsController, _ username: String, _ password: String, how: String = "sent") {
     send(controller, #"{"type":"submit","token":"\#(token)","username":"\#(username)","password":"\#(password)","how":"\#(how)"}"#)
+    controller.ask(tabID: tab)
   }
 
   /// The person focuses the new-password box and takes the row at `index`.

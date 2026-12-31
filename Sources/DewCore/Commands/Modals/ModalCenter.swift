@@ -205,6 +205,10 @@ public final class ModalCenter {
       // Esc clears its search before it closes the sheet.
       if keyboardShortcut, escapeOverride?() == true { return }
       dismiss()
+    case .savePassword:
+      // Come up by itself, it takes neither Esc nor a click at first.
+      if escapeOverride?() == true { return }
+      dismiss()
     default:
       dismiss()
     }

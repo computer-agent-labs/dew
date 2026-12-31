@@ -24,7 +24,7 @@
 <script>
   function signedIn(username) {
     if (window.opener) window.opener.postMessage({ signedInAs: username }, location.origin);
-    if (new URLSearchParams(location.search).get('stay') === '1') { document.querySelector('h1').textContent = "You're signed in"; return; }
+    if (new URLSearchParams(location.search).get('stay') === '1') { document.querySelector('h1').textContent = "You're signed in"; document.getElementById('login').remove(); return; }
     setTimeout(function () { window.close(); }, 300);
   }
   F.ready();

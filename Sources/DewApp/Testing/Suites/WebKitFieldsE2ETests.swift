@@ -22,6 +22,7 @@ final class WebKitFieldsE2ESuites: E2ESuiteProvider {
         "passwords: the list hangs under a login field the page moves after it's focused",
         "passwords: a site's sign-in pop-up lists the saved logins under its field, a pick fills it, and its sign-in asks to save over the page",
         "passwords: Cancel and Show on a sign-in ask nothing; the key button offers the login and a real sign-in asks",
+        "passwords: \"Save password?\" waits until the login worked: not for a wrong password, and after a code step",
         "passwords: a two-step login's first step lists saved logins; sign-up offers none and saves the new password",
         "passwords: a pick on the email of a form that redraws its password box as the email changes fills both",
         "passwords: a strong password is suggested on a sign-up form and saved once it's sent and can be had back on the login form",

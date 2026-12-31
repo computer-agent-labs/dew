@@ -159,6 +159,14 @@ public final class PasswordsController {
   /// Per page, a login that may not have been sent, for the key button (`PasswordsController+SignInOutcome.swift`).
   var unsureLogins: [UUID: UnsureLogin] = [:]
   @ObservationIgnored var unsureExpiries: [UUID: Task<Void, Never>] = [:]
+  /// Per page, a login that was sent, until the page shows whether it worked, and the last one asked about
+  /// (`PasswordsController+SignInOutcome.swift`).
+  @ObservationIgnored var waitingLogins: [UUID: WaitingLogin] = [:]
+  @ObservationIgnored var askedLogins: [UUID: AskedLogin] = [:]
+  /// Per tab, the login documents its last page had, and whether the person left it (`tabDidNavigate`).
+  @ObservationIgnored private var leftPages: [UUID: (tokens: Set<String>, byPerson: Bool)] = [:]
+  @ObservationIgnored var outcomeTimers: [UUID: Task<Void, Never>] = [:]
+  @ObservationIgnored var waitingExpiries: [UUID: Task<Void, Never>] = [:]
   public private(set) var tabsWithLoginFields: Set<UUID> = []
   /// Tabs where Dew Agent hands a sign-in to the person, or signs in, while another password manager is the default
   /// (`watchForAgent`): the login script runs there only to notice the person's own sign-in and to take Dew Agent's fill,
@@ -200,6 +208,7 @@ public final class PasswordsController {
       if !isActive {
         deactivateManualFills()
         for tabID in Array(unsureLogins.keys) { forgetUnsureLogin(tabID: tabID) }
+        for tabID in Set(waitingLogins.keys).union(askedLogins.keys) { forgetWaitingLogin(tabID: tabID) }
       }
     }
   }
@@ -265,6 +274,8 @@ public final class PasswordsController {
   @ObservationIgnored public var onTouchedRowAction: (UUID, RowAction, TouchProof) -> Void = { _, _, _ in }
   /// A save / update prompt is pending for a tab.
   @ObservationIgnored public var onPendingSave: (UUID, PendingSave) -> Void = { _, _ in }
+  /// A save prompt nobody answered yet no longer stands: the login's form came back.
+  @ObservationIgnored public var onWithdrawSave: (UUID, PendingSave) -> Void = { _, _ in }
   /// A login went through the password app's own panel and Dew Keychain keeps it (`PasswordStore.saveThroughPanel`).
   @ObservationIgnored public var onSavedThroughPanel: () -> Void = {}
   /// A new login was saved with a strong password the person picked, with no prompt.
@@ -392,7 +403,7 @@ public final class PasswordsController {
     if !isActive {
       switch message {
       case .fields, .username: break
-      case let .submit(_, rawUsername, password, _):
+      case let .submit(_, rawUsername, password, _, _):
         let username = rawUsername.isEmpty ? recentUsername(tabID: tabID, frameHost: frameHost) ?? "" : rawUsername
         if !username.isEmpty, let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) {
           let existing = try? store.password(host: frameHost, username: username)
@@ -403,7 +414,8 @@ public final class PasswordsController {
       }
     }
     switch message {
-    case let .fields(token, _, fieldId):
+    case let .fields(token, _, fieldId, form):
+      if let form { formShown(form, token: token, frameHost: frameHost, isMainFrame: isMainFrame, tabID: tabID) }
       let sameSite = SiteMatching.host(of: mainFrameURL(tabID)).map { SiteMatching.samePasswordSite($0, frameHost) } ?? false
       let selectsTarget = sameSite && !(reportedForms[tabID]?.isMainFrame == true && !isMainFrame)
       var frames = reportedFrameTokens[tabID] ?? [:]
@@ -590,22 +602,21 @@ public final class PasswordsController {
     case let .username(_, username):
       recentUsernames[tabID] = (frameHost, username, now())
 
-    case let .submit(_, rawUsername, password, how):
+    case let .after(token, what):
+      pageAsksFor(what, token: token, isMainFrame: isMainFrame, tabID: tabID)
+
+    case let .submit(token, rawUsername, password, how, source):
       if how == .sent { forgetUnsureLogin(tabID: tabID) }
       // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
       guard store.canSave else { return true }
       let username = rawUsername.isEmpty ? recentUsername(tabID: tabID, frameHost: frameHost) ?? "" : rawUsername
       let overPlainHTTP = origin.scheme?.lowercased() == "http"
-      if strongPasswordSent(tabID: tabID, frameHost: frameHost, username: username, password: password, overPlainHTTP: overPlainHTTP) { return true }
-      guard !username.isEmpty else { return true }
-      // Against what Dew keeps, Apple Passwords' logins included only where a fill left a copy: asking the helper for a
-      // password would ask the person for Touch ID.
-      var pending = pendingSave(frameHost: frameHost, username: username, password: password)
-      pending?.overPlainHTTP = overPlainHTTP
-      switch how {
-      case .sent: offerSave(tabID: tabID, pending)
-      case .unsure: holdUnsureLogin(tabID: tabID, frameHost: frameHost, pending)
+      if strongPasswordSent(tabID: tabID, frameHost: frameHost, username: username, password: password, overPlainHTTP: overPlainHTTP) {
+        if how != .unsure { forgetWaitingLogin(tabID: tabID) }
+        return true
       }
+      loginSent(WaitingLogin(frameHost: frameHost, username: username, password: password, overPlainHTTP: overPlainHTTP, token: token,
+                             isMainFrame: isMainFrame, source: source), how: how, namesUser: !rawUsername.isEmpty, tabID: tabID)
     }
     return true
   }
@@ -629,6 +640,14 @@ public final class PasswordsController {
     }
     pendingSaves[tabID] = pending
     onPendingSave(tabID, pending)
+  }
+
+  /// `pending` is no longer asked about. False when it was answered, or another app's panel asks.
+  func withdrawSave(tabID: UUID, _ pending: PendingSave) -> Bool {
+    guard pendingSaves[tabID] == pending else { return false }
+    pendingSaves[tabID] = nil
+    onWithdrawSave(tabID, pending)
+    return true
   }
 
   func isDeclined(_ pending: PendingSave, tabID: UUID) -> Bool {
@@ -696,7 +715,14 @@ public final class PasswordsController {
     }
   }
 
+  /// `token`'s document is still the one its page shows.
+  func isReported(token: String, tabID: UUID) -> Bool { reportedFrameTokens[tabID]?[token] != nil }
+
+  /// The person, not the page, ended `token`'s document: its last message can come after the next page started.
+  func personLeft(token: String, tabID: UUID) -> Bool { leftPages[tabID].map { $0.byPerson && $0.tokens.contains(token) } ?? false }
+
   private func handleReset(token: String, frameOrigin: String, isMainFrame _: Bool, tabID: UUID) {
+    documentWent(token: token, tabID: tabID)
     var matchedOwner = false
     if var frames = reportedFrameTokens[tabID], frames[token]?.frameOrigin == frameOrigin {
       matchedOwner = true
@@ -1407,6 +1433,7 @@ public final class PasswordsController {
     if pick != nil { _ = try keepReplaced(host: pending.host, username: username, by: password) }
     try savePrompted(host: pending.host, username: username, password: password, overPlainHTTP: pending.overPlainHTTP)
     pendingSaves[tabID] = nil
+    askedLogins[tabID] = nil
     storeDidChange()
     if let pick { settle(pick, tabID: tabID, host: pending.host, username: username) }
   }
@@ -1425,15 +1452,38 @@ public final class PasswordsController {
     if let pending = pendingSaves[tabID] {
       declined[tabID, default: []].insert(SavedCredential(host: pending.host, username: pending.username).id)
       if let unsure = unsureLogins[tabID], isDeclined(unsure.login, tabID: tabID) { forgetUnsureLogin(tabID: tabID) }
+      // Another try, sent while Dew was still asking about the first.
+      if let waiting = waitingLogins[tabID], waiting.username == pending.username, SiteMatching.samePasswordSite(waiting.frameHost, pending.host) {
+        forgetWaitingLogin(tabID: tabID)
+      }
     }
     pendingSaves[tabID] = nil
+    askedLogins[tabID] = nil
   }
 
   // MARK: Tab lifecycle
 
   /// Main-frame navigation committed: fields and suggestions belong to the old document (pending saves stay). A watch for
   /// Dew Agent ends when the page goes to another site, the login it noticed with it.
-  public func tabDidNavigate(_ tabID: UUID) {
+  /// `byPerson`: they went there themselves (an address, Back, a reload), not the page. `failed`: it's an error page.
+  public func tabDidNavigate(_ tabID: UUID, byPerson: Bool = false, failed: Bool = false) {
+    if let tokens = reportedFrameTokens[tabID]?.keys, !tokens.isEmpty { leftPages[tabID] = (Set(tokens), byPerson || failed) }
+    documentGone(tabID)
+    pageStarted(tabID: tabID, byPerson: byPerson, failed: failed)
+  }
+
+  /// The page's document finished loading.
+  public func tabDidFinishLoading(_ tabID: UUID) { pageLoaded(tabID: tabID) }
+
+  /// The page goes on in another engine, which loads it again: what it still has to ask stays.
+  public func tabDidSwitchEngine(_ tabID: UUID) {
+    documentGone(tabID)
+    httpAuthAnswers[tabID] = nil
+    httpAuthRefusedFills[tabID] = nil
+    pageReplaced(tabID: tabID)
+  }
+
+  private func documentGone(_ tabID: UUID) {
     if let watched = agentSites[tabID] {
       // The same site as passwords count it (the iOS app's site matching has the same rule).
       let sameSite = SiteMatching.host(of: mainFrameURL(tabID)).map { SiteMatching.samePasswordSite($0, watched.host) } ?? false
@@ -1481,8 +1531,10 @@ public final class PasswordsController {
     agentSites[tabID] = nil
     noticedLogins[tabID] = nil
     if promptedSave?.tabID == tabID { promptedSave = nil }
-    tabDidNavigate(tabID)
+    documentGone(tabID)
+    leftPages[tabID] = nil
     pendingSaves[tabID] = nil
+    forgetWaitingLogin(tabID: tabID)
     forgetUnsureLogin(tabID: tabID)
     panelSaves[tabID] = nil
     recentUsernames[tabID] = nil
@@ -1495,15 +1547,19 @@ public final class PasswordsController {
   /// A page that goes with its save unanswered, handing it to `successor`: a site's sign-in pop-up that closes once its
   /// login is submitted, whose save the page that opened it asks about. Logins declined in it stay declined there; a
   /// save `successor` has pending already is kept. Returns the save `successor` now has from it. A login that may not have
-  /// been sent goes to `successor`'s key button, which asks nothing.
+  /// been sent goes to `successor`'s key button, which asks nothing. One still waiting for its answer has it when the
+  /// pop-up `closedItself`: sites do once the sign-in worked. `isSamePage`: `successor` is the page itself, moved.
   @discardableResult
-  public func tabDidClose(_ tabID: UUID, handingSaveTo successor: UUID) -> PendingSave? {
-    let pending = pendingSaves[tabID]
+  public func tabDidClose(_ tabID: UUID, handingSaveTo successor: UUID, closedItself: Bool = false, isSamePage: Bool = false) -> PendingSave? {
+    let worked = isSamePage ? nil : settleOnClose(tabID: tabID, closedItself: closedItself)
+    if isSamePage { moveWaitingLogin(from: tabID, to: successor) }
+    let pending = pendingSaves[tabID] ?? (store.savesThroughPanel ? nil : worked)
     let wasPrompted = promptedSave?.tabID == tabID
     moveUnsureLogin(from: tabID, to: successor)
     if let picks = strongPicks[tabID] { strongPicks[successor, default: []] += picks }
     if let declinedHere = declined[tabID] { declined[successor, default: []].formUnion(declinedHere) }
     tabDidClose(tabID)
+    if let worked, pending != worked, store.savesThroughPanel { offerSave(tabID: successor, worked) }
     guard let pending, pendingSaves[successor] == nil else { return nil }
     pendingSaves[successor] = pending
     if wasPrompted { promptedSave = (successor, pending.host, pending.username) }
