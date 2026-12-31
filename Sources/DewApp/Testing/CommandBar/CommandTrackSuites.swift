@@ -507,7 +507,13 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let url = try ctx.fixture("/passwords/nested-frames.html")
         let host = url.host() ?? "127.0.0.1"
         try passwords.controller.store.save(host: host, username: "nested-user@example.com", password: "nested-password-1", label: "")
-        ctx.onCleanup { try? passwords.controller.store.delete(host: host, username: "nested-user@example.com") }
+        // The controller caches the store's logins: an earlier test that read them (a save prompt) would leave this
+        // one out of the list.
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: "nested-user@example.com")
+          passwords.controller.storeDidChange()
+        }
         for card in autofill.controller.allCards() { autofill.delete(card) }
         try ctx.require(autofill.save(SavedCard(number: "4242424242424242", expMonth: 4, expYear: 2028),
                                       secret: CardSecret(number: "4242424242424242", nameOnCard: "Jane Appleseed")) == nil, "a saved card")
