@@ -267,12 +267,14 @@ extension BrowserActions {
     if let hub, let folder = thread.folderID.flatMap(hub.folder(withID:)) { hub.removeFolder(folder) }
   }
 
-  /// Empty as saved (`AgentThread.isEmpty`), with no page under its chat (a PDF opened over it) and nothing live in its
-  /// chat: deleted rather than archived, with nothing to undo.
+  /// Empty as saved (`AgentThread.isEmpty`), with no page under its chat (a PDF opened over it), nothing live in its
+  /// chat and no turns kept for it elsewhere (`DewCoreExtras.chatKeepsTurns`: a question its row hadn't saved yet):
+  /// deleted rather than archived, with nothing to undo.
   func agentThreadIsDiscardable(_ thread: AgentThread) -> Bool {
     let hub = library.workspaces.first(where: \.isAgents)
     return thread.isEmpty && agentThreadIsLive?(thread.id) != true
       && !(hub.map { agentThreadPages(thread.id, in: $0).contains { $0.dewPage != .agentThread } } ?? false)
+      && DewExtras.core?.chatKeepsTurns(thread.id) != true
   }
 
   /// At launch: this Mac's hub chats nobody asked anything in go, quietly and for good (older builds' New chat kept

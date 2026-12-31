@@ -8,6 +8,9 @@ public protocol DewCoreExtras: AnyObject, Sendable {
   init()
   /// A chat went away (deleted, or its thread): its kept files go too.
   @MainActor func removeChatFiles(_ id: UUID)
+  /// Whether a chat whose row looks empty (`AgentThread.isEmpty`) still has turns kept elsewhere (or kept where they
+  /// can't be read): never deleted or used again as empty. Asked only of chats that look empty.
+  @MainActor func chatKeepsTurns(_ id: UUID) -> Bool
   /// A page's report as SessionStore saved it (`PageReport.persistenceJSON`), or nil when it can't come back.
   @MainActor func restorePageReport(_ json: String) -> (any PageReport)?
   /// A profile's backend was made (`DewBackend.init`), started (`start`), or signed out or stopped (`stop`).
@@ -36,6 +39,7 @@ public protocol DewCoreExtras: AnyObject, Sendable {
 
 public extension DewCoreExtras {
   @MainActor func removeChatFiles(_ id: UUID) {}
+  @MainActor func chatKeepsTurns(_ id: UUID) -> Bool { false }
   func agentLogoTile(forCallerKey key: String) -> String? { nil }
   @MainActor func mirrorDewAgentTurns(_ library: BrowserLibrary, _ thread: UUID, transcript: String?) {}
   @MainActor var agentWatchesNavigation: Bool { false }

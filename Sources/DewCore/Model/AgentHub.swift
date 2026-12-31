@@ -61,11 +61,12 @@ public enum AgentHub {
   }
 
   /// `thread` is an empty chat to use again for a new one (`AgentThread.isUnstartedHubChat`): nothing live in it either
-  /// (words, a setup run in it: `BrowserLibrary.agentThreadIsLive`), and no page opened under it.
+  /// (words, a setup run in it: `BrowserLibrary.agentThreadIsLive`), no page opened under it, and no turns kept for it
+  /// elsewhere (`DewCoreExtras.chatKeepsTurns`).
   public static func isNewChat(_ thread: AgentThread, in workspace: Workspace) -> Bool {
     guard thread.isUnstartedHubChat, workspace.library?.agentThreadIsLive?(thread.id) != true else { return false }
-    guard let chat = thread.tabID else { return true }
-    return !workspace.tabs.contains { $0.parent?.id == chat }
+    if let chat = thread.tabID, workspace.tabs.contains(where: { $0.parent?.id == chat }) { return false }
+    return DewExtras.core?.chatKeepsTurns(thread.id) != true
   }
 
   /// A chat's row's name: the chat's name without "<Agent> · " for every agent, Dew Agent too; an untitled session keeps
