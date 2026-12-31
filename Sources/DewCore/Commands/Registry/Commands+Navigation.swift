@@ -692,10 +692,13 @@ public extension CommandEnvironment {
   func newPageCommand(inSide: Bool) {
     // From a mini-window: the browser window comes forward, and ⌘T does there what it does in that window (nothing under
     // a dialog or a sign-in pop-up). An agent's leaves the person's mini-window the keyboard, as its other commands do.
-    // Esc on the New Page goes back to it (`ModalCenter.cancelling`).
-    let fromMiniWindow = inSide || AgentInput.isActive ? nil : context.miniWindowTabID
-    if fromMiniWindow != nil {
-      context.continueInBrowserWindow()
+    // From a page's full screen, that window is forward already (`newPageAfterFullscreen`). Esc on the New Page goes back to
+    // the mini-window (`ModalCenter.cancelling`), one whose page left full screen too.
+    let fromMiniWindow: UUID? = inSide || AgentInput.isActive ? nil
+      : leftFullscreen.map { context.tab($0)?.isPoppedOut == true ? $0 : nil } ?? context.miniWindowTabID
+    let fromElsewhere = fromMiniWindow != nil || leftFullscreen != nil
+    if fromElsewhere {
+      if leftFullscreen == nil { context.continueInBrowserWindow() }
       let state = strictMappingState(KeyboardFocusSnapshot(window: .main, responder: .window))
       if modals.modal?.isLazySearch != true, state != .app, state != .peek { return }
     }
@@ -716,8 +719,9 @@ public extension CommandEnvironment {
         currentLazySearchModel()?.showAlreadyHere()
         return
       }
-    } else if !inSide, fromMiniWindow == nil, case .lazySearch(let request)? = modals.modal {
-      // (From a mini-window, a bar left open in the browser window isn't closed: the New Page takes its place, below.)
+    } else if !inSide, !fromElsewhere, case .lazySearch(let request)? = modals.modal {
+      // (From a mini-window or a page's full screen, a bar left open in the browser window isn't closed: the New Page
+      // takes its place, below.)
       // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
       if rightAfterNaming { return }
       // A New Page's floating bar (its own search can't show there): the page stays, as above.
@@ -735,6 +739,19 @@ public extension CommandEnvironment {
     }
     context.newPage(inSide: inSide)
     presentLazySearch(inSide: inSide, createLastTab: true)
+  }
+
+  /// New page's key pressed in a page's own full screen: the page leaves it first, then ⌘T does in the browser window what
+  /// it does there. With another app picked meanwhile, the keyboard has left: Esc doesn't go back to a mini-window
+  /// (`ModalCenter.forgetMiniWindowReturn`).
+  func newPageAfterFullscreen(of tabID: UUID, eventCharacters: String?) {
+    context.leaveFullscreen(tabID) { [weak self] inFront in
+      guard let self else { return }
+      leftFullscreen = tabID
+      defer { leftFullscreen = nil }
+      run(.newPage, keyboardShortcut: true, eventCharacters: eventCharacters)
+      if !inFront { modals.forgetMiniWindowReturn() }
+    }
   }
 
   /// A new workspace was just named (Return in its settings): Lazy Search opens there by itself, as ⌘T opens it

@@ -621,6 +621,26 @@ extension UISuites {
       try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
     }
 
+    s.test("now playing: ⌘T in a video's full screen leaves it as leaving full screen and then switching pages does: it floats",
+           timeout: 120, requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
+      _ = AutoPictureInPictureScene(ctx, p.app)
+      ctx.onCleanup {
+        p.app.commandSystem?.env.modals.dismiss()
+        if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
+        if p.browser.state.isFullscreen { p.browser.exitFullscreen(); await ctx.sleep(1) }
+      }
+      try await p.play()
+      try await ctx.waitUntil("the video plays", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
+      _ = try await ctx.js(p.browser, "document.querySelector('video').requestFullscreen(), true", userGesture: true)
+      try await ctx.waitUntil("the video in its full-screen window", timeout: 10) { p.d.e2eHTMLFullscreenWindow(tabID: p.id) != nil }
+      let video = try ctx.unwrap(p.d.e2eHTMLFullscreenWindow(tabID: p.id), "video window")
+      try await ctx.waitUntil("in full screen", timeout: 8) { video.styleMask.contains(.fullScreen) && video.isKeyWindow }
+      await ctx.sleep(1)
+      try await FullscreenNewPage.expectNewPage(ctx, p.app, p.w, leaving: p.tab, from: video)
+      try await ctx.waitUntil("the video floats", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+    }
+
     s.test("now playing: the player is the sidebar's last card, under the update card, level with the workspace column's last tile, whole at the narrowest and the widest sidebar; hidden with the sidebar it comes back out with it",
            requires: web) { ctx in
       let p = try await NowPlayingScene(ctx)

@@ -9,7 +9,7 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
     /// A pop-out mini-window showing `tabID`.
     case miniWindow(tabID: UUID)
     /// Any other window (settings sheet, DevTools, HTML5 fullscreen video…). `htmlFullscreenTabID` is set for a
-    /// page's fullscreen window (the PiP shortcut still works there).
+    /// page's fullscreen window (the PiP shortcut still works there, and New page's after the page).
     case other(htmlFullscreenTabID: UUID?)
     /// No key window.
     case none
@@ -53,13 +53,23 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
   /// The responding page's focus is a video or audio element, or a player holding one (`BrowserState.isMediaFocused`):
   /// the plain keys (no ⌘, ⌃ or ⌥) are its (`KeyEventPipeline` step 13b).
   public var mediaFocused: Bool
+  /// The mini-window shows its page in the page's own full screen (a video's, not the person's green button).
+  public var miniWindowPageFullscreen: Bool
 
   public init(window: Window = .main, responder: Responder = .window, editableFocused: Bool = false, isAskDewField: Bool = false,
-              mediaFocused: Bool = false) {
+              mediaFocused: Bool = false, miniWindowPageFullscreen: Bool = false) {
     self.window = window; self.responder = responder; self.editableFocused = editableFocused; self.isAskDewField = isAskDewField
-    self.mediaFocused = mediaFocused
+    self.mediaFocused = mediaFocused; self.miniWindowPageFullscreen = miniWindowPageFullscreen
   }
 
   public var isWebContent: Bool { if case .webContent = responder { return true }; return false }
   public var miniWindowTabID: UUID? { if case .miniWindow(let id) = window { return id }; return nil }
+  /// The page in its own full screen in this window: in its video window, or in its mini-window.
+  public var fullscreenTabID: UUID? {
+    switch window {
+    case .other(let id): return id
+    case .miniWindow(let id): return miniWindowPageFullscreen ? id : nil
+    case .main, .none: return nil
+    }
+  }
 }

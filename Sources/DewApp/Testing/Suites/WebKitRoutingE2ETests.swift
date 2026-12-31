@@ -2479,6 +2479,35 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("closing the page ends its full screen", timeout: 10) { fullScreenWindows().isEmpty }
       }
 
+      s.test("fullscreen on a WebKit page: ⌘T is the page's first; passed on, it leaves full screen for a New Page with what's typed right after",
+             timeout: 120, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/media/fullscreen.html", query: ["src": "mp4"])
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        ctx.onCleanup {
+          app.commandSystem?.env.modals.dismiss()
+          if tab.liveState.isFullscreen { b.exitFullscreen() }
+        }
+        _ = try await Self.js(b, "document.getElementById('enter').click(), true")
+        try await ctx.waitUntil("the page in WebKit's own fullscreen window", timeout: 10) {
+          tab.liveState.inEngineFullscreenWindow && b.ownFullscreenWindow?.isKeyWindow == true && page.webView.fullscreenState == .inFullscreen
+        }
+        let fs = try ctx.unwrap(b.ownFullscreenWindow, "WebKit's window")
+        await ctx.sleep(1)
+
+        _ = try await Self.js(b, FullscreenNewPage.takesNewPageKey)
+        await FullscreenNewPage.typed("abc", after: "t", in: fs)
+        try await ctx.waitUntil("the page has ⌘T and what's typed after it", timeout: 5) {
+          try await Self.js(b, "window.__typed") as? String == "abc"
+        }
+        ctx.expect(tab.liveState.isFullscreen && b.ownFullscreenWindow === fs, "it stays in full screen")
+
+        _ = try await Self.js(b, "(window.__takes = false, true)")
+        try await FullscreenNewPage.expectNewPage(ctx, app, w, leaving: tab, from: fs)
+        try await ctx.waitUntil("the page is out of WebKit's window", timeout: 5) { b.ownFullscreenWindow == nil && page.webView.superview === b.view }
+        ctx.expect(w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true, "the caret stays in the search")
+      }
+
       // The browser window in its own full screen first: a video on a WebKit page goes full screen from there too (the
       // shell's own video window couldn't: macOS took it straight back out), and comes back to the full-screen window.
       s.test("fullscreen on a WebKit page with the browser window in full screen: it stays past 4 s; Esc, ⌘W and ⌃⌘F bring it back, the browser window still in full screen",

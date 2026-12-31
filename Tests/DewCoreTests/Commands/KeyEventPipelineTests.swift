@@ -2778,6 +2778,118 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(context.log.contains("togglePictureInPicture(\(tab))"))
   }
 
+  /// New page's key over a page in its own full screen (its video window, or its mini-window), in both styles: the page has
+  /// it first, typing or not. Passed on, the page leaves full screen, and one New Page opens once it's out, ready to type
+  /// in, however long the key was held. A key put on New page works the same; no other key does anything new there.
+  func testNewPageKeyInAPagesFullScreenIsThePagesFirstThenLeavesItForANewPage() {
+    let page = context.tabs[2].id, tabs = context.tabs, primary = context.primaryTabID
+    func actions() -> [String] { context.log.filter { $0.hasPrefix("leaveFullscreen") || $0.hasPrefix("newPage") || $0 == "continueInBrowserWindow" } }
+    func pressed(_ key: KeyEvent, _ held: KeyEvent, _ snapshot: KeyboardFocusSnapshot, _ name: String) {
+      env.modals.dismiss()
+      (context.tabs, context.primaryTabID, context.miniWindowTabID) = (tabs, primary, snapshot.miniWindowTabID)
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(key, snapshot: snapshot), .passThrough, "\(name): the page's first")
+      XCTAssertEqual(pipeline.secondPassCommand(key, snapshot: snapshot), .newPage, "\(name): keys typed meanwhile wait for its answer")
+      XCTAssertEqual(actions(), [], "\(name): nothing while the page has it, or when it keeps it")
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(key, snapshot: snapshot), "\(name): passed on")
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(held, snapshot: snapshot), "\(name): held")
+      XCTAssertEqual(actions(), ["leaveFullscreen(\(page))"], "\(name): the page leaves full screen first")
+      context.afterFullscreen?()
+      XCTAssertEqual(actions(), ["leaveFullscreen(\(page))", "newPage(side:false)"], "\(name): then one New Page")
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(name): ready to type in")
+    }
+    func snapshots(editable: Bool) -> [(String, KeyboardFocusSnapshot)] {
+      [("its window", KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: page), responder: .webContent(.primary), editableFocused: editable)),
+       ("its mini-window", KeyboardFocusSnapshot(window: .miniWindow(tabID: page), responder: .webContent(.primary), editableFocused: editable,
+                                                 miniWindowPageFullscreen: true))]
+    }
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      for editable in [false, true] {
+        for (name, snapshot) in snapshots(editable: editable) {
+          pressed(down("t", .command), down("t", .command, repeat: true), snapshot, "\(mode), \(name), typing: \(editable)")
+        }
+      }
+    }
+    // A WebKit page passes on a key by sending it again, held after its first repeat came.
+    context.clearLog()
+    let again = down("t", .command), webKit = snapshots(editable: false)[0].1
+    XCTAssertEqual(pipeline.handleKeyDown(again, snapshot: webKit), .passThrough)
+    XCTAssertEqual(pipeline.handleKeyDown(down("t", .command, repeat: true), snapshot: webKit), .passThrough)
+    XCTAssertEqual(actions(), [])
+    XCTAssertEqual(pipeline.handleKeyDown(again, snapshot: webKit), .consume)
+    XCTAssertEqual(actions(), ["leaveFullscreen(\(page))"])
+    // No page has the keyboard to pass it on: at once.
+    context.clearLog()
+    let noPage = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: page), responder: .window)
+    XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: noPage), .consume)
+    XCTAssertEqual(actions(), ["leaveFullscreen(\(page))"])
+
+    env.shortcuts.setShortcuts([Shortcut("y", [.control, .option])], for: .newPage)
+    for (name, snapshot) in snapshots(editable: false) {
+      pressed(down("y", [.control, .option]), down("y", [.control, .option], repeat: true), snapshot, "a key put on New page, \(name)")
+    }
+    // ⌘T, New page's no more, and the other shortcuts stay as they were in the video window: the page's alone.
+    context.clearLog()
+    let video = snapshots(editable: false)[0].1
+    for key in [down("t", .command), down("l", .command), down("n", .command), down("t", [.command, .shift])] {
+      XCTAssertEqual(pipeline.handleKeyDown(key, snapshot: video), .passThrough)
+      XCTAssertFalse(pipeline.handleUnconsumedKeyDown(key, snapshot: video))
+      XCTAssertNil(pipeline.secondPassCommand(key, snapshot: video))
+    }
+    // A window that's no page's (Settings' sheet, DevTools).
+    let settings = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: nil), responder: .webContent(.primary))
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("y", [.control, .option]), snapshot: settings))
+    XCTAssertEqual(actions(), [])
+  }
+
+  /// Esc on the New Page opened from a mini-window's page in full screen goes back to the mini-window, as one ⌘T there
+  /// opened does; from a page in the browser window's hands it's as ever. With another app picked while full screen closed,
+  /// the way back is forgotten, as Settings' is once the keyboard leaves.
+  func testEscOnTheNewPageOpenedFromFullScreenGoesBackToAMiniWindowOnly() {
+    let page = context.tabs[2].id, tabs = context.tabs, primary = context.primaryTabID
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+    for (mini, inFront) in [(true, true), (true, false), (false, true)] {
+      env.modals.dismiss()
+      context.inFrontAfterFullscreen = inFront
+      (context.tabs, context.primaryTabID, context.miniWindowTabID) = (tabs, primary, mini ? page : nil)
+      context.tabs[2].isPoppedOut = mini
+      let snapshot = KeyboardFocusSnapshot(window: mini ? .miniWindow(tabID: page) : .other(htmlFullscreenTabID: page),
+                                           responder: .webContent(.primary), miniWindowPageFullscreen: mini)
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("t", .command), snapshot: snapshot))
+      context.afterFullscreen?()
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: field), .consume)
+      XCTAssertNil(env.modals.modal)
+      XCTAssertEqual(context.log.contains("returnToMiniWindow(\(page))"), mini && inFront,
+                     "from a mini-window: \(mini), Dew still in front: \(inFront)")
+    }
+  }
+
+  /// Out of the full screen, ⌘T does what it does in the browser window: nothing more under a dialog, and a bar left open
+  /// there makes way for the New Page. An agent's ⌘T leaves the person's full screen alone.
+  func testNewPageKeyInAPagesFullScreenMeetsWhatTheBrowserWindowShows() async {
+    let video = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: context.tabs[2].id), responder: .webContent(.primary))
+    func newPages() -> Int {
+      context.clearLog()
+      XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("t", .command), snapshot: video))
+      context.afterFullscreen?()
+      return context.log.filter { $0.hasPrefix("newPage") }.count
+    }
+    env.modals.present(.accountPreferences(nil))
+    XCTAssertEqual(newPages(), 0, "Settings open there")
+    XCTAssertEqual(env.modals.modal, .accountPreferences(nil))
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    XCTAssertEqual(newPages(), 1, "a bar open there")
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+    XCTAssertNil(env.leftFullscreen, "only for that press")
+
+    context.clearLog()
+    await AgentInput.during { XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("t", .command), snapshot: video)) }
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("leaveFullscreen") }, "an agent's")
+  }
+
   func testMiniWindowUsesPopOutMapping() {
     let mini = context.tabs[2].id
     context.miniWindowTabID = mini

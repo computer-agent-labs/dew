@@ -488,6 +488,17 @@ public final class PreviewCommandContext: CommandContext {
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
   public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
   public func continueInBrowserWindow() { miniWindowTabID = nil; record("continueInBrowserWindow") }
+  /// What waits for the page to be out of full screen (`leaveFullscreen`): the test runs it.
+  public var afterFullscreen: (@MainActor () -> Void)?
+  /// Whether Dew is still the app in front by then.
+  public var inFrontAfterFullscreen = true
+  public func leaveFullscreen(_ tabID: UUID, then body: @escaping @MainActor (_ inFront: Bool) -> Void) {
+    record("leaveFullscreen(\(tabID))")
+    afterFullscreen = { [weak self] in
+      self?.miniWindowTabID = nil
+      body(self?.inFrontAfterFullscreen ?? true)
+    }
+  }
   public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
   public func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
     WebsiteDataInventory(records: profileID == nil ? websiteData : [], includesSiteStorage: true)

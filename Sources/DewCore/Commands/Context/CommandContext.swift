@@ -446,6 +446,10 @@ public protocol CommandContext: AnyObject {
   /// the keyboard, one opened first when they're all closed, and the rest of the command runs as from there
   /// (`miniWindowTabID` is nil). The mini-window stays open.
   func continueInBrowserWindow()
+  /// The page leaves its own full screen; once its window is out of it, the browser window it belongs to (a mini-window's:
+  /// the active one) comes forward with the keyboard and `body` runs, told whether Dew is still the app in front (not
+  /// when another was picked meanwhile). Keys typed meanwhile reach that window after it.
+  func leaveFullscreen(_ tabID: UUID, then body: @escaping @MainActor (_ inFront: Bool) -> Void)
   /// That modal was canceled: `tabID`'s mini-window, if still open, comes back in front and key (`ModalCenter.returnToMiniWindow`).
   func returnToMiniWindow(_ tabID: UUID)
   /// The profiles (`BrowserProfile`), Personal first.
@@ -788,6 +792,7 @@ public extension CommandContext {
   func modalPresentationDidChange(isPresented: Bool) {}
   func bringWindowForwardFromMiniWindow() {}
   func continueInBrowserWindow() {}
+  func leaveFullscreen(_ tabID: UUID, then body: @escaping @MainActor (_ inFront: Bool) -> Void) {}
   func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
   func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory { WebsiteDataInventory() }

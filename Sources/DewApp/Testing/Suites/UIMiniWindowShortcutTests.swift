@@ -477,6 +477,12 @@ final class UIMiniWindowClosedWindowsTests: E2ESuiteProvider {
         _ = await ctx.poll(timeout: 3) { NSApp.keyWindow === m.mini }
         ctx.expect(NSApp.keyWindow === m.mini && opened.isVisible, "Esc: back to the mini-window, the browser window left open")
       }
+
+      // And from a mini-window's page in full screen.
+      s.test("⌘T in a mini-window's page in full screen with every browser window closed opens one with a New Page",
+             timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+        try await FullscreenNewPage.fromMiniWindow(ctx, browserWindow: .closed)
+      }
     }]
   }
 }

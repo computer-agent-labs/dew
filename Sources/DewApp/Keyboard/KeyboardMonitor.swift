@@ -18,6 +18,8 @@ final class KeyboardFocusResolver {
   weak var keyEventWindow: NSWindow?
   /// Tab whose HTML5 fullscreen window this is (the PiP shortcut keeps working there).
   var htmlFullscreenTabID: (NSWindow) -> UUID? = { _ in nil }
+  /// A mini-window's page is in its own full screen, shown in that mini-window.
+  var isFullscreenInMiniWindow: (UUID) -> Bool = { _ in false }
   /// Web area of a responder (a view inside a browser's `BrowserHandle.view`). Defaults to the context's focus area.
   var webArea: (NSResponder) -> FocusArea? = { _ in nil }
   /// Responder is a DevTools view.
@@ -40,7 +42,7 @@ final class KeyboardFocusResolver {
       kind = .miniWindow(tabID: tabID)
     } else if let fullscreenTabID = htmlFullscreenTabID(window) {
       // A page in its HTML fullscreen window behaves like the old separate fullscreen window: only ⌘W and the PiP
-      // shortcut are handled; everything else goes to the page.
+      // shortcut are handled, and New page's key once the page passes on it; everything else goes to the page.
       kind = .other(htmlFullscreenTabID: fullscreenTabID)
     } else if isBrowserWindow?(window) ?? true {
       kind = .main
@@ -52,7 +54,8 @@ final class KeyboardFocusResolver {
     return KeyboardFocusSnapshot(window: kind, responder: responder,
                                  editableFocused: responder == .findField || editableFocused(in: window, isMiniWindow: isMiniWindow),
                                  isAskDewField: (window.firstResponder as? DewAgentFieldTextView)?.answersAskDewKeys == true,
-                                 mediaFocused: mediaFocused(in: window, responder: responder))
+                                 mediaFocused: mediaFocused(in: window, responder: responder),
+                                 miniWindowPageFullscreen: miniTabID.map(isFullscreenInMiniWindow) ?? false)
   }
 
   /// The page holding the first responder has a video, audio or a player holding one focused (`BrowserState.isMediaFocused`),
@@ -134,6 +137,8 @@ final class KeyboardFocusResolver {
     if firstResponder is NSTextField { return .textField(isCommandBar: false, isEmpty: false) }
     // The main window's focus is about its own panes; a mini-window's other views are its chrome.
     if isMiniWindow { return .window }
+    // The engine's own fullscreen window (WebKit's) holds the page's view alone, out of the view it's known by.
+    if !isBrowserWindow, !(window is HTMLFullscreenWindow), htmlFullscreenTabID(window) != nil { return .webContent(.primary) }
     let area = context.focusedArea
     return area == .app ? .window : .webContent(area)
   }
@@ -187,7 +192,7 @@ final class KeyboardMonitor {
 
   /// The window New page's key moved the keyboard to, and when. What was typed before then but is read only now, macOS
   /// addressed to the window that had the keyboard: in a mini-window, a letter typed right behind ⌘T would run Dew's key
-  /// there (D closes its page).
+  /// there (D closes its page); one for a window that was in full screen would be lost.
   private var keyboardMoved: (windowNumber: Int, at: TimeInterval)?
 
   private func keyboardMoves(to window: NSWindow?) {
@@ -380,6 +385,49 @@ final class KeyboardMonitor {
     }
     if !consumed, !snapshot.editableFocused { _ = performMenuKeyEquivalent(event) }
     return true
+  }
+
+  // MARK: Keys typed while a page's full screen ends
+
+  /// A page is leaving its full screen for a New Page (`AppState.leaveFullscreen`): the keys pressed since, for the
+  /// window it opens in. AppKit drops every key while a window's full screen is ending, before the monitors.
+  private var fullscreenExitKeys: [NSEvent]?
+  /// Keys held that way so far (E2E).
+  private(set) var heldForFullscreenExit = 0
+
+  /// From here on keys are held, behind those typed while the page still had the key being handled (`awaitingPage`).
+  /// False when a page is leaving already.
+  func holdKeysUntilFullscreenEnds() -> Bool {
+    guard fullscreenExitKeys == nil else { return false }
+    fullscreenExitKeys = []
+    if let awaiting = awaitingPage, awaiting.timestamp == handlingKey {
+      fullscreenExitKeys = awaiting.held
+      awaitingPage = nil
+      awaitingPageTimeout.cancel()
+    }
+    return true
+  }
+
+  /// Before the application dispatches a key (`DewApplication.sendEvent`): true = held. Not one handled already (Chromium
+  /// handing it back), nor the release of a key pressed before. That key's repeats (⌘T held) go nowhere.
+  func holdsForFullscreenExit(_ event: NSEvent) -> Bool {
+    guard let held = fullscreenExitKeys, !wasHandled(event), !WindowInput.isAgents(event) else { return false }
+    if event.type == .keyUp || event.isARepeat, held.last(where: { $0.keyCode == event.keyCode })?.type != .keyDown {
+      return event.type == .keyDown
+    }
+    fullscreenExitKeys?.append(event)
+    heldForFullscreenExit += 1
+    return true
+  }
+
+  /// The full screen is over: the held keys go to `window`, in order, when it has the keyboard; else nowhere (another app
+  /// was picked meanwhile).
+  func fullscreenEnded(in window: NSWindow?) {
+    let held = fullscreenExitKeys ?? []
+    fullscreenExitKeys = nil
+    guard let window, window.isKeyWindow else { return keyboardMoves(to: nil) }
+    keyboardMoves(to: window)
+    repost(held.map { Self.readdressed($0, to: window) })
   }
 
   /// Offers a re-dispatched ⌘ key-down to the main menu (Edit ▸ Copy, Paste, …; actions go to the first responder,

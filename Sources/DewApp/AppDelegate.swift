@@ -775,7 +775,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in
         guard let monitor = commands?.monitor else { return false }
-        return monitor.readdressesKeyTypedBeforeMove(event) || monitor.dropsChromiumRedispatch(event)
+        return monitor.holdsForFullscreenExit(event) || monitor.readdressesKeyTypedBeforeMove(event)
+          || monitor.dropsChromiumRedispatch(event)
       }
       let startHints: @MainActor () -> Void = { [weak self, weak services] in
         guard let self, let services, services.hints == nil else { return }
@@ -1535,6 +1536,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // WebKit's own fullscreen window (`BrowserHandle.ownFullscreenWindow`) is a page's video window too.
       guard window is HTMLFullscreenWindow else { return self?.services?.runtime.tab(inOwnFullscreenWindow: window)?.id }
       return self?.services?.windows.open.lazy.compactMap { $0.htmlFullscreenTab(in: window) }.first?.id
+    }
+    commands.resolver.isFullscreenInMiniWindow = { [weak self] tabID in
+      guard let live = self?.services?.runtime.anyTab(withID: tabID)?.liveState else { return false }
+      return live.isFullscreen && !live.inEngineFullscreenWindow
     }
     // ⌘W in the engine's own fullscreen window takes the page out of fullscreen, as in the shell's window
     // (`HTMLFullscreenWindowController.windowShouldClose`); it has no close of its own.

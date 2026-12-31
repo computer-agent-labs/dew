@@ -144,7 +144,8 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut.
+    // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut, and its page has New
+    // page's key first (`newPageFromFullscreen`), unless it doesn't have the keyboard.
     if case .other(let fullscreenTabID) = snapshot.window {
       if flags.contains(.command) && keyCharacter == "w" { return consumed(event, .consumeAndCloseKeyWindow) }
       // Any of the command's bound keys (not only the one hints show), as their keys read on the layout.
@@ -154,6 +155,12 @@ public final class KeyEventPipeline {
          }) {
         context.togglePictureInPicture(fullscreenTabID)
         return consumed(event)
+      }
+      if isNewPageKeyInFullscreen(event, snapshot: snapshot) {
+        // Seen again: a WebKit page passed on it (as in step 2, but its repeats may have come since).
+        if event.timestamp == fullscreenPagesNewPageKey || snapshot.responder == .window,
+           newPageFromFullscreen(event, snapshot: snapshot) { return consumed(event) }
+        if !event.isARepeat { fullscreenPagesNewPageKey = event.timestamp }
       }
       return .passThrough
     }
@@ -427,6 +434,15 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
+    // 12b. New page's key in a mini-window showing its page's own full screen: the page's first, before step 13 (the
+    // override key held, or no page with the keyboard: Dew's at once).
+    if isNewPageKeyInFullscreen(event, snapshot: snapshot) {
+      if snapshot.isWebContent, !keyboard.overrideMode { return .passThrough }
+      if snapshot.isWebContent || snapshot.responder == .window, newPageFromFullscreen(event, snapshot: snapshot) {
+        return consumed(event)
+      }
+    }
+
     // 13. Chrome's reserved shortcuts (⌘T, ⌘W, ⌘N, ⇧⌘N, ⇧⌘W, ⇧⌘T, next / previous page; Modern's are
     // `DefaultShortcuts.modernReserved`) run before the page, which never gets them: also while one of its fields is typed
     // in, whatever the "If shortcuts conflict…" preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's
@@ -504,6 +520,7 @@ public final class KeyEventPipeline {
   public func handleUnconsumedKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
     guard env.allowsBrowserCommands() else { return false }
     env.followUserCommands()
+    if newPageFromFullscreen(event, snapshot: snapshot) { return true }
     if case .other = snapshot.window { return false }
     return secondPass(event, snapshot: snapshot) != .passThrough
   }
@@ -532,7 +549,31 @@ public final class KeyEventPipeline {
   /// The command the "page didn't handle it" second pass would run for `event` (a ⌘ or layer-behind shortcut), if any:
   /// what a key handed to the page becomes when the page passes on it.
   public func secondPassCommand(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> CommandID? {
-    secondPassMatch(event, snapshot: snapshot)?.id
+    if isNewPageKeyInFullscreen(event, snapshot: snapshot) { return .newPage }
+    if case .other(.some) = snapshot.window { return nil }
+    return secondPassMatch(event, snapshot: snapshot)?.id
+  }
+
+  // MARK: New page from a page's full screen
+
+  /// The last press of New page's key given to a page in its video window (its event timestamp).
+  private var fullscreenPagesNewPageKey: TimeInterval?
+
+  /// New page's key where a page is in its own full screen (`KeyboardFocusSnapshot.fullscreenTabID`), as in Chrome: the
+  /// page has it first, in both styles, and when it passes on it the page leaves full screen and a New Page opens in its
+  /// browser window. Whichever keys New page has, but a single key: a page passes on those it uses too.
+  private func isNewPageKeyInFullscreen(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
+    guard snapshot.fullscreenTabID != nil else { return false }
+    return secondPassMatch(event, snapshot: snapshot, inFullscreen: true)?.id == .newPage
+  }
+
+  /// Leaves the full screen for a New Page, once however long the key is held. Not for an agent's key, which leaves the
+  /// person's full screen alone.
+  private func newPageFromFullscreen(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
+    guard let tabID = snapshot.fullscreenTabID, !AgentInput.isActive,
+          isNewPageKeyInFullscreen(event, snapshot: snapshot) else { return false }
+    if !event.isARepeat { env.newPageAfterFullscreen(of: tabID, eventCharacters: event.characters) }
+    return true
   }
 
   /// A number command (Go to workspace N, Go to page N) on ⌃ + a digit (⇧ too): the key types nothing in a field and is
@@ -549,7 +590,10 @@ public final class KeyEventPipeline {
     keys.digit != nil || keys.label.map { ("0"..."9").contains($0) } == true
   }
 
-  private func secondPassMatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> (id: CommandID, shortcut: Shortcut)? {
+  /// `inFullscreen`: over a page in its own full screen, which had every key first (`isNewPageKeyInFullscreen`). In its
+  /// video window the app's keys count, whatever the browser window behind it shows.
+  private func secondPassMatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot,
+                               inFullscreen: Bool = false) -> (id: CommandID, shortcut: Shortcut)? {
     // 英数 / かな a page passed on are still not Space, as before the page (`keyDownDispatch`).
     if event.switchesInputSource { return nil }
     // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
@@ -570,13 +614,13 @@ public final class KeyEventPipeline {
     // shortcut is skipped: it ran for each key typed into a page, before the page had it and again after.
     if usesKeyFastPaths, snapshot.editableFocused, !overrideMode, !flags.contains(.command),
        !(flags.subtracting(.shift) == .control && Self.isDigitKey(keys)) { return nil }
-    let state = env.guaranteedMappingState(snapshot)
+    let state = inFullscreen && snapshot.miniWindowTabID == nil ? .app : env.guaranteedMappingState(snapshot)
     let index = env.shortcuts.dispatchIndex(for: state, overrideFlag: overrideFlag)
     // "Always the website": every shortcut with ⌥ or ⌃ the page passed on too, as Chromium runs any browser shortcut the
     // page didn't consume. Not single keys (⇧ or none): Chrome has none, and Blink reports a key-down it didn't cancel
     // as unhandled even when it acts on the key later (Space scrolls on keypress), so D or Space would run in both.
     // Others: ⌘ and layer-behind ones.
-    let everyKey = settings.shortcutPreference == .preferWebsite
+    let everyKey = inFullscreen || settings.shortcutPreference == .preferWebsite
     let singleKeysEnabled = settings.enableSingleKeyShortcuts
     let editableFocused = snapshot.editableFocused
     var commandZAllowed: Bool?

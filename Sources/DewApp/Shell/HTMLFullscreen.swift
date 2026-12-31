@@ -147,6 +147,29 @@ extension AppState {
     pictureInPictureAfterFullscreen = (tab.id, request, task)
   }
 
+  /// New page's key in a page's own full screen (its video window, the engine's own, or its mini-window), passed on by the
+  /// page: the page leaves full screen as Esc has it, and `body` runs in the browser window it belongs to (a mini-window's
+  /// page: the active one), in front, once no full-screen window has the page any more: a page switched away from sooner
+  /// would count as left in full screen (its video wouldn't float). The keys pressed meanwhile wait
+  /// (`KeyboardMonitor.holdsForFullscreenExit`).
+  func leaveFullscreen(_ tabID: UUID, then body: @escaping @MainActor (_ inFront: Bool) -> Void) {
+    guard let monitor = commandSystem?.monitor, let tab = findTab(tabID) ?? runtime.anyTab(withID: tabID),
+          let browser = runtime.browser(for: tab), monitor.holdKeysUntilFullscreenEnds() else { return }
+    let owner = tab.liveState.miniWindowID != nil ? nil : services.windows.open.first { window in
+      window.htmlFullscreenWindows.contains { $0.tab === tab } || window.engineFullscreenTabs.contains { $0 === tab }
+    }
+    if let video = owner?.htmlFullscreenWindows.first(where: { $0.tab === tab }) { video.end() } else { browser.exitFullscreen() }
+    Task { @MainActor [services] in
+      let deadline = ContinuousClock.now + Self.fullscreenExitWait
+      while ContinuousClock.now < deadline, tab.liveState.isFullscreen || Self.pageIsInFullScreenWindow(tab) {
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+      if let owner, !owner.isClosed { services.windows.bringForward(owner) } else { services.windows.showActiveWindow() }
+      body(NSApp.isActive)
+      monitor.fullscreenEnded(in: services.windows.active?.window)
+    }
+  }
+
   /// Picture in Picture asked from `tab`'s full screen, still waiting, isn't wanted any more (the player card's ✕).
   func cancelPictureInPictureAfterFullscreen(for tab: BrowserTab) {
     guard let pending = pictureInPictureAfterFullscreen, pending.tabID == tab.id else { return }

@@ -62,6 +62,8 @@ public final class CommandEnvironment {
   /// When Lazy Search last opened by itself for a just-named workspace (system uptime) and that presentation's id, until
   /// the next ⌘T.
   var openedAfterNaming: (at: TimeInterval, modalID: UUID)?
+  /// The page that just left its own full screen for a New Page, while New page runs (`newPageAfterFullscreen`).
+  var leftFullscreen: UUID?
 
   /// The active browser window's (more windows: `retarget(to:)` when another one becomes active).
   public private(set) var context: any CommandContext
