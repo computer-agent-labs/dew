@@ -1,4 +1,5 @@
 import GRDB
+import os
 import XCTest
 @testable import DewCore
 
@@ -652,5 +653,94 @@ final class LiveSyncJoinTests: XCTestCase {
     d.sync.setAutoSync([.session], showNotification: false, chosen: true)
     try await d.start()
     XCTAssertFalse(d.sync.autoSync.contains(.cookies), "the person's own choice")
+  }
+
+  /// History cleared on B before its join has the account's rows: while the first page is on its way (as late as a clear
+  /// can come before the join's state is made; one made earlier, offline or before "Use your account's session", is read
+  /// there the same way), or after another Mac's Reset account (whose join this Mac then makes again). The join makes B's
+  /// state new; the clear still goes up once. The account's older visit the join
+  /// downloads never shows on B (left out while the clear waits to go), and goes from A when A takes the clear; visits
+  /// made after the clear stay on both. A visit older than the clear made on B after it (an import's) stays through a
+  /// download of everything, which brings B's own clear again.
+  func testAHistoryClearMadeBeforeAJoinHasTheAccountsRowsStillGoes() async throws {
+    enum When: String, CaseIterable {
+      case firstPull = "while the first page is on its way"
+      case reset = "after another Mac's Reset account"
+    }
+    let old = URL(string: "https://cleared.example/")!, laterA = URL(string: "https://later-a.example/")!
+    let laterB = URL(string: "https://later-b.example/")!
+    for when in When.allCases {
+      server = FakeLiveServer()
+      a = await LiveMac("mac-a", server: server)
+      b = await LiveMac("mac-b", server: server)
+      asking(b)
+      let work = Fixture.workspace("Work", in: a.library)
+      _ = try await a.history.recordVisit(.init(url: old, title: "Old", visitTime: Date(timeIntervalSince1970: a.clock - 3_600)))
+      try await a.start()
+      a.live.visitRecorded()
+      try await a.round()
+      b.clock = a.clock + 10
+      let mac = b!
+      let clear: @MainActor @Sendable () async throws -> Void = {
+        try await mac.history.clear()
+        mac.live.historyCleared(since: nil)
+      }
+      switch when {
+      case .firstPull:
+        let held = OSAllocatedUnfairLock(initialState: false)
+        server.beforePull = {
+          guard held.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
+          try await Task { @MainActor in try await clear() }.value
+        }
+        try await b.start()
+        server.beforePull = nil
+        XCTAssertTrue(held.withLock { $0 }, "\(when.rawValue): cleared during the first pull")
+      case .reset:
+        try await b.start()
+        try await b.round()
+        let hadIt = try await b.history.visits(for: old).count
+        XCTAssertEqual(hadIt, 1, "\(when.rawValue): B had it")
+        try await a.live.resetAccount(newKey: false)
+        try await a.round()
+        try await clear()
+      }
+      try await b.round()
+      try await a.round()
+      a.clock = max(a.clock, b.clock) + 10
+      b.clock = a.clock
+      _ = try await a.history.recordVisit(.init(url: laterA, title: "Later on A", visitTime: Date(timeIntervalSince1970: a.clock)))
+      _ = try await b.history.recordVisit(.init(url: laterB, title: "Later on B", visitTime: Date(timeIntervalSince1970: b.clock)))
+      a.live.visitRecorded()
+      b.live.visitRecorded()
+      try await b.round()
+      try await a.round()
+      try await b.round()
+      let clears = server.rows(LiveSyncRecords.historyClear).filter { $0.device == "mac-b" && $0.deletedAt == nil }
+      XCTAssertEqual(clears.count, 1, "\(when.rawValue): the clear went up once")
+      let oldOnB = try await b.history.visits(for: old).count
+      XCTAssertEqual(oldOnB, 0, "\(when.rawValue): the cleared visit isn't on B")
+      let oldOnA = try await a.history.visits(for: old).count
+      XCTAssertEqual(oldOnA, 0, "\(when.rawValue): and goes on A")
+      for url in [laterA, laterB] {
+        let onA = try await a.history.visits(for: url).count
+        XCTAssertEqual(onA, 1, "\(when.rawValue): \(url.host() ?? "") stays on A")
+        let onB = try await b.history.visits(for: url).count
+        XCTAssertEqual(onB, 1, "\(when.rawValue): \(url.host() ?? "") stays on B")
+      }
+      guard when == .firstPull else { continue }
+      let imported = URL(string: "https://imported.example/")!
+      _ = try await b.history.recordVisit(.init(url: imported, title: "Imported", visitTime: Date(timeIntervalSince1970: a.clock - 7_200)))
+      b.live.visitRecorded()
+      try await b.round()
+      // A delete B never saw, pruned: B's cursor is older than it, so B downloads everything again.
+      let page = Fixture.tab("https://example.com/gone", title: "Gone", in: work)
+      try await a.round()
+      work.removeFromTabs(page)
+      try await a.round()
+      server.pruneTombstones()
+      try await b.round()
+      let importedOnB = try await b.history.visits(for: imported).count
+      XCTAssertEqual(importedOnB, 1, "an import older than the clear, after it: kept through a download of everything")
+    }
   }
 }

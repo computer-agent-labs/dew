@@ -1175,6 +1175,46 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(question.account.workspaces, 1, "the account's session counted")
   }
 
+  /// History cleared on a Mac whose join of a sealed account waits for the key: the join starts over once the key
+  /// comes (its state made new again), and the clear still goes up once. The account's older visit goes on both Macs,
+  /// and a visit made after the clear stays.
+  func testAHistoryClearMadeWhileAJoinWaitsForTheKeyStillGoes() async throws {
+    let old = URL(string: "https://cleared.example/")!, later = URL(string: "https://later.example/")!
+    _ = try await a.history.recordVisit(.init(url: old, title: "Old", visitTime: Date(timeIntervalSince1970: a.clock - 3_600)))
+    try await a.start()
+    a.live.visitRecorded()
+    try await rounds(a)
+    let code = RecoveryCode.generate()
+    _ = await a.live.keepRecoveryCode(code)
+    try await rounds(a, 1)
+    b.clock = a.clock + 10
+    try await b.start()
+    try await rounds(b)
+    XCTAssertTrue(b.live.needsHistoryKey)
+    XCTAssertTrue(b.live.state.joining, "the join waits for the key")
+    try await b.history.clear()
+    b.live.historyCleared(since: nil)
+    let done = await b.live.useRecoveryCode(code.text)
+    XCTAssertEqual(done, .done)
+    try await rounds(b)
+    try await rounds(a)
+    b.clock = max(a.clock, b.clock) + 10
+    _ = try await b.history.recordVisit(.init(url: later, title: "Later", visitTime: Date(timeIntervalSince1970: b.clock)))
+    b.live.visitRecorded()
+    try await rounds(b)
+    try await rounds(a)
+    let clears = server.rows(LiveSyncRecords.historyClear).filter { $0.device == "mac-b" && $0.deletedAt == nil }
+    XCTAssertEqual(clears.count, 1, "the clear went up once")
+    let oldOnB = try await b.history.visits(for: old).count
+    XCTAssertEqual(oldOnB, 0, "the cleared visit isn't on B")
+    let oldOnA = try await a.history.visits(for: old).count
+    XCTAssertEqual(oldOnA, 0, "nor on A")
+    let laterOnB = try await b.history.visits(for: later).count
+    XCTAssertEqual(laterOnB, 1, "the later visit stays on B")
+    let laterOnA = try await a.history.visits(for: later).count
+    XCTAssertEqual(laterOnA, 1, "and reaches A")
+  }
+
   /// Another Mac seals the account while this Mac's readable changes are on their way. The
   /// server refuses them; they're kept (not dropped) and this Mac's visit stays unsynced, and both go up sealed once
   /// this Mac has the key.

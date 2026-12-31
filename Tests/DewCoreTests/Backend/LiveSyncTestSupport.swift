@@ -665,6 +665,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
       seq += 1
       storeRow(key, Row(collection: collection, id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt))
+      // A cleared range of history: the account's visits in it go too, every Mac's, with no tombstone (`clearVisits`).
+      if collection == "historyclear", deletedAt == nil, let until = (fields["until"] as? NSNumber)?.doubleValue {
+        let from = (fields["from"] as? NSNumber)?.doubleValue ?? 0
+        for (visit, row) in rows where row.collection == "visit" && row.deletedAt == nil {
+          if let time = (row.fields["time"] as? NSNumber)?.doubleValue, time >= from, time <= until { removeRow(visit) }
+        }
+      }
     }
     if let at = change["delete"] as? Double {
       guard let row else { write([:], [:], at); return nil }

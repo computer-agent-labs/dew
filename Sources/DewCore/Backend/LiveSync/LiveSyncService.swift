@@ -912,6 +912,22 @@ public final class LiveSyncService: LiveSyncTap {
     schedulePush(urgent: true)
   }
 
+  /// This Mac's history clears not sent yet (`historyCleared`): carried, with their times, into a state made new (a
+  /// join's, another Mac's Reset account's), which keeps no other pending change. Nothing else makes them again
+  /// (`noteEverything` compares the library's records, and a clear is none), so dropped, the clear never went up: the
+  /// account's visits it cleared came back here with the join and stayed on the other Macs. Until they go, the visits
+  /// they cover stay out of what this Mac takes in (`take`).
+  private static func unsentHistoryClears(_ state: LiveSyncState) -> [String: LiveSyncState.Pending] {
+    state.pending.filter { $0.key.hasPrefix(LiveSyncRecords.historyClear + "/") }
+  }
+
+  /// The visit times (seconds) a clear's change covers, as the server deletes them (`from` through `until`).
+  private static func clearedRange(_ change: LiveSyncState.Pending) -> ClosedRange<Double>? {
+    guard let until = change.fields["until"]?.value.number else { return nil }
+    let from = change.fields["from"]?.value.number ?? 0
+    return from <= until ? from...until : nil
+  }
+
   /// A visit was recorded: it goes up with the next push.
   public func visitRecorded() {
     guard isActive else { return }
@@ -1267,6 +1283,11 @@ public final class LiveSyncService: LiveSyncTap {
             fresh.historyKeys.recoveryMade = old.recoveryMade
           }
         }
+        // A clear made here before the reset still goes, into the new epoch. Not always in time: a reset has every Mac
+        // send its history up again (`markAllUnsynced`), a Mac applying a clear takes off only visits it had sent
+        // (`clearSyncedVisits`), and the server keeps a visit that comes after a clear. So a Mac still sending the old
+        // visits once this clear has gone up (one joining again later, or the resetting Mac's own pages) brings them back.
+        fresh.pending = Self.unsentHistoryClears(ledger.state)
         ledger.replace(with: fresh)
         resetShelvesWait()
         if fresh.historyKeys.kept == nil {
@@ -1544,6 +1565,9 @@ public final class LiveSyncService: LiveSyncTap {
       // without them, or before they're attached: `attachExtensions` marks a join still under way.)
       state.webextUnion = !state.webextJoined && sources.extensions != nil
       guard same() else { return }
+      // Read now, after the first page's wait: a clear made while it was on its way counts, as one made before (sync
+      // turned on offline, a join started again for the key).
+      state.pending = Self.unsentHistoryClears(ledger.state)
       ledger.replace(with: state)
       resetShelvesWait()
       writeState()
@@ -2324,7 +2348,13 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     if rows.contains(where: { !$0.device.isEmpty && $0.device != config.deviceID }) { onAnotherMac?() }
-    let visits = rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
+    // Not one inside a clear this Mac hasn't sent yet (a join's, a pull's on its way then): the clear takes it off the
+    // server and the other Macs once it goes up, and this Mac never applies its own clears.
+    let clearing = Self.unsentHistoryClears(ledger.state).values.compactMap(Self.clearedRange)
+    let visits = rows.filter { row in
+      row.collection == LiveSyncRecords.visit && !row.deleted && row.device != config.deviceID
+        && !(row.fields["time"]?.number.map { time in clearing.contains { $0.contains(time) } } ?? false)
+    }
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
     let kept = rows.filter { $0.collection != LiveSyncRecords.visit && $0.collection != LiveSyncRecords.syncKey }
     if let history {
