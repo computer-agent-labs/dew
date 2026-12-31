@@ -454,7 +454,7 @@ public struct LiveSyncApplier {
         }
         let page = tab!
         setAmbient(key, page, f)
-        if let v = f["overriddenTitle"] { page.overriddenTitle = v.string }
+        if let v = f["overriddenTitle"] { page.takeSyncedName(v.string) }
         if let v = f["side"]?.bool { page.displayInSideView = v }
         if let v = f["pinned"]?.bool { page.pinned = v }
         if let v = f["pinnedUrl"], !Self.isOwnAddress(v, page.pinnedURL) { page.pinnedURL = v.url }
@@ -560,7 +560,7 @@ public struct LiveSyncApplier {
         }
         let favorite = tab!
         setAmbient(key, favorite, f)
-        if let v = f["overriddenTitle"] { favorite.overriddenTitle = v.string }
+        if let v = f["overriddenTitle"] { favorite.takeSyncedName(v.string) }
         if let v = f["pinned"]?.bool { favorite.pinned = v }
         // A favorite always has a home address: a Mac from before favorites had one sends none, which leaves this one's.
         if let v = f["pinnedUrl"], !Self.isOwnAddress(v, favorite.pinnedURL), let url = v.url { favorite.pinnedURL = url }

@@ -1091,6 +1091,37 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertEqual(page.pinnedURL?.absoluteString, "https://app.example/pinned" + long, "the page keeps its pinned address")
   }
 
+  /// A name synced over one given here comes without that one's page, so a visit's name isn't taken for a typed one
+  /// (`BrowserTab.takeSyncedName`); a sync that leaves the name as it is leaves its page too.
+  func testASyncedNameDropsThePageOfTheNameBefore() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let page = Fixture.tab("https://app.example/home", title: "Home", in: work)
+    try await a.start()
+    try await b.start()
+    let there = try XCTUnwrap(b.page("Home"))
+    let url = try XCTUnwrap(there.url)
+    there.takeVisitName("Kept", for: url)
+    b.clock += 200
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(page.overriddenTitle, "Kept")
+
+    page.pinned = true
+    a.clock += 200
+    try await a.round()
+    try await b.round()
+    XCTAssertTrue(there.pinned)
+    XCTAssertTrue(there.overriddenTitleFromVisit, "the name didn't change")
+    XCTAssertNotNil(there.overriddenTitleAddress)
+
+    page.overriddenTitle = nil
+    a.clock += 200
+    try await a.round()
+    try await b.round()
+    XCTAssertNil(there.overriddenTitle)
+    XCTAssertNil(there.overriddenTitleAddress)
+  }
+
   /// A favorite's home address goes to the other Mac. A Mac from before favorites had one sends none: that doesn't take
   /// this Mac's away, nor move it when the favorite's page goes elsewhere there.
   func testAFavoritesHomeSyncsAndAMacWithoutHomesLeavesIt() async throws {

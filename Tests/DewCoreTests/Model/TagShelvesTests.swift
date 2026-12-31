@@ -446,6 +446,24 @@ final class TagShelvesTests: XCTestCase {
     actions.renameTab(tab, as: "My GitHub")
     runtime.navigate(tab, to: URL(string: "https://other.example/article")!)
     XCTAssertEqual(tab.titleForTabRow, "My GitHub")
+    // Through later visits to the kept page too, whether it's the name kept there or another.
+    for name in ["My GitHub", "Work"] {
+      actions.renameTab(tab, as: name)
+      runtime.navigate(tab, to: URL(string: "https://github.example")!)
+      XCTAssertEqual(tab.titleForTabRow, name, "on the kept page")
+      XCTAssertFalse(tab.overriddenTitleFromVisit)
+      runtime.navigate(tab, to: URL(string: "https://other.example/article")!)
+      XCTAssertEqual(tab.titleForTabRow, name, "and off it again")
+    }
+
+    // The kept page's own name with no page recorded for it (one a visit left before pages were recorded, or a synced
+    // one) is still taken for a visit's.
+    tab.overriddenTitle = "My GitHub"
+    tab.overriddenTitleAddress = nil
+    runtime.navigate(tab, to: URL(string: "https://github.example")!)
+    XCTAssertTrue(tab.overriddenTitleFromVisit)
+    runtime.navigate(tab, to: URL(string: "https://other.example/article")!)
+    XCTAssertEqual(tab.titleForTabRow, "Other – article")
   }
 
   /// A name the person gave the tab stays as it browses (as before), its kept page's visit name aside.

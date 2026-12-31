@@ -4691,7 +4691,7 @@ public final class TabRuntime {
   /// offered when the tab arrives on the page (its address changes to it: a link, back/forward, a one-page app's route;
   /// `navigate`; a tab's first load there), once per arrival. A `#section` of the page is the page, and the name is
   /// given for the saved page's address, so Save page on a `#section` is as before. No name on private pages, nor on
-  /// pages history leaves out, as before.
+  /// pages history leaves out, as before, nor on a tab the person named (`BrowserActions.renameTab`).
   private func offerKeptName(to tab: BrowserTab, at url: URL) {
     guard keptNameURL[tab.id] != url else { return }
     let page = URLComponents(url: url, resolvingAgainstBaseURL: false).flatMap { parts -> URL? in
@@ -4706,6 +4706,10 @@ public final class TabRuntime {
     guard !isPrivate(tab), HistoryStore.shouldRecord(url),
           let kept = (library.shelvedPages(for: url) + library.shelvedPages(for: page)).first(where: \.keepsTitle),
           !kept.title.isEmpty else { return }
+    // A name the person gave the tab stays theirs, the kept one's words or not: taken for a visit's, it would go as the
+    // tab leaves the page. The kept name with no page recorded for it is a visit's from before pages were, or synced.
+    if let given = tab.overriddenTitle, !given.isEmpty, !tab.overriddenTitleFromVisit,
+       tab.overriddenTitleAddress != nil || given != kept.title { return }
     tab.takeVisitName(kept.title, for: kept.url ?? url)
   }
 

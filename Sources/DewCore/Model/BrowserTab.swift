@@ -57,6 +57,14 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     overriddenTitleFromVisit = true
   }
 
+  /// Another Mac's name for the tab. It comes without the page it was given for, so one recorded here for the name before
+  /// goes: kept, it would make a visit's name look typed for the tab (`TabRuntime.offerKeptName`).
+  public func takeSyncedName(_ name: String?) {
+    guard overriddenTitle != name else { return }
+    overriddenTitle = name
+    overriddenTitleAddress = nil
+  }
+
   /// A visit's name goes once the tab is on another page (a link, back/forward, a restore on another address). Moving
   /// within the page (`#section`) keeps it.
   public func dropVisitNameIfLeft() {
