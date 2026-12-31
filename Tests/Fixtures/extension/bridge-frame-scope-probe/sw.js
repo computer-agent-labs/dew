@@ -15,6 +15,29 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         out.push(p.result ?? null);
         const [r] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: (name) => window.dewMainWorld?.(name), args: ['dew-main-world'] });
         out.push(r.result ?? null);
+        // The file again, which throws now, then one that still runs after it; and a value that can't come back.
+        const [t] = await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['main-world-promise.js', 'main-world.js'] });
+        out.push(t.result ?? null);
+        const [a] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: (name) => window.dewMainWorld?.(name), args: ['dew-main-world-again'] });
+        out.push(a.result ?? null);
+        const [n] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: () => document.body });
+        out.push(n.result ?? null);
+        const [c] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: () => window.dewMainWorldRuns });
+        out.push(c.result ?? null);
+        // A file in parentheses is awaited; a file's "use strict" after its comments still counts.
+        for (const file of ['main-world-paren.js', 'main-world-strict.js']) {
+          const [f] = await chrome.scripting.executeScript({ target, world: 'MAIN', files: [file] });
+          out.push(f.result ?? null);
+        }
+        // Two calls, the second not waiting for the first, whose large argument is slower to read: they still run in order.
+        const first = chrome.scripting.executeScript({ target, world: 'MAIN', func: (s) => { window.dewMainWorldFirst = s.length; }, args: ['x'.repeat(100000)] });
+        const [o] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: () => window.dewMainWorldFirst ? 'in order' : 'overtaken' });
+        await first;
+        out.push(o.result ?? null);
+        // A file that would close the function it's pasted into, to run ahead of the check: none of it runs.
+        const [e] = await chrome.scripting.executeScript({ target, world: 'MAIN', files: ['main-world-escape.js'] });
+        const [s] = await chrome.scripting.executeScript({ target, world: 'MAIN', func: () => window.dewMainWorldEscaped ?? null });
+        out.push(e.result ?? null, s.result ?? null);
       }
       return out;
     })().then(reply, (e) => reply('error: ' + e.message));

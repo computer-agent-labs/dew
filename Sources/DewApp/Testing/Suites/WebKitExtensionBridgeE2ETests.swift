@@ -1119,8 +1119,9 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
           return !answer.isEmpty && answer != "null"
         }
         ctx.log("page-world script under a strict policy: \(answer)")
-        ctx.expectEqual(answer, #"[null,"function ran",null,"function ran"]"#,
-                        "the files and the function ran in the top frame and the subframe, and the file that ends in a promise answered nothing")
+        let frame = #"null,"function ran",null,"function ran",null,1,"a file in parentheses, awaited","strict","in order",null,null"#
+        ctx.expectEqual(answer, "[\(frame),\(frame)]",
+                        "the files and the function ran in the top frame and the subframe, and the file that ends in a promise answered nothing; run again, its const threw before any of it ran, which answered nothing and the next file still ran; a page node answered nothing; a file in parentheses was awaited; a directive after comments counted; a call that didn't wait for the one before it ran after it; a file that would close its wrapper didn't run")
       }
 
       s.test("tab calls on a WebKit page's stand-in act on the page: navigate, back, reload, front, mute, duplicate, a refused discard, and remove; the tab is complete, and follows the page's History API address for tabs.get and a script",

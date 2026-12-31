@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import DewEngine
+import JavaScriptCore
 import WebKit
 
 /// One extension, Chromium's, for WebKit pages: the router between a WebKit page's content scripts (Dew's shim,
@@ -1560,6 +1561,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     let cssSources = kind == "removeCSS" && sources.isEmpty
       ? files.compactMap { file in self.cloneFolders[extensionID].flatMap { try? String(contentsOf: $0.appending(path: file), encoding: .utf8) } }
       : sources
+    // Which sources for the page's world are one expression: decided here, before anything reaches the page, and in
+    // this step, so calls still reach the page in the order they came.
+    let expressions = mainWorld ? sources.map(Self.expression) : []
     // The page isn't kept while WebKit lists its frames: closed by then, there's nothing left to run in.
     Task { @MainActor [weak page] in
       var results: [[String: Any]] = []
@@ -1632,13 +1636,16 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
               }
             }
-            for source in sources where !refusedHere {
-              // In the page's own world the page's policy counts, and many refuse eval: never eval there.
+            for (index, source) in sources.enumerated() where !refusedHere {
+              // In the page's own world the page's policy counts, and many refuse eval: never eval there. A script that
+              // throws, or whose value can't come back, answers nothing and the next one still runs, as in Chrome.
               value = mainWorld
-                ? try await Self.runInPageWorld(source, origin: checkedOrigin ?? "", in: target.info, of: page.webView)
-                : try await page.webView.callAsyncJavaScript(guardScript + "return await (0, eval)(source);",
+                ? try await Self.runInPageWorld(source, expression: expressions[index], origin: checkedOrigin ?? "", in: target.info, of: page.webView)
+                : try await Self.caughtValue {
+                  try await page.webView.callAsyncJavaScript(guardScript + Self.caught("(0, eval)(source)"),
                                                              arguments: ["source": source].merging(guardArguments) { a, _ in a },
                                                              in: target.info, contentWorld: world)
+                }
               if value as? String == Self.refused { refusedHere = true }
             }
             if refusedHere {
@@ -1915,6 +1922,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
 
   /// What a guarded injection answers when its frame no longer holds the document that was checked (nothing else ran).
   static let refused = "__dewFrameMovedOn"
+  /// What a page-world file throws, where the page sees it, in a frame that has moved on.
+  static let movedOn = "The page has moved on"
   static let refusedError = "Cannot access contents of the frame: its document has changed."
   /// The first lines of a script run in an extension's world in a subframe: it goes on only in the document whose token
   /// was checked (Dew's bridge there, made by that document's content script).
@@ -1937,35 +1946,63 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   /// After the shim: the token of the bridge in this document.
   static let bridgeToken = "\nreturn globalThis.__dewBridge ? globalThis.__dewBridge.frame : null;"
 
-  struct PageScriptError: Error, CustomStringConvertible { let description: String }
+  /// `expression` awaited as a function's body, answering `{ value }`, or `{}` when it throws or its promise rejects.
+  static func caught(_ expression: String) -> String { "try { return { value: await (\n\(expression)\n) }; } catch { return {}; }" }
 
-  /// `source` in the page's own world, never through eval (a page's policy can refuse it there), as WebKit's own
-  /// extensions run theirs. An expression (every `func` is one: "(function)(arguments)") is a function's body, after
-  /// the origin check, its promise awaited. Anything else, which the parentheses make a syntax error before any of it
-  /// runs, is a program, so its declarations are global; one that ends in a promise, or in anything else that can't
-  /// come back, answers nothing.
-  private static func runInPageWorld(_ source: String, origin: String, in frame: WKFrameInfo?, of webView: WKWebView) async throws -> Any? {
-    if source.hasPrefix("(") {
-      var expression = source.trimmingCharacters(in: .whitespacesAndNewlines)
-      if expression.hasSuffix(";") { expression.removeLast() }
-      // What it throws is caught there, so a SyntaxError here is only ever the parser's.
-      let body = pageWorldGuard + "try { return { value: await (\n\(expression)\n) }; } catch (e) { return { error: String(e) }; }"
-      do {
-        let answer = try await webView.callAsyncJavaScript(body, arguments: ["__dewOrigin": origin], in: frame, contentWorld: .page)
-        guard let answer = answer as? [String: Any] else { return answer }
-        if let error = answer["error"] as? String { throw PageScriptError(description: error) }
-        return answer["value"]
-      } catch let error as NSError where (error.userInfo["WKJavaScriptExceptionMessage"] as? String)?.hasPrefix("SyntaxError") == true {}
-    }
-    // The check goes first, so a file's own "use strict" is said again ahead of it.
-    let strict = source.range(of: #"^\s*(["'])use strict\1"#, options: .regularExpression) == nil ? "" : "'use strict'; "
+  /// What a `caught` script answers: its value, nothing when it threw or its value can't come back, else the guard's.
+  static func caughtValue(_ run: () async throws -> Any?) async throws -> Any? {
     do {
-      return try await webView.evaluateJavaScript("\(strict)if (location.origin !== \(jsonString(origin))) throw '\(refused)';\n\(source)",
-                                                  in: frame, contentWorld: .page)
-    } catch let error as NSError where error.userInfo["WKJavaScriptExceptionMessage"] as? String == refused {
-      return refused
+      let answer = try await run()
+      return (answer as? [String: Any]).map { $0["value"] } ?? answer
     } catch let error as WKError where error.code == .javaScriptResultTypeIsUnsupported {
       return nil
+    }
+  }
+
+  /// `source` as the expression it is, when it's one (every `func` is: "(function)(arguments)"), else nil. JavaScriptCore's
+  /// parser decides: it runs nothing. It reads the text as an async arrow's body, as the page will await it, inside
+  /// brackets the page's wrapper doesn't use, so text that would close that wrapper isn't one.
+  static func expression(_ source: String) -> String? {
+    var expression = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    if expression.hasSuffix(";") { expression.removeLast() }
+    guard expression.hasPrefix("(") else { return nil }
+    let parser = Self.parser ?? JSGlobalContextCreate(nil)
+    Self.parser = parser
+    let text = Array("async () => [(\n\(expression)\n)]".utf16)
+    let script = JSStringCreateWithCharacters(text, text.count)
+    defer { JSStringRelease(script) }
+    return JSCheckScriptSyntax(parser, script, nil, 0, nil) ? expression : nil
+  }
+  private static var parser: JSGlobalContextRef?
+
+  /// `source` in the page's own world, never through eval (a page's policy can refuse it there), as WebKit's own
+  /// extensions run theirs. An `expression` is a function's body, after the origin check, and is awaited, as in Chrome.
+  /// Anything else is a program, so its declarations are global, and isn't awaited: one that ends in a promise, or in
+  /// anything else that can't come back, answers nothing. A program's declarations are made before its check runs, so in
+  /// a document that has moved on its function and var names are left there, and its let, const and class names too,
+  /// unusable, though none of its code runs (WebKit's own extensions run the whole file there).
+  private static func runInPageWorld(_ source: String, expression: String?, origin: String, in frame: WKFrameInfo?,
+                                     of webView: WKWebView) async throws -> Any? {
+    if let expression {
+      return try await caughtValue {
+        try await webView.callAsyncJavaScript(pageWorldGuard + caught(expression), arguments: ["__dewOrigin": origin], in: frame, contentWorld: .page)
+      }
+    }
+    // The check goes first, so a file's own "use strict", after any comments, is said again ahead of it.
+    let directive = #"^(?:\s++|//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+\*/)*+(["'])use strict\1"#
+    let strict = source.range(of: directive, options: .regularExpression) == nil ? "" : "'use strict'; "
+    do {
+      return try await webView.evaluateJavaScript("\(strict)if (location.origin !== \(jsonString(origin))) throw '\(movedOn)';\n\(source)",
+                                                  in: frame, contentWorld: .page)
+    } catch let error as NSError where error.userInfo["WKJavaScriptExceptionMessage"] as? String == movedOn {
+      return refused  // a file that throws these words itself is taken as moved on too, which does no harm
+    } catch let error as WKError where error.code == .javaScriptResultTypeIsUnsupported {
+      return nil
+    } catch let error as WKError where error.code == .javaScriptExceptionOccurred {
+      // The file's own exception, unless it's WebKit refusing to run script at all (in a frame that refuses scripts, say).
+      let message = error.userInfo["WKJavaScriptExceptionMessage"] as? String ?? ""
+      guard message.hasPrefix("Cannot execute JavaScript") || message.hasPrefix("Unable to execute JavaScript") else { return nil }
+      throw error
     }
   }
 
