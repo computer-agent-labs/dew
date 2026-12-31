@@ -851,6 +851,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// Its Chrome window is a popup one (`chrome.windows.create({type: 'popup'})`), not a tab's or a normal window's. Valid
 /// from `whenForeignWindowKnown:`.
 @property(nonatomic, readonly) BOOL foreignWindowIsPopup;
+/// How the app opens a browser Chromium made by itself: a pop-up window, or a page, behind when an extension asked for
+/// that (`tabs.create({active: false})`, patch 0060). Asked once, as it's handed over. Valid when that is.
+- (DewDisposition)unparentedDisposition;
 /// YES when hosted by a CefBrowserView (our own tabs and their views-hosted popups); NO for Chrome-created ones.
 - (BOOL)isViewsHosted;
 - (void)popupChildReady:(DewBrowser*)child;

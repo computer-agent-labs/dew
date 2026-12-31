@@ -1416,6 +1416,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _foreignWindow;  // lives in a Chrome-created (adopted) window, not our own CefWindow
   BOOL _foreignWindowKnown;
   BOOL _foreignWindowIsPopup;
+  BOOL _tellsExtensionsWhenShown;  // an extension opened it behind (`unparentedDisposition`), not shown yet
   void (^_foreignWindowKnownBlock)(void);
   int _scriptsVersionAtCreate;
   dew::ScriptsSyncState _scriptsSync;
@@ -2641,6 +2642,26 @@ static NSString* DewSiteOfURL(NSURL* url) {
 
 - (BOOL)foreignWindowIsPopup {
   return _foreignWindowIsPopup;
+}
+
+// Chromium counts a tab alone in its window as active whatever `tabs.create` asked, so patch 0060 says which ones an
+// extension opened behind. Without it every tab comes in front, as before.
+- (DewDisposition)unparentedDisposition {
+  if (_foreignWindowIsPopup) {
+    return DewDispositionNewPopup;
+  }
+  static const auto behind = reinterpret_cast<bool (*)(int)>(dew::EngineExport("extension_tab_behind_v1"));
+  _tellsExtensionsWhenShown = behind && _cefBrowser && behind(_cefBrowser->GetIdentifier());
+  return _tellsExtensionsWhenShown ? DewDispositionNewBackgroundTab : DewDispositionNewForegroundTab;
+}
+
+// Shown for the first time: extensions are told it's the active tab from now on.
+- (void)tellExtensionsShown {
+  _tellsExtensionsWhenShown = NO;
+  static const auto shown = reinterpret_cast<void (*)(int)>(dew::EngineExport("extension_tab_shown_v1"));
+  if (shown && _cefBrowser) {
+    shown(_cefBrowser->GetIdentifier());
+  }
 }
 
 - (void)whenForeignWindowKnown:(void (^)(void))block {
@@ -4229,6 +4250,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
 }
 
 - (void)setVisible:(BOOL)visible {
+  if (visible && _tellsExtensionsWhenShown) {
+    [self tellExtensionsShown];
+  }
   if (_active == visible) {
     return;
   }

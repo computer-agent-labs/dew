@@ -1697,7 +1697,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
     if (!b.isClosed) {
       [delegate engine:self
           didCreateUnparentedBrowser:b
-                         disposition:b.foreignWindowIsPopup ? DewDispositionNewPopup : DewDispositionNewForegroundTab];
+                         disposition:b.unparentedDisposition];
     }
   }
 }
@@ -3511,7 +3511,7 @@ static NSInteger g_unparentedBrowsersAdopted = 0;
       return;
     }
     [delegate engine:s didCreateUnparentedBrowser:b
-         disposition:b.foreignWindowIsPopup ? DewDispositionNewPopup : DewDispositionNewForegroundTab];
+         disposition:b.unparentedDisposition];
   }];
 }
 

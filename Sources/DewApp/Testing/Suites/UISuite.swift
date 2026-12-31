@@ -2551,6 +2551,8 @@ final class UISuites: E2ESuiteProvider {
       addExtensionActionKeyTests(s)
       // The windows an extension's popup and side panel open (UIExtensionWindowTests.swift)
       addExtensionWindowTests(s)
+      // The tabs an extension opens in front and in the background (UIExtensionBackgroundTabTests.swift)
+      addExtensionBackgroundTabTests(s)
       // An extension's sign-in that only works in Google Chrome is told by a toast (UIExtensionChromeOnlySignInTests.swift)
       addExtensionChromeOnlySignInTests(s)
       // An extension's key that is also Dew's is told and shown in Settings (UIExtensionKeyClashTests.swift)

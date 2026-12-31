@@ -185,6 +185,8 @@ NS_SWIFT_UI_ACTOR
 /// YES when the engine has patch 0032's version 2: Chrome also makes no window for an install (none for the prompt of a
 /// store download whose page went; no window, New Tab page or "added" bubble after it).
 + (BOOL)showsNothingAfterInstalls;
+/// Whether a tab an extension opens in the background stays there (patch 0060's update).
++ (BOOL)keepsExtensionTabsBehind;
 /// YES when the engine has patch 0032's version 3: Chrome's ask to reload a page so an extension can run there comes
 /// to Dew too, as a prompt of kind Reload.
 + (BOOL)asksReloadsForExtensions;

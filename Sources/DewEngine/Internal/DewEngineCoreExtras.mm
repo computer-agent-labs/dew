@@ -107,6 +107,10 @@ std::string dew::MediaSiteURL(NSURL* url) {
   return DewEngineAsksExtensionPrompts();
 }
 
++ (BOOL)keepsExtensionTabsBehind {
+  return dew::EngineExport("extension_tab_behind_v1") != nullptr;
+}
+
 + (BOOL)showsNothingAfterInstalls {
   return DewEngineShowsNothingAfterInstalls();
 }

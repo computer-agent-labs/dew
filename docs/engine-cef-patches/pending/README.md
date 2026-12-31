@@ -20,7 +20,21 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+`0026-COVERAGE.md` stays here, which code links to. Waiting now:
+
+- `0060-extension-opened-tab-tag.patch`, an **update** of the top-level patch (a tab an extension opens in the
+  background stays there, and extensions are told so). Every tab Chromium makes for Dew is alone in a window of its own
+  (0001), where Chromium counts it as the active one, so `tabs.create({active: false})` came in front and answered
+  `active: true`. `OpenTabHelper::OpenTab` now marks such a tab (WebContents user data, set as the tabs event router
+  first sees it, so its first events agree) and asks `Navigate()` to show its window without activating it. Until the
+  app shows the page, `tab.active` and `highlighted` are false, `tabs.query` matches that, and `onActivated` and
+  `onHighlighted` wait. Exports `dew_extension_tab_behind_v1(browser_id)`, read as the page is handed to the app, and
+  `dew_extension_tab_shown_v1(browser_id)`, called when it's first shown. `tabs.update({active: true})` did nothing for
+  any page, already the active tab of its window: it now activates that window, which asks the app to show the page
+  (`windows.update({focused: true})` always did); an extension's popup window stays where it is. Adds `tabs_api.cc`,
+  `tabs_event_router.{h,cc}` and `extension_tab_util.cc` to the patch's files; no BUILD change,
+  nothing stored, no CEF API change. Limit: once shown, a page reads as active from then on, as every Dew page does.
+  Without the exports every tab an extension opens comes in front, as before.
 
 On 2026-12-29: 0118 (Dew's own Picture in Picture takes a video the page blocks, `dew_float_video_v1`,
 `dew_allow_video_float_v1`) moved to the top level, with the official 158 engine that holds it

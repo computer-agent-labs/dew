@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Background Tabs",
+  "version": "1.0",
+  "description": "E2E fixture: opens tabs in front and in the background, from its page and its popup, and says what Chrome told it of them.",
+  "permissions": [
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "sw.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
