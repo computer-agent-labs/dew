@@ -83,6 +83,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.sidebarPlacement, .left, "the sidebar where it always was")
     XCTAssertEqual(prefs.sidebarSpacing, .default, "compact, evenly gridded sidebar spacing by default")
     XCTAssertEqual(prefs.textSize, .default, "text at today's sizes")
+    XCTAssertEqual(prefs.strongPasswordChoice, .standard)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
     XCTAssertTrue(prefs.askBeforeKeepingLoaded, "Keep loaded warns first by default")
@@ -477,6 +478,7 @@ final class PreferencesParityTests: XCTestCase {
     prefs.sidebarPlacement = .right
     prefs.sidebarSpacing = .spacious
     prefs.textSize = .larger
+    prefs.strongPasswordChoice = StrongPasswordChoice(length: 14, symbols: false)
     prefs.newPagePosition = .bottom
     prefs.favoriteRows = 4
     prefs.workspaceSwitchLanding = .newPage
@@ -493,6 +495,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(reloaded.sidebarPlacement, .right)
     XCTAssertEqual(reloaded.sidebarSpacing, .spacious)
     XCTAssertEqual(reloaded.textSize, .larger)
+    XCTAssertEqual(reloaded.strongPasswordChoice, StrongPasswordChoice(length: 14, symbols: false))
     XCTAssertEqual(reloaded.newPagePosition, .bottom)
     XCTAssertEqual(reloaded.favoriteRows, 4)
     XCTAssertEqual(reloaded.workspaceSwitchLanding, .newPage)

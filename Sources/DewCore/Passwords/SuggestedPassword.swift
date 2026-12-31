@@ -1,11 +1,26 @@
 import Foundation
 
+/// The length and symbols the person last picked a suggested password with (`PasswordsController`'s controls).
+public struct StrongPasswordChoice: Equatable, Sendable {
+  /// The lengths the slider has where a site doesn't say otherwise.
+  public static let lengths = 12...28
+  public static let standard = StrongPasswordChoice()
+  public var length: Int
+  public var symbols: Bool
+
+  public init(length: Int = SuggestedPassword.length, symbols: Bool = true) {
+    self.length = min(max(length, Self.lengths.lowerBound), Self.lengths.upperBound)
+    self.symbols = symbols
+  }
+}
+
 /// A strong password for a site's new-password box (`PasswordsController`'s "Use a strong password"), made to the box's
 /// own rules. The default is three groups of six letters that can be read and typed (`kofzyw-2Hdqam-tirnex`): lower
-/// case, one capital, one digit, two hyphens, 20 characters, 71 bits. A site whose rules it doesn't meet gets one drawn
-/// at random from what the site allows, or none: never one under 12 characters or 60 bits.
+/// case, one capital, one digit, two hyphens, 20 characters, 71 bits. A longer one has longer or more groups; a shorter
+/// one is drawn at random, to be as strong. A site whose rules it doesn't meet gets one drawn at random from what the
+/// site allows, or none: never one under 12 characters or 60 bits.
 public enum SuggestedPassword {
-  static let length = 20
+  public static let length = 20
   static let minimumLength = 12
   static let maximumLength = 64
   static let minimumBits = 60.0
@@ -13,34 +28,58 @@ public enum SuggestedPassword {
   private static let vowels = Array("aeiouy")
   private static let letters = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
   /// Symbols sites take most often.
-  private static let symbols = Set("-_.!@#$%&*+=?")
+  static let symbols = Set("-_.!@#$%&*+=?")
 
-  public static func make(for rules: NewPasswordRules, symbols: Bool = true, limit: TimeInterval = 0.1) -> String? {
+  /// What a box's rules leave of the choice of symbols.
+  public enum SymbolsRule: Sendable { case free, refused, needed }
+
+  static func symbolsRule(for rules: NewPasswordRules) -> SymbolsRule {
+    if rules.required.contains(where: { $0.isDisjoint(with: letters) }) { return .needed }
+    return rules.allowed.isDisjoint(with: symbols) ? .refused : .free
+  }
+
+  /// The lengths a password for `rules` can have and be strong. Nil: none.
+  static func lengths(for rules: NewPasswordRules, symbols: Bool) -> ClosedRange<Int>? {
+    let kinds = rules.allowed.intersection(symbols ? letters.union(Self.symbols) : letters).count
+    guard kinds > 1 else { return nil }
+    let strong = Int((minimumBits / log2(Double(kinds))).rounded(.up))
+    let shortest = max(rules.minLength, StrongPasswordChoice.lengths.lowerBound, strong)
+    let longest = min(rules.maxLength ?? .max, maximumLength, max(StrongPasswordChoice.lengths.upperBound, shortest))
+    return shortest <= longest ? shortest...longest : nil
+  }
+
+  static func hasSymbols(_ password: String) -> Bool { !password.allSatisfy(letters.contains) }
+
+  public static func make(for rules: NewPasswordRules, length: Int = length, symbols: Bool = true, exact: Bool = false,
+                          limit: TimeInterval = 0.1) -> String? {
     var rng = SystemRandomNumberGenerator()
-    return make(for: rules, symbols: symbols, limit: limit, using: &rng)
+    return make(for: rules, length: length, symbols: symbols, exact: exact, limit: limit, using: &rng)
   }
 
   /// This thread's processor time: a page is held to the work it causes, not to how busy the Mac is.
   static func workDone() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000 }
 
-  /// `symbols` false: letters and digits alone ("Use one without symbols"). Nil when the rules can't be met, or trying
-  /// the page's `pattern` has taken `limit` of processor time.
-  public static func make<R: RandomNumberGenerator>(for rules: NewPasswordRules, symbols: Bool = true, limit: TimeInterval = 0.1,
-                                                    using rng: inout R) -> String? {
+  /// `symbols` false: letters and digits alone ("Use one without symbols"). `exact`: the person set `length` and
+  /// `symbols`, so one of another length or, with `symbols`, without any isn't it. Nil when the rules can't be met, or
+  /// trying the page's `pattern` has taken `limit` of processor time.
+  public static func make<R: RandomNumberGenerator>(for rules: NewPasswordRules, length: Int = length, symbols: Bool = true,
+                                                    exact: Bool = false, limit: TimeInterval = 0.1, using rng: inout R) -> String? {
     let end = workDone() + limit
     let matcher = rules.pattern.flatMap(PatternCheck.init)
     var styles: [(inout R) -> String?] = []
-    if symbols { styles.append { styled(using: &$0) } }
-    styles.append { plain(using: &$0) }
-    if symbols { styles.append { random(rules, from: letters.union(Self.symbols), using: &$0) } }
-    styles.append { random(rules, from: letters, using: &$0) }
+    // Shorter than the default, one that reads would be weak.
+    let reads = length >= Self.length, needsSymbol = symbols && exact
+    if symbols, reads { styles.append { styled(length, using: &$0) } }
+    if !needsSymbol, reads { styles.append { plain(length, using: &$0) } }
+    if symbols { styles.append { random(rules, length, from: letters.union(Self.symbols), withSymbol: exact, using: &$0) } }
+    if !needsSymbol { styles.append { random(rules, length, from: letters, using: &$0) } }
     for style in styles {
       // A draw can miss a rule by chance (two of the same letter in a row): a few more, then the next style. The page's
       // `pattern` costs more, so it sees only what passed the rest.
       var patternTries = 0
       for _ in 0..<200 where patternTries < 10 {
         guard let password = style(&rng) else { break }
-        guard rules.accepts(password) else { continue }
+        guard rules.accepts(password), !exact || password.count == length else { continue }
         guard let matcher else { return password }
         guard workDone() < end else { return nil }
         patternTries += 1
@@ -50,32 +89,39 @@ public enum SuggestedPassword {
     return nil
   }
 
-  /// Six consonant-vowel-consonant syllables in groups of two, a digit in place of a letter at a group's end, and a
-  /// capital.
-  private static func styled<R: RandomNumberGenerator>(using rng: inout R) -> String {
-    let characters = syllables(6, using: &rng)
-    return [0..<6, 6..<12, 12..<18].map { String(characters[$0]) }.joined(separator: "-")
+  /// Consonant-vowel-consonant syllables in even groups of about six, a digit in place of a letter at a group's end, and
+  /// a capital.
+  private static func styled<R: RandomNumberGenerator>(_ length: Int, using rng: inout R) -> String {
+    let groups = Int((Double(length + 1) / 7).rounded()), count = length - (groups - 1)
+    var ranges: [Range<Int>] = []
+    for group in 0..<groups {
+      let start = ranges.last?.upperBound ?? 0
+      ranges.append(start..<start + count / groups + (group < count % groups ? 1 : 0))
+    }
+    let characters = syllables(count, digitAt: ranges.flatMap { [$0.lowerBound, $0.upperBound - 1] }, using: &rng)
+    return ranges.map { String(characters[$0]) }.joined(separator: "-")
   }
 
   /// The same without hyphens, as long.
-  private static func plain<R: RandomNumberGenerator>(using rng: inout R) -> String {
-    String(syllables(7, using: &rng).prefix(length))
+  private static func plain<R: RandomNumberGenerator>(_ length: Int, using rng: inout R) -> String {
+    String(syllables(length, digitAt: [0, 5, 6, 11, 12, 17], using: &rng))
   }
 
-  private static func syllables<R: RandomNumberGenerator>(_ count: Int, using rng: inout R) -> [Character] {
+  private static func syllables<R: RandomNumberGenerator>(_ count: Int, digitAt ends: [Int], using rng: inout R) -> [Character] {
     var characters: [Character] = []
-    for _ in 0..<count {
+    while characters.count < count {
       characters += [consonants.randomElement(using: &rng)!, vowels.randomElement(using: &rng)!, consonants.randomElement(using: &rng)!]
     }
-    // Within the first 18, which every style keeps.
-    let digit = [0, 5, 6, 11, 12, 17].randomElement(using: &rng)!
+    characters.removeLast(characters.count - count)
+    let digit = ends.randomElement(using: &rng)!
     characters[digit] = Character(String(Int.random(in: 0...9, using: &rng)))
-    let capital = (0..<18).filter { $0 != digit }.randomElement(using: &rng)!
+    let capital = characters.indices.filter { $0 != digit }.randomElement(using: &rng)!
     characters[capital] = Character(characters[capital].uppercased())
     return characters
   }
 
-  private static func random<R: RandomNumberGenerator>(_ rules: NewPasswordRules, from pool: Set<Character>, using rng: inout R) -> String? {
+  private static func random<R: RandomNumberGenerator>(_ rules: NewPasswordRules, _ length: Int, from pool: Set<Character>,
+                                                       withSymbol: Bool = false, using rng: inout R) -> String? {
     let shortest = max(rules.minLength, minimumLength), longest = min(rules.maxLength ?? maximumLength, maximumLength)
     guard shortest <= longest else { return nil }
     let count = min(max(length, shortest), longest)
@@ -88,6 +134,10 @@ public enum SuggestedPassword {
     for kind in kinds {
       let choices = allowed.filter(kind.contains)
       if let character = choices.randomElement(using: &rng) { characters.append(character) } else if !rules.required.isEmpty { return nil }
+    }
+    if withSymbol, !characters.contains(where: symbols.contains) {
+      guard let symbol = allowed.filter(symbols.contains).randomElement(using: &rng) else { return nil }
+      characters.append(symbol)
     }
     guard characters.count <= count else { return nil }
     while characters.count < count { characters.append(allowed.randomElement(using: &rng)!) }

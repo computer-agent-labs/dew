@@ -1663,8 +1663,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
       // back on the site's login. Background: the field is focused by script (taken as the person's here) and the row
       // chosen through the controller.
       s.test("passwords: a strong password is suggested on a sign-up form and saved once it's sent and can be had back on the login form",
-             timeout: 200, requires: web) { ctx in
+             timeout: 300, requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
+        // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1): the captures.
+        try await PixelScreen.moveToTwoX(w, ctx)
+        if PixelScreen.wantsTwoX { w.makeKeyAndOrderFront(nil) }
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
@@ -1684,11 +1687,13 @@ final class CommandTrackSuites: E2ESuiteProvider {
           controller.storeDidChange()
         }
         clear()
-        let personFocus = controller.lastPersonFocusInput, look = NSApp.appearance
+        let personFocus = controller.lastPersonFocusInput, look = NSApp.appearance, choice = app.preferences.strongPasswordChoice
+        app.preferences.strongPasswordChoice = .standard
         controller.lastPersonFocusInput = { _ in Date() }
         ctx.onCleanup {
           controller.lastPersonFocusInput = personFocus
           NSApp.appearance = look
+          app.preferences.strongPasswordChoice = choice
           clear()
         }
         @MainActor func newPage(_ url: URL) async throws -> StrongPasswordPage {
@@ -1714,7 +1719,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           _ = try await ctx.js(page.browser, "(function(){ if (window.__dewFields) window.__dewFields.classify(document); var e = document.getElementById('\(id)'); e.blur(); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
           try await ctx.waitUntil("the list under \(id)", timeout: 10) { controller.suggestions[page.tab]?.visible == true }
         }
-        @MainActor func shot(_ name: String, dark: Bool = true) async throws {
+        @MainActor func shot(_ name: String, dark: Bool = true, in window: NSWindow? = nil) async throws {
+          let w = window ?? w
           for isDark in dark ? [false, true] : [false] {
             NSApp.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
             try await UISuites().waitAppearance(ctx, in: w, dark: isDark)
@@ -1724,26 +1730,68 @@ final class CommandTrackSuites: E2ESuiteProvider {
           NSApp.appearance = NSAppearance(named: .aqua)
           try await UISuites().waitAppearance(ctx, in: w, dark: false)
         }
+        let commands = DewCommands(appDelegate: try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate"))
+        /// The agent's input is over: the app's last event isn't its click, or a key WebKit handed back, so what the test does
+        /// to a control next is the person's.
+        @MainActor func personsTurn() async throws {
+          if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: w.windowNumber, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(event, atStart: false)
+          }
+          try await ctx.waitUntil("the agent's input is over", timeout: 3) { AutofillSystem.isPersonEvent(NSApp.currentEvent) }
+        }
         /// A key as an agent sends it (`dew key`): the page takes it for the person's.
         @MainActor func agentKey(_ key: String, _ code: Int, in page: StrongPasswordPage) async throws {
-          for type in ["rawKeyDown", "keyUp"] {
-            _ = try await page.browser.devToolsMethod("Input.dispatchKeyEvent", params: [
-              "type": type, "modifiers": 0, "key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code])
+          _ = try await commands.asAgentInput {
+            for type in ["rawKeyDown", "keyUp"] {
+              _ = try await page.browser.devToolsMethod("Input.dispatchKeyEvent", params: [
+                "type": type, "modifiers": 0, "key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code])
+            }
+            return DewCommands.Output("")
           }
+          try await personsTurn()
         }
-        /// The person's ⏎ on the highlighted row, where the app's key monitor hands it on.
-        @MainActor func pressReturn(in page: StrongPasswordPage) throws {
+        /// The person's key while the list shows, where the app's key monitor hands it on.
+        /// `taken` false: it goes on to the page.
+        @MainActor func press(_ name: String, _ code: UInt16, in page: StrongPasswordPage, taken: Bool = true) throws {
+          let w = page.browser.view.window ?? w
           let view = page.browser.view
           let hit = try ctx.unwrap(view.hitTest(view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: view.superview)), "the page's view")
           w.makeFirstResponder(hit)
           let event = try ctx.unwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
-            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36), "a ⏎")
-          ctx.expect(system.monitor.handleWindowKeyEvent(event) == nil, "the list takes the person's ⏎")
+            context: nil, characters: name == "⏎" ? "\r" : "", charactersIgnoringModifiers: name == "⏎" ? "\r" : "", isARepeat: false, keyCode: code), "a \(name)")
+          ctx.expect((system.monitor.handleWindowKeyEvent(event) == nil) == taken, "the person's \(name) is \(taken ? "the list's" : "the page's")")
+        }
+        /// The person's slider and switch.
+        @MainActor func slide(to length: Int, in list: SuggestionList) throws {
+          let slider = try ctx.unwrap(list.controls, "the controls").slider
+          slider.doubleValue = Double(length)
+          slider.sendAction(slider.action, to: slider.target)
+        }
+        @MainActor func turnSymbols(_ on: Bool, in list: SuggestionList) throws {
+          let toggle = try ctx.unwrap(list.controls, "the controls").toggle
+          toggle.state = on ? .on : .off
+          toggle.sendAction(toggle.action, to: toggle.target)
+        }
+        @MainActor func shownList(in window: NSWindow) -> SuggestionList? {
+          @MainActor func find(_ view: NSView) -> SuggestionList? { view as? SuggestionList ?? view.subviews.lazy.compactMap { find($0) }.first }
+          return window.contentView.flatMap { find($0) }
+        }
+        /// The list once it's laid out and still: it's in the window a turn before it has its place.
+        @MainActor func placedList(in window: NSWindow) async throws -> SuggestionList {
+          try await ctx.waitUntil("the list laid out", timeout: 3) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let list = shownList(in: window), let button = list.controlsButton, !button.bounds.isEmpty,
+                  let content = window.contentView else { return false }
+            return content.bounds.contains(content.convert(button.bounds, from: button)) && !(SuggestionList.passwordFrames(in: window) ?? []).isEmpty
+          }
+          try await UISuites().windowAtRest(ctx, "the list settled", in: window)
+          return try ctx.unwrap(shownList(in: window), "the list's view")
         }
         @MainActor func pick(_ row: Int, in page: StrongPasswordPage, byReturn: Bool = false) async throws -> String {
           let password = try ctx.unwrap(controller.suggestions[page.tab].flatMap { $0.strongPasswords.indices.contains(row) ? $0.strongPasswords[row] : nil }, "row \(row)")
-          if byReturn { try pressReturn(in: page) } else { controller.selectRow(tabID: page.tab, index: row) }
+          if byReturn { try press("⏎", 36, in: page) } else { controller.selectRow(tabID: page.tab, index: row) }
           try await ctx.waitForJS(page.browser, "document.getElementById('p').value === '\(password)' && document.getElementById('c').value === '\(password)'", timeout: 10)
           return password
         }
@@ -1752,11 +1800,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitForJS(page.browser, "!!(window.__result && window.__result.submitted && window.__result.submitted.same)", timeout: 5)
         }
 
-        let commands = DewCommands(appDelegate: try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate"))
         /// A `dew screenshot` of the window with the list open: the password is covered, the row around it shows.
         @MainActor func expectCovered(_ name: String, in page: StrongPasswordPage) async throws {
           let password = try ctx.unwrap(controller.suggestions[page.tab]?.strongPasswords.first, "the password in the row")
-          let groups = [password] + password.split(separator: "-").map(String.init)
+          // Any six characters in a row: one misread (a slashed 0 as @) doesn't hide the rest, and none may show under the cover.
+          let characters = Array(password)
+          let groups = (0...(characters.count - 6)).map { String(characters[$0..<($0 + 6)]) }
           let list = try ctx.unwrap(E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w), "the list on screen").insetBy(dx: -12, dy: -12)
           /// The text of the whole list in a picture of the window, enlarged: macOS 15 can't read a password at the row's size.
           @MainActor func listText(_ image: CGImage, _ what: String) throws -> [String] {
@@ -1812,8 +1861,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(try await ctx.js(page.browser, "document.getElementById('p').value").string, "", "and nothing is filled")
           ctx.expectEqual(try kept.keptPasswords().count, 0, "or kept")
           try await expectCovered("screenshot", in: page)
-          @MainActor func list(in view: NSView) -> SuggestionList? { view as? SuggestionList ?? view.subviews.lazy.compactMap { list(in: $0) }.first }
-          let shown = try ctx.unwrap(w.contentView.flatMap { list(in: $0) }, "the list's view")
+          let shown = try await placedList(in: w)
           await expectDropped("moved and back") {
             let home = shown.frame
             for frame in [home.offsetBy(dx: 0, dy: 60), home] {
@@ -1864,6 +1912,189 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await send(in: page)
           try await ctx.waitUntil("the login has the second one", timeout: 5) { (try? controller.store.password(host: host, username: username)) == plain }
           ctx.expect(controller.pendingSaves[page.tab] == nil, "no prompt")
+        }
+
+        try await ctx.step("Length and Symbols: the button, the slider and the switch change it, no arrow key or agent does, and a pick is remembered") {
+          clear()
+          let page = try await newPage(ctx.fixture("/passwords/strong-signup.html?controls=1"))
+          try await focus("p", in: page)
+          @MainActor func shown() -> PasswordsController.StrongControls? { controller.suggestions[page.tab]?.controls }
+          @MainActor func password() -> String { controller.suggestions[page.tab]?.strongPasswords.first ?? "" }
+          let first = password()
+          try await ctx.waitUntil("the list drawn", timeout: 3) { SuggestionList.showsPassword(in: w) }
+          let list = try await placedList(in: w), closed = list.frame
+          let button = try ctx.unwrap(list.controlsButton, "the row's button")
+          @MainActor func agentClick(_ view: NSView) async throws {
+            let at = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            let target = "\(Int(at.x)),\(Int(w.frame.height - at.y))"
+            _ = try await commands.asAgentInput { try await commands.uiClick(target) }
+            try await personsTurn()
+          }
+          try await agentClick(button)
+          try await agentKey("ArrowUp", 38, in: page)
+          try await ctx.waitUntil("the agent's keys have been", timeout: 5) { controller.suggestions[page.tab]?.selectedIndex == -1 }
+          ctx.expect(shown() == nil, "an agent's click opens nothing")
+          try await agentKey("ArrowDown", 40, in: page)
+          try await ctx.waitUntil("the row highlighted again", timeout: 5) { controller.suggestions[page.tab]?.selectedIndex == 0 }
+          try press("→", 124, in: page, taken: false)
+          ctx.expect(shown() == nil, "nor does →")
+          let responder = w.firstResponder
+
+          button.action?()
+          try await ctx.waitUntil("the controls drawn", timeout: 3) { list.controls != nil && list.frame.height > closed.height }
+          ctx.expectEqual(password(), first, "opening keeps the password")
+          ctx.expect(abs(list.frame.minY - closed.minY) < 0.5, "the row stays where it was", "\(closed) \(list.frame)")
+          let controls = try ctx.unwrap(list.controls, "the controls")
+          ctx.expectEqual(button.accessibilityLabel(), "Length and symbols", "the button's name to VoiceOver")
+          ctx.expect(button.isAccessibilityExpanded(), "and it says it's open")
+          ctx.expectEqual(controls.slider.accessibilityLabel(), "Length", "the slider's name")
+          ctx.expectEqual(controls.slider.accessibilityValue() as? String, "20", "and its value")
+          ctx.expectEqual(controls.toggle.accessibilityLabel(), "Symbols", "the switch's name")
+          try await shot("open")
+          try await agentClick(controls.toggle)
+          for (name, code) in [("←", UInt16(123)), ("→", 124), ("↑", 126), ("↓", 125)] { try press(name, code, in: page, taken: false) }
+          try await agentKey("ArrowUp", 38, in: page)
+          _ = try await ctx.js(page.browser, "document.title")
+          ctx.expectEqual(shown()?.symbols, true, "an agent's click doesn't turn symbols off")
+          ctx.expectEqual(controls.toggle.state, .on, "or leave the switch looking off")
+          ctx.expectEqual(password(), first, "nor any arrow key")
+          ctx.expectEqual(controller.suggestions[page.tab]?.selectedIndex, 0, "↑ stays on the password, for ⏎")
+
+          try slide(to: 28, in: list)
+          ctx.expectEqual(password().count, 28, "the slider's length")
+          try await ctx.waitUntil("the longest drawn", timeout: 3) { list.controls?.shown?.length == 28 }
+          try await shot("longest")
+          ctx.expectEqual(try await ctx.js(page.browser, "[document.activeElement.id, document.getElementById('p').value].join()").string, "p,", "the box keeps the keyboard, empty")
+          ctx.expect(w.firstResponder === responder, "and the page its window's")
+          try press("⎋", 53, in: page)
+          ctx.expectEqual(password(), first, "Esc puts the first one back")
+          ctx.expect(shown() == nil && controller.suggestions[page.tab]?.visible == true, "and folds the controls, the list still open")
+
+          // As VoiceOver works them.
+          _ = button.accessibilityPerformPress()
+          let spoken = try ctx.unwrap(list.controls, "VoiceOver's press opens the controls")
+          _ = spoken.slider.accessibilityPerformIncrement()
+          ctx.expect((shown()?.length ?? 0) > 20, "its adjustment makes it longer", "\(shown()?.length ?? 0)")
+          _ = spoken.toggle.accessibilityPerformPress()
+          ctx.expectEqual(shown()?.symbols, false, "its press turns symbols off")
+          try slide(to: 26, in: list)
+          try await ctx.waitUntil("drawn", timeout: 3) { list.controls?.shown?.length == 26 && list.controls?.shown?.symbols == false }
+          try await shot("longer-no-symbols")
+          try await expectCovered("open-screenshot", in: page)
+          ctx.expectEqual(app.preferences.strongPasswordChoice, .standard, "nothing is remembered before a pick")
+          ctx.expectEqual(try kept.keptPasswords().count, 0, "or kept")
+          let picked = try await pick(0, in: page, byReturn: true)
+          ctx.expectEqual(picked.count, 26, "⏎ uses the password")
+          ctx.expectEqual(app.preferences.strongPasswordChoice, StrongPasswordChoice(length: 26, symbols: false), "the pick is remembered")
+        }
+
+        try await ctx.step("a site's limits win, and aren't remembered") {
+          clear()
+          let page = try await newPage(ctx.fixture("/passwords/strong-signup.html?max=16&rules=required:%20lower;%20required:%20upper;%20required:%20digit"))
+          try await focus("p", in: page)
+          ctx.expectEqual(controller.suggestions[page.tab]?.strongPasswords.first?.count, 16, "the remembered 26, as near as the site lets it")
+          let list = try await placedList(in: w)
+          list.controlsButton?.action?()
+          let shown = try ctx.unwrap(controller.suggestions[page.tab]?.controls, "the controls")
+          ctx.expectEqual(shown.lengths, 12...16, "the slider ends at the site's")
+          ctx.expectEqual(shown.symbolsRule, .refused, "no symbols there")
+          try await ctx.waitUntil("the controls drawn", timeout: 3) { shownList(in: w)?.controls != nil }
+          ctx.expectEqual(try await placedList(in: w).controls?.toggle.isEnabled, false, "the switch is off for good")
+          ctx.expectEqual(try await placedList(in: w).controls?.toggle.accessibilityHelp(), "Not allowed by this site", "and VoiceOver says why")
+          try await shot("site-limits")
+          try slide(to: 14, in: list)
+          let picked = try await pick(0, in: page)
+          ctx.expectEqual(picked.count, 14, "shorter still")
+          ctx.expectEqual(app.preferences.strongPasswordChoice, StrongPasswordChoice(length: 26, symbols: false), "this site's 16 isn't every site's")
+        }
+
+        try await ctx.step("near the bottom of the window it opens above the box, and unfolding keeps its side") {
+          clear()
+          app.preferences.strongPasswordChoice = .standard
+          let page = try await newPage(ctx.fixture("/passwords/strong-signup.html?bottom=1&refuse=1"))
+          try await focus("p", in: page)
+          try await ctx.waitUntil("the list drawn", timeout: 3) { SuggestionList.showsPassword(in: w) }
+          try await UISuites().windowAtRest(ctx, "above settled", in: w)
+          let list = try await placedList(in: w), closed = list.frame
+          try await shot("above-closed", dark: false)
+          let button = try ctx.unwrap(list.controlsButton, "the row's button")
+          @MainActor func places() -> [CGRect] { [button, list.passwordRow].compactMap { $0 }.map { $0.convert($0.bounds, to: nil) } }
+          let before = places()
+          ctx.expectEqual(before.count, 2, "the row and its button")
+          @MainActor func expectStill(_ what: String) {
+            let now = places()
+            ctx.expect(now.count == 2 && zip(now, before).allSatisfy { abs($0.minX - $1.minX) < 0.5 && abs($0.minY - $1.minY) < 0.5 },
+                       "\(what): the row and its button stay where they were", "\(before) \(now)")
+          }
+          let box = try await ctx.js(page.browser, "document.getElementById('p').getBoundingClientRect().top").double ?? 0
+          ctx.expect(abs(closed.maxY - (CGFloat(box) - 2)) < 1.5, "2 pt over the box", "\(closed) \(box)")
+          button.action?()
+          try await ctx.waitUntil("the controls drawn", timeout: 3) { list.controls != nil && list.frame.height > closed.height }
+          try await UISuites().windowAtRest(ctx, "above open settled", in: w)
+          expectStill("unfolded")
+          ctx.expect((list.controls?.frame.maxY ?? .infinity) <= (list.passwordRow?.frame.minY ?? 0) + 0.5, "the controls are over the row")
+          button.action?()
+          try await ctx.waitUntil("folded", timeout: 3) { list.controls == nil && abs(list.frame.height - closed.height) < 0.5 }
+          expectStill("folded")
+          button.action?()
+          try await ctx.waitUntil("open again", timeout: 3) { list.controls != nil && list.frame.height > closed.height }
+          try await shot("above")
+
+          // Turned down there: "Use one without symbols" under the row stays while they're open, so nothing moves.
+          _ = try await pick(0, in: page)
+          try await send(in: page)
+          try await focus("p", in: page)
+          let again = try await placedList(in: w), two = again.frame
+          let offered = controller.suggestions[page.tab]?.strongPasswords ?? []
+          ctx.expectEqual(offered.count, 2, "one without symbols too")
+          try await shot("above-refused-closed", dark: false)
+          let toggle = try ctx.unwrap(again.controlsButton, "the row's button")
+          @MainActor func spots() -> [CGRect] { [toggle, again.passwordRow].compactMap { $0 }.map { $0.convert($0.bounds, to: nil) } }
+          var start = spots()
+          @MainActor func expectNoGap(_ what: String) async throws {
+            try await UISuites().windowAtRest(ctx, "\(what) settled", in: w)
+            let now = spots()
+            ctx.expect(now.count == 2 && start.count == 2 && zip(now, start).allSatisfy { abs($0.minX - $1.minX) < 0.5 && abs($0.minY - $1.minY) < 0.5 },
+                       "\(what): the row and its button stay where they were", "\(start) \(now)")
+            ctx.expect(abs(again.frame.maxY - two.maxY) < 0.5, "\(what): the list still ends at its box", "\(two) \(again.frame)")
+          }
+          ctx.expect(abs(two.maxY - closed.maxY) < 1.5, "2 pt over the box, with two rows", "\(closed) \(two)")
+          toggle.action?()
+          try await ctx.waitUntil("the controls drawn", timeout: 3) { again.controls != nil && again.frame.height > two.height }
+          try await expectNoGap("unfolded over two rows")
+          try slide(to: 16, in: again)
+          ctx.expectEqual(controller.suggestions[page.tab]?.strongPasswords.map(\.count), [16, 16], "both as long as Length says")
+          try await ctx.waitUntil("drawn", timeout: 3) { again.controls?.shown?.length == 16 }
+          try await expectNoGap("shorter")
+          try await shot("above-refused-open")
+          try turnSymbols(false, in: again)
+          ctx.expectEqual(controller.suggestions[page.tab]?.controls?.symbols, false, "symbols off")
+          try await expectNoGap("without symbols")
+          for (name, code, row) in [("ArrowDown", 40, 1), ("ArrowUp", 38, 0), ("ArrowDown", 40, 1)] {
+            try await agentKey(name, code, in: page)
+            try await ctx.waitUntil("\(name) goes to password \(row)", timeout: 5) { controller.suggestions[page.tab]?.selectedIndex == row }
+          }
+          try press("⎋", 53, in: page)
+          try await ctx.waitUntil("folded", timeout: 3) { again.controls == nil }
+          try await expectNoGap("folded")
+          ctx.expectEqual(controller.suggestions[page.tab]?.strongPasswords, offered, "Esc puts both back")
+
+          // Folded with symbols off, the list is one row, and still is as they open again.
+          toggle.action?()
+          try turnSymbols(false, in: again)
+          toggle.action?()
+          try await ctx.waitUntil("folded to one row", timeout: 3) { again.controls == nil && again.frame.height < two.height }
+          try await UISuites().windowAtRest(ctx, "one row settled", in: w)
+          ctx.expectEqual(controller.suggestions[page.tab]?.rowCount, 1, "none without symbols under one without them")
+          start = spots()
+          let one = again.frame.height
+          toggle.action?()
+          try await ctx.waitUntil("open over one row", timeout: 3) { again.controls != nil && again.frame.height > one }
+          ctx.expectEqual(controller.suggestions[page.tab]?.rowCount, 1, "nor as they open again")
+          try await expectNoGap("open again with symbols off")
+          try turnSymbols(true, in: again)
+          ctx.expectEqual(controller.suggestions[page.tab]?.controls?.symbols, true, "symbols on again")
+          try await expectNoGap("symbols on again")
         }
 
         try await ctx.step("from a form with no username: had back on the login form") {
@@ -1935,9 +2166,28 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         try await ctx.step("in a link's mini-window") {
           clear()
-          let (_, tab, _) = try await ctx.externalMiniWindow(d, "/passwords/strong-signup.html", makeKey: false)
+          // Its first-link tip would cover the box.
+          let tips = app.preferences.enableNudges
+          app.preferences.enableNudges = false
+          ctx.onCleanup { app.preferences.enableNudges = tips }
+          let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/passwords/strong-signup.html", makeKey: PixelScreen.wantsTwoX)
+          for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+          try await PixelScreen.moveToTwoX(mini, ctx)
+          mini.setContentSize(Metrics.miniWindowMin)
           let page = StrongPasswordPage(tab: tab.id, browser: try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "its browser"))
           try await focus("p", in: page)
+          // At its smallest: the list is whole, open too.
+          try await ctx.waitUntil("the list drawn in it", timeout: 3) { SuggestionList.showsPassword(in: mini) }
+          let list = try await placedList(in: mini)
+          for name in ["mini-window-closed", "mini-window-open"] {
+            if name == "mini-window-open" {
+              list.controlsButton?.action?()
+              try await ctx.waitUntil("the controls drawn", timeout: 3) { list.controls != nil }
+            }
+            try await UISuites().windowAtRest(ctx, "\(name) settled", in: mini)
+            ctx.expect(list.superview?.bounds.contains(list.frame) == true, "\(name): inside the page", "\(list.frame) in \(list.superview?.bounds ?? .zero)")
+            try await shot(name, in: mini)
+          }
           _ = try await pick(0, in: page)
         }
       }

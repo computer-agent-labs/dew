@@ -70,6 +70,9 @@ final class SuggestionsOverlay: NSView {
     var trailing: SuggestionList.Row?
     var selected: Int
     var field: CGRect
+    /// A new-password box's list: its first row has the button that unfolds `controls`.
+    var isNewPassword = false
+    var controls: PasswordsController.StrongControls?
   }
 
   private func model() -> Model? {
@@ -84,7 +87,7 @@ final class SuggestionsOverlay: NSView {
           SuggestionList.Row(icon: index == 0 ? "key.fill" : "textformat.abc", title: index == 0 ? "Use a strong password" : "Use one without symbols",
                              subtitle: password, subtitleIsPassword: true)
         }
-        return Model(rows: rows, trailing: nil, selected: s.selectedIndex, field: field)
+        return Model(rows: rows, trailing: nil, selected: s.selectedIndex, field: field, isNewPassword: true, controls: s.controls)
       }
       // Passkeys first (the page's passkey autofill request, patch 0067), then a phone or security key, then logins.
       // On a one-time-code field, only the site's logins that have a code, and nothing else; a pick fills the code.
@@ -159,6 +162,15 @@ final class SuggestionsOverlay: NSView {
         }
         view.hover = { [weak system] index in system?.controller.highlight(tabID: tabID, index: index) }
         view.keepAlive = { [weak system] in system?.controller.cancelHide(tabID) }
+        // The person's too: an agent can't shape a password it isn't shown.
+        view.changePassword = { [weak self, weak system] change in
+          guard let controller = system?.controller else { return }
+          if AutofillSystem.isPersonEvent(NSApp.currentEvent) {
+            controller.cancelHide(tabID)
+            change(controller, tabID)
+          }
+          self?.sync()
+        }
         // Only a list the person opened waits for a touch (`PasswordsController.Suggestion.byPerson`, per field).
         view.touch = ListTouchID(host: view, picker: system.controller, tabID: tabID,
                                  authenticator: { [weak system] in system?.authenticator })
@@ -181,7 +193,8 @@ final class SuggestionsOverlay: NSView {
       list = view
     }
     list?.touch?.update()
-    list?.show(model.rows, trailing: model.trailing, selected: model.selected, glyph: list?.touch?.glyph)
+    list?.show(model.rows, trailing: model.trailing, selected: model.selected, glyph: list?.touch?.glyph,
+               hasControls: model.isNewPassword, controls: model.controls)
     needsLayout = true
   }
 
@@ -220,11 +233,35 @@ final class SuggestionsOverlay: NSView {
     let left = min(max(model.field.minX, 0), max(bounds.width - 300, 0))
     let bottom = min(model.field.maxY, bounds.height - 40)
     let midY = bottom + min(size.height, 300) / 2 + 2
-    let frame = CGRect(x: left + 150 - size.width / 2, y: midY - size.height / 2, width: size.width, height: size.height)
+    var frame = CGRect(x: left + 150 - size.width / 2, y: midY - size.height / 2, width: size.width, height: size.height)
+    if model.isNewPassword {
+      if model.controls == nil { list.foldedHeight = size.height }
+      let controls = StrongPasswordControls.height
+      let folded = list.foldedHeight ?? size.height - controls
+      let place = Self.newPasswordPlace(folded: folded, controls: controls, field: model.field, page: bounds.height)
+      list.controlsAbove = place.above
+      // Unfolded upward, its bottom stays.
+      frame.origin.y = place.top + (place.above && model.controls != nil ? folded - size.height : 0)
+      if model.controls != nil { frame.origin.y = max(8, min(frame.minY, bounds.height - 8 - size.height)) }
+      if case .passwords(let system) = source { system.controller.strongControlsAbove[tabID] = place.above }
+    }
     list.frame = frame
     cardShadow.isHidden = false
     cardShadow.show([CardShadow.Card(rect: frame, cornerRadius: SuggestionList.cornerRadius, coverRadius: SuggestionList.cornerRadius)],
                 animation: nil)
+  }
+
+  /// Where a new-password box's list goes, folded, and whether its controls unfold above the password's row: under the box
+  /// when that has room for them too, else above it, where they unfold upward. The row, its button and the pointer on it
+  /// stay put either way. With room on neither side, the side the folded list fits, unfolding over the box.
+  static func newPasswordPlace(folded: CGFloat, controls: CGFloat, field: CGRect, page: CGFloat) -> (top: CGFloat, above: Bool) {
+    let gap: CGFloat = 2, margin: CGFloat = 8
+    let under = field.maxY + gap, over = min(field.minY, page) - gap - folded
+    if under + folded + controls <= page - margin { return (under, false) }
+    if over - controls >= margin { return (over, true) }
+    if under + folded <= page - margin { return (under, true) }
+    if over >= margin { return (over, false) }
+    return (max(margin, page - margin - folded), true)
   }
 }
 
@@ -256,6 +293,17 @@ final class SuggestionList: NSView {
   var keepAlive: (() -> Void)?
   /// Touch ID on the highlighted row (`ListTouchID`); nil where the list has none.
   var touch: ListTouchID?
+  /// The person works a strong password's button, slider or switch.
+  var changePassword: ((@MainActor (PasswordsController, UUID) -> Void) -> Void)?
+  /// Unfolds `controls`: over the first row, not in it, so VoiceOver reaches both.
+  private(set) var controlsButton: TabActionIconButton?
+  var passwordRow: NSView? { rowViews.first { $0.passwordView != nil } }
+  private(set) var controls: StrongPasswordControls?
+  private var controlsTip: ToolTip?
+  /// The controls go over the first row, not under it (`SuggestionsOverlay.newPasswordPlace`).
+  var controlsAbove = false { didSet { if controlsAbove != oldValue { needsLayout = true } } }
+  /// How tall the list was before they unfolded.
+  var foldedHeight: CGFloat?
   private let glass: PanelGlass
   /// Flipped, as the list: its frames (the rows' scroll at the top, the divider and the last row under them) are laid out
   /// top-down. A plain view would put the import row at the top and the logins under it, so a click on the first row
@@ -354,7 +402,8 @@ final class SuggestionList: NSView {
   }
 
   /// `glyph`: the Touch ID glyph the highlighted row shows in ⏎'s place (a touch picks it); nil: ⏎.
-  func show(_ rows: [Row], trailing: Row?, selected: Int, glyph: TouchIDGlyph? = nil) {
+  func show(_ rows: [Row], trailing: Row?, selected: Int, glyph: TouchIDGlyph? = nil, hasControls: Bool = false,
+            controls: PasswordsController.StrongControls? = nil) {
     // The keys (or the page) moved the selection: the pointer takes it again once it moves, at its next row, and the
     // rows scroll to it. A row the pointer took is on screen already: scrolling to it would move the next row under a
     // still pointer, and that one would take the selection in turn (`ModalSearchList.setHighlight`'s `!mouse`).
@@ -376,7 +425,9 @@ final class SuggestionList: NSView {
       rowViews.append(view)
     }
     while rowViews.count > rows.count { rowViews.removeLast().removeFromSuperview() }
-    for (index, row) in rows.enumerated() { rowViews[index].show(row, selected: index == selected, glyph: index == selected ? glyph : nil) }
+    for (index, row) in rows.enumerated() { rowViews[index].show(row, selected: index == selected, glyph: index == selected ? glyph : nil,
+                                                                   hasButton: hasControls && index == 0) }
+    showControls(controls, button: hasControls && (selected == 0 || controls != nil))
     if let trailing {
       if trailingView == nil {
         let view = RowView(app: app)
@@ -402,10 +453,43 @@ final class SuggestionList: NSView {
     }
   }
 
-  private var rowsHeight: CGFloat { CGFloat(rowViews.count) * RowView.height }
+  private func showControls(_ shown: PasswordsController.StrongControls?, button hasButton: Bool) {
+    if hasButton, controlsButton == nil {
+      let button = TabActionIconButton(symbol: "slider.horizontal.3")
+      button.setAccessibilityLabel(Self.controlsTitle)
+      button.action = { [weak self] in self?.changePassword? { $0.toggleStrongControls(tabID: $1) } }
+      controlsTip = ToolTip(on: button, app: app, text: { Self.controlsTitle })
+      document.addSubview(button)
+      controlsButton = button
+    }
+    controlsButton?.isHidden = !hasButton
+    controlsButton?.isOn = shown != nil
+    if hasButton { controlsButton?.setAccessibilityExpanded(shown != nil) }
+    let wasOpen = controls != nil
+    if let shown {
+      let view = controls ?? StrongPasswordControls(app: app)
+      if controls == nil {
+        view.setLength = { [weak self] length in self?.changePassword? { $0.setStrongPassword(tabID: $1, length: length) } }
+        view.setSymbols = { [weak self] on in self?.changePassword? { $0.setStrongPassword(tabID: $1, symbols: on) } }
+        document.addSubview(view)
+        controls = view
+      }
+      view.show(shown)
+    } else {
+      controls?.removeFromSuperview()
+      controls = nil
+    }
+    if wasOpen != (controls != nil) { NSAccessibility.post(element: self, notification: .layoutChanged) }
+  }
+  private static let controlsTitle = "Length and symbols"
+
+  private var rowsHeight: CGFloat { CGFloat(rowViews.count) * RowView.height + (controls == nil ? 0 : StrongPasswordControls.height) }
+
+  /// Unfolded, it's whole: a scroll would move the password's row.
+  private var shownRowsHeight: CGFloat { controls == nil ? min(rowsHeight, 200) : rowsHeight }
 
   override var fittingSize: NSSize {
-    var h = Self.inset + min(rowsHeight, 200) + Self.inset
+    var h = Self.inset + shownRowsHeight + Self.inset
     if trailingView != nil { h += 6 + 1 + 6 + RowView.height }
     return NSSize(width: Self.width, height: h)
   }
@@ -424,14 +508,24 @@ final class SuggestionList: NSView {
     clip.frame = bounds.insetBy(dx: 1, dy: 1)
     // `clip`'s parts in the list's own points: everything inside it sits 1 pt up and left.
     let o: CGFloat = -1
-    let shown = min(rowsHeight, 200)
+    let shown = shownRowsHeight
     // Over the divider, 6 pt: the room there.
     let below: CGFloat = trailingView == nil ? Self.inset : 6
     scroll.frame = CGRect(x: o, y: o, width: bounds.width, height: Self.inset + shown + below)
     document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: Self.inset + rowsHeight + below)
+    let rowsTop = Self.inset + (controls != nil && controlsAbove ? StrongPasswordControls.height : 0)
     for (index, view) in rowViews.enumerated() {
-      view.frame = CGRect(x: 0, y: Self.inset + CGFloat(index) * RowView.height, width: bounds.width, height: RowView.height)
+      view.frame = CGRect(x: 0, y: rowsTop + CGFloat(index) * RowView.height, width: bounds.width, height: RowView.height)
     }
+    if let controlsButton, let row = rowViews.first {
+      // The row says first whether its ⏎ shows.
+      row.layoutSubtreeIfNeeded()
+      let size = controlsButton.fittingSize
+      controlsButton.frame = CGRect(x: row.buttonRight - size.width, y: row.frame.minY + ((row.frame.height - size.height) / 2).rounded(),
+                                    width: size.width, height: size.height)
+    }
+    controls?.isAbove = controlsAbove
+    controls?.frame = CGRect(x: 0, y: controlsAbove ? Self.inset : Self.inset + CGFloat(rowViews.count) * RowView.height, width: bounds.width, height: StrongPasswordControls.height)
     var y = Self.inset + shown
     if let trailingView {
       y += 6
@@ -506,6 +600,13 @@ final class SuggestionList: NSView {
     /// The password, where the row shows one.
     var passwordView: NSView? { row?.subtitleIsPassword == true ? subtitle : nil }
     private var picked = false
+    /// The first row of a new-password box's list, picked: room for its button (`controlsButton`).
+    private var hasButton = false
+    /// Where that button ends.
+    var buttonRight: CGFloat {
+      let right = LazySearchRow.keyFrame(width: bounds.width, height: bounds.height).maxX - 12
+      return showsReturnKey ? right - returnKey.size.width - 5 : right
+    }
     /// The Touch ID glyph, in ⏎'s place on the highlighted row.
     private var glyph: TouchIDGlyph?
     private var tracking: NSTrackingArea?
@@ -539,8 +640,8 @@ final class SuggestionList: NSView {
     /// An automated run's own screenshots keep the password, unless the test is about this.
     private static var hidesPasswords: Bool { !AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns }
 
-    func show(_ row: Row, selected: Bool, glyph: TouchIDGlyph? = nil) {
-      guard row != self.row || selected != picked || glyph !== self.glyph else { return }
+    func show(_ row: Row, selected: Bool, glyph: TouchIDGlyph? = nil, hasButton: Bool = false) {
+      guard row != self.row || selected != picked || glyph !== self.glyph || hasButton != self.hasButton else { return }
       if glyph !== self.glyph {
         // Moved to another row (or replaced): only this row's own copy goes.
         if self.glyph?.superview === self { self.glyph?.removeFromSuperview() }
@@ -549,6 +650,7 @@ final class SuggestionList: NSView {
       }
       self.row = row
       picked = selected
+      self.hasButton = hasButton
       title.stringValue = row.title
       subtitle.font = DewType.font(11, design: row.subtitleIsPassword ? .monospaced : .default)
       // Out of captures of the window before it's drawn (`WindowCaptureHiding`). Only the password: a Mac whose captures
@@ -577,6 +679,7 @@ final class SuggestionList: NSView {
         icon.frame = drawn.frame.offsetBy(dx: key.minX + 12, dy: (bounds.height - 16) / 2)
       }
       var right = key.maxX - 12
+      let x = key.minX + 12 + 16 + 7, buttonRoom: CGFloat = picked && hasButton ? Metrics.leftIconWidth + 4 : 0
       if picked, let glyph {
         // A touch picks this row: the glyph in ⏎'s place (⏎ still picks it), 10 pt above and below it as in the cards'
         // strip, and clear of the words. Before macOS has drawn it once, nothing of it shows: ⏎ is drawn there meanwhile.
@@ -590,13 +693,17 @@ final class SuggestionList: NSView {
       } else if picked {
         // The bar's glass key, as Lazy Search's rows show their keys (design rule K16).
         returnKey.update(["return"], emphasized: true, appearance: appearance, scale: scale)
-        returnKey.layer.isHidden = false
-        right -= returnKey.size.width
-        returnKey.place(at: CGPoint(x: right, y: ((bounds.height - returnKey.size.height) / 2).rounded()))
+        // It goes before a long password is cut (design rule W10).
+        let words = right - returnKey.size.width - 5 - buttonRoom - x + 4
+        returnKey.layer.isHidden = hasButton && subtitle.intrinsicContentSize.width > words
       } else {
         returnKey.layer.isHidden = true
       }
-      let x = key.minX + 12 + 16 + 7
+      if showsReturnKey {
+        right -= returnKey.size.width
+        returnKey.place(at: CGPoint(x: right, y: ((bounds.height - returnKey.size.height) / 2).rounded()))
+      }
+      if buttonRoom > 0 { right = buttonRight - buttonRoom }
       let t = title.intrinsicContentSize, s = subtitle.intrinsicContentSize
       let top = (bounds.height - (16 + 2 + 14)) / 2
       title.frame = CGRect(x: x - 2, y: top + (16 - t.height) / 2, width: max(0, min(t.width, right - x + 4)), height: t.height)

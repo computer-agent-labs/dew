@@ -51,6 +51,8 @@ public final class PasswordsController {
     public var byPerson = false
     /// A new-password box's rows, and nothing else: the strong password to use, then maybe one without symbols.
     public var strongPasswords: [String] = []
+    /// Length and Symbols, unfolded with the strong password's row.
+    public var controls: StrongControls?
     /// The site's kept passwords (`KeptPassword`), after its logins.
     public var kept: [KeptPassword] = []
 
@@ -151,7 +153,7 @@ public final class PasswordsController {
 
   // MARK: State
 
-  public private(set) var suggestions: [UUID: Suggestion] = [:]
+  public internal(set) var suggestions: [UUID: Suggestion] = [:]
   public private(set) var pendingSaves: [UUID: PendingSave] = [:]
   /// The page the save prompt was shown for, and the login it shows (`promptDidShow`). A later login on that page
   /// replaces its pending save (a page's own form after its frame's), but the prompt still shows the first one.
@@ -216,6 +218,10 @@ public final class PasswordsController {
   @ObservationIgnored var strongPicks: [UUID: [StrongPick]] = [:]
   /// The processor time a tab's document has used making passwords (`strongPasswordTime`).
   @ObservationIgnored var strongPasswordWork: [UUID: TimeInterval] = [:]
+  /// The tabs whose list has its controls over the password's row, as the app placed it: "Use one without symbols" stays under it there.
+  @ObservationIgnored public var strongControlsAbove: [UUID: Bool] = [:]
+  /// The same for the person's own changes of length and symbols (`strongChangesTime`).
+  @ObservationIgnored var strongChangesWork: [UUID: TimeInterval] = [:]
   @ObservationIgnored private var offsets: [UUID: [String: CGPoint]] = [:]
   @ObservationIgnored private var recentUsernames: [UUID: (host: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
@@ -271,6 +277,9 @@ public final class PasswordsController {
   @ObservationIgnored public var onSavedStrongPassword: (UUID) -> Void = { _ in }
   /// The app has a key button for a login that may not have been sent (`unsureLogins`); without one, none is kept.
   @ObservationIgnored public var offersUnsureLogins = false
+  /// The length and symbols the person last picked a strong password with, and where a new pick's go.
+  @ObservationIgnored public var strongPasswordChoice: () -> StrongPasswordChoice = { .standard }
+  @ObservationIgnored public var rememberStrongPassword: (StrongPasswordChoice) -> Void = { _ in }
   /// Whether the tab's page is a private one: no strong passwords there, which would leave a record behind.
   @ObservationIgnored public var isPrivatePage: (UUID) -> Bool = { _ in false }
   /// A person clicked a login field while the store needs connecting (`PasswordStore.needsConnecting`): connect it, and
@@ -561,7 +570,8 @@ public final class PasswordsController {
             suggestion.visible else { return true }
       switch key {
       case .up:
-        suggestion.selectedIndex = max(-1, suggestion.selectedIndex - 1)
+        // With Length and Symbols open the highlight stays on a password, for ⏎.
+        suggestion.selectedIndex = max(suggestion.controls == nil ? -1 : 0, suggestion.selectedIndex - 1)
       case .down:
         suggestion.selectedIndex = (suggestion.selectedIndex + 1) % suggestion.rowCount
       case .escape:
@@ -879,6 +889,7 @@ public final class PasswordsController {
       return
     }
     suggestion.visible = false
+    suggestion.controls = nil
     suggestions[tabID] = suggestion
     touchArms[tabID] = nil
     sendListState(tabID)
@@ -892,7 +903,7 @@ public final class PasswordsController {
     }
   }
 
-  private func sendListState(_ tabID: UUID) {
+  func sendListState(_ tabID: UUID) {
     guard let suggestion = suggestions[tabID] else { return }
     let payload = PasswordsPageScript.DispatchPayload.list(origin: suggestion.frameOrigin, token: suggestion.token, showing: suggestion.visible,
                                                            highlighted: suggestion.visible && suggestion.selectedIndex >= 0, seq: suggestion.seq)
@@ -1450,6 +1461,8 @@ public final class PasswordsController {
     newPasswordFocus[tabID] = nil
     strongOffers[tabID] = nil
     strongPasswordWork[tabID] = nil
+    strongChangesWork[tabID] = nil
+    strongControlsAbove[tabID] = nil
     lastFocusMessage[tabID] = nil
     focusGeneration[tabID] = nil
     passkeyRequests[tabID] = nil

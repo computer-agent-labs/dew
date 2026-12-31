@@ -80,6 +80,8 @@ final class AutofillSystem {
     guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
     // The logins' list has its keys from the page, except ⏎ on a strong password: that one has to be the person's.
     if [36, 76].contains(event.keyCode), passwords?.controller.returnPicksStrongPassword(tabID: tabID) == true { return true }
+    // So is the ⎋ that folds its Length and Symbols.
+    if event.keyCode == 53, passwords?.controller.escapeStrongControls(tabID: tabID) == true { return true }
     guard controller.suggestions[tabID]?.visible == true else { return false }
     let key: AutofillController.Key
     switch event.keyCode {

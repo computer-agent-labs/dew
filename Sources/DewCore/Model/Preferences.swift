@@ -331,6 +331,14 @@ public final class Preferences {
   /// Settings › Passwords & AutoFill "Ask for your Mac password" (`PasswordsUnlockLimit`): this Mac's only (live sync doesn't
   /// carry it).
   public var passwordsUnlock: PasswordsUnlockLimit { didSet { defaults.set(passwordsUnlock.rawValue, forKey: Keys.passwordsUnlock) } }
+  /// The length and symbols a suggested password was last picked with (`PasswordsController.rememberStrongPassword`):
+  /// this Mac's only (live sync doesn't carry it).
+  public var strongPasswordChoice: StrongPasswordChoice {
+    didSet {
+      defaults.set(strongPasswordChoice.length, forKey: Keys.strongPasswordLength)
+      defaults.set(strongPasswordChoice.symbols, forKey: Keys.strongPasswordSymbols)
+    }
+  }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// Half of Settings › Websites › Default settings › "Engine" (`DefaultEngineChoice`; Advanced's "Play protected video
@@ -535,6 +543,8 @@ public final class Preferences {
     sidebarSpacing = defaults.string(forKey: Keys.sidebarSpacing).flatMap(SidebarSpacing.init(rawValue:)) ?? .default
     textSize = defaults.string(forKey: Keys.textSize).flatMap(TextSize.init(rawValue:)) ?? .default
     passwordsUnlock = defaults.string(forKey: Keys.passwordsUnlock).flatMap(PasswordsUnlockLimit.init(rawValue:)) ?? .default
+    strongPasswordChoice = StrongPasswordChoice(length: defaults.object(forKey: Keys.strongPasswordLength) as? Int ?? SuggestedPassword.length,
+                                                symbols: defaults.object(forKey: Keys.strongPasswordSymbols) as? Bool ?? true)
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     perPageProfiles = defaults.object(forKey: Keys.perPageProfiles) as? Bool ?? false
@@ -732,6 +742,8 @@ public final class Preferences {
     public static let sidebarSpacing = "sidebarSpacing"
     public static let textSize = "textSize"
     public static let passwordsUnlock = "passwordsUnlock"
+    public static let strongPasswordLength = "strongPasswordLength"
+    public static let strongPasswordSymbols = "strongPasswordSymbols"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"
     public static let askBeforeKeepingLoaded = "askBeforeKeepingLoaded"

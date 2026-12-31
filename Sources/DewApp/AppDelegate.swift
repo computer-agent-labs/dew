@@ -1670,6 +1670,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     passwords.autofill?.setEnabled(app.preferences.fillCardsAndAddresses)
     passwords.applePasswords.stayConnected = app.preferences.passwordsStayConnected
     passwords.unlockChoice = { [weak app] in app?.preferences.passwordsUnlock ?? .default }
+    passwords.controller.strongPasswordChoice = { [weak app] in app?.preferences.strongPasswordChoice ?? .standard }
+    passwords.controller.rememberStrongPassword = { [weak app] in app?.preferences.strongPasswordChoice = $0 }
     // Address and card suggestions take their keys first, before Dew's shortcuts (bare ↓ is "Next page").
     commands.monitor.listKeys = { [weak passwords] event in passwords?.autofill?.handleWindowKey(event) ?? false }
     // An account taking the open folder in this launch has its own saved passwords: the list read for no one goes.

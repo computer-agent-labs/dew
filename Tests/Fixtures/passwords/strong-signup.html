@@ -17,7 +17,8 @@
 <body>
 <h1>Create account</h1>
 <!-- A sign-up form for "Use a strong password". ?refuse=1: the page turns the first password down and empties the
-     boxes. ?nouser=1: a form with no username, whose confirm box is drawn, fading in, once the first has text. The button sends the form from script. -->
+     boxes. ?nouser=1: a form with no username, whose confirm box is drawn, fading in, once the first has text.
+     ?max=16, ?rules=…: the boxes' own rules. ?bottom=1: the form at the bottom of the window. The button sends the form from script. -->
 <form id="signup" action="javascript:void(0)">
   <input id="u" name="email" type="email" autocomplete="username" placeholder="Email">
   <input id="p" name="password" type="password" autocomplete="new-password" placeholder="Create password">
@@ -34,6 +35,11 @@ if (query.has('nouser')) {
   again.style.animation = 'fade 0.2s both';
   form.password.addEventListener('input', function () { form.password.after(again); }, { once: true });
 }
+[form.password, form.confirm].forEach(function (box) {
+  if (box && query.has('max')) box.maxLength = Number(query.get('max'));
+  if (box && query.has('rules')) box.setAttribute('passwordrules', query.get('rules'));
+});
+if (query.has('bottom')) form.style.cssText = 'position: fixed; bottom: 0; margin: 0';
 form.addEventListener('submit', function (e) {
   e.preventDefault();
   F.report('submitted', { length: form.password.value.length, same: form.password.value === form.confirm.value });

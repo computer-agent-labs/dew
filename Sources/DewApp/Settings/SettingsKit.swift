@@ -1334,6 +1334,12 @@ final class SettingsRowView: NSView {
   }
 }
 
+extension NSSwitch {
+  /// The empty room a small switch's frame keeps right of its 44 pt track: 5 pt on some macOS builds, none on others,
+  /// where the frame is the track (its alignment rect says none on either).
+  var roomRightOfTrack: CGFloat { intrinsicContentSize.width > 46 ? 5 : 0 }
+}
+
 /// Settings' switch to VoiceOver: a checkbox of subrole AXToggle. NSSwitch answers AXButton / AXSwitch from its own
 /// getters, which a role or subrole set on it doesn't change (an axdump md walk: `AXButton/AXSwitch`).
 final class SettingsSwitch: NSSwitch {

@@ -32,6 +32,9 @@ final class TabActionIconButton: NSView {
   /// An opacity of its own over its hover's (a Copy that fades with its row's hover); 1 by default.
   private var outerOpacity: CGFloat = 1
   private var hovering = false
+  /// What it opens is open: it keeps its hover's look.
+  var isOn = false { didSet { if isOn != oldValue { needsLayout = true } } }
+  private var isLit: Bool { hovering || isOn }
   /// The hover the last layout showed: its fill eases only when the hover changed.
   private var shownHovering: Bool?
   private var tracking: NSTrackingArea?
@@ -116,19 +119,19 @@ final class TabActionIconButton: NSView {
       glyph.frame = CGRect(x: (bounds.width - r.size.width) / 2, y: (bounds.height - r.size.height) / 2, width: r.size.width, height: r.size.height)
     }
     // Eases only when the hover changed; a theme switch changes it at once.
-    let changed = shownHovering.map { $0 != hovering } ?? false
-    shownHovering = hovering
+    let changed = shownHovering.map { $0 != isLit } ?? false
+    shownHovering = isLit
     let motion = changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     let levels = self.levels ?? .fixed // color: no theme here: callers without a themed owner use the neutral default
-    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance),
+    LayerMotion.replace(fill, "backgroundColor", to: (isLit ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance),
                             animation: motion)
-    LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : restOpacity) * outerOpacity, animation: motion)
+    LayerMotion.set(layer!, "opacity", to: (isLit ? 1 : restOpacity) * outerOpacity, animation: motion)
   }
 
   /// Fades the whole button to `opacity` (its hover's 85 % / 100 % on top of it).
   func fadeTo(_ opacity: CGFloat, animation: Animation?) {
     outerOpacity = opacity / restOpacity
-    LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : restOpacity) * outerOpacity, animation: animation)
+    LayerMotion.set(layer!, "opacity", to: (isLit ? 1 : restOpacity) * outerOpacity, animation: animation)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }

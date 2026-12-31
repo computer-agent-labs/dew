@@ -45,6 +45,7 @@ final class StrongPasswordTests: XCTestCase {
   /// What was kept at the moment the page got each password.
   private var keptAtFill: [[String]] = []
   private var actions: [PasswordsController.RowAction] = []
+  private var choice = StrongPasswordChoice.standard
 
   private func makeController(_ seed: [(SavedCredential, String)] = [], kept: (any KeptPasswordStore)? = nil) -> PasswordsController {
     store = InMemoryPasswordStore(seed)
@@ -61,6 +62,8 @@ final class StrongPasswordTests: XCTestCase {
     controller.onPendingSave = { [unowned self] _, pending in prompts.append(pending) }
     controller.onSavedStrongPassword = { [unowned self] _ in saved += 1 }
     controller.onRowAction = { [unowned self] _, action in actions.append(action) }
+    controller.strongPasswordChoice = { [unowned self] in choice }
+    controller.rememberStrongPassword = { [unowned self] in choice = $0 }
     controller.runScript = { _, _ in }
     controller.evaluateInFrame = { [unowned self] _, payload in
       keptAtFill.append(keptValues())
@@ -364,7 +367,221 @@ final class StrongPasswordTests: XCTestCase {
     XCTAssertEqual(keptValues(), [], "deleted, not only hidden")
   }
 
+  // MARK: Length and Symbols
+
+  private func controls(_ controller: PasswordsController) -> PasswordsController.StrongControls? { controller.suggestions[tab]?.controls }
+  private func offered(_ controller: PasswordsController) -> String { controller.suggestions[tab]?.strongPasswords.first ?? "" }
+
+  func testAChangeShowsAtOnceAndOnlyAPickRemembersIt() async throws {
+    let controller = makeController()
+    focusNew(controller)
+    let first = offered(controller)
+    controller.toggleStrongControls(tabID: tab)
+    XCTAssertEqual(offered(controller), first, "opening changes nothing")
+    XCTAssertTrue(controller.setStrongPassword(tabID: tab, length: 26))
+    XCTAssertTrue(controller.setStrongPassword(tabID: tab, symbols: false))
+    let changed = offered(controller)
+    XCTAssertEqual(changed.count, 26)
+    XCTAssertTrue(changed.allSatisfy { $0.isLetter || $0.isNumber })
+    XCTAssertEqual(keptValues(), [])
+    // The same box told again, as the page scrolls: still open, with the same password.
+    focusNew(controller)
+    XCTAssertEqual(controls(controller)?.length, 26)
+    controller.toggleStrongControls(tabID: tab)
+    XCTAssertNil(controls(controller))
+    XCTAssertEqual(offered(controller), changed, "folded, it stays")
+    XCTAssertEqual(choice, .standard, "nothing was picked")
+
+    try await pick(controller)
+    XCTAssertEqual(filled, [changed])
+    XCTAssertEqual(keptAtFill, [[changed]], "kept before the page gets it")
+    XCTAssertEqual(choice, StrongPasswordChoice(length: 26, symbols: false))
+    let next = relaunch()
+    focusNew(next, token: "nextsite12345678")
+    XCTAssertEqual(offered(next).count, 26)
+    XCTAssertTrue(offered(next).allSatisfy { $0.isLetter || $0.isNumber })
+  }
+
+  func testTheKeysStayOnThePasswordsAndEscapePutsTheFirstOneBack() {
+    let controller = makeController()
+    func key(_ name: String) { send(controller, #"{"type":"key","token":"\#(token)","key":"\#(name)"}"#) }
+    focusNew(controller)
+    let first = offered(controller)
+    XCTAssertFalse(controller.escapeStrongControls(tabID: tab), "folded: the page's, which closes the list")
+    controller.toggleStrongControls(tabID: tab)
+    controller.setStrongPassword(tabID: tab, length: 24)
+    for name in ["up", "down"] {
+      key(name)
+      XCTAssertEqual(controller.suggestions[tab]?.selectedIndex, 0, "\(name): the only row")
+    }
+    XCTAssertTrue(controller.escapeStrongControls(tabID: tab))
+    XCTAssertEqual(offered(controller), first)
+    XCTAssertNil(controls(controller))
+    XCTAssertEqual(controller.suggestions[tab]?.visible, true)
+    XCTAssertFalse(controller.escapeStrongControls(tabID: tab), "the next one closes the list, as before")
+  }
+
+  /// The site's rules win, for its page only: a control they had moved isn't remembered from there.
+  func testASitesRulesBoundTheControlsAndAreNotRemembered() async throws {
+    typealias Rule = SuggestedPassword.SymbolsRule
+    let rows: [(name: String, extra: String, lengths: ClosedRange<Int>, length: Int, rule: Rule, symbols: Bool)] = [
+      ("16 at most", #""max":16,"rules":"","pattern":"""#, 12...16, 16, .free, false),
+      ("24 at least", #""min":24,"rules":"","pattern":"""#, 24...28, 26, .free, false),
+      ("32 at least", #""min":32,"rules":"","pattern":"""#, 32...32, 32, .free, false),
+      ("one length", #""min":14,"max":14,"rules":"","pattern":"""#, 14...14, 14, .free, false),
+      ("no symbols", #""rules":"required: lower; required: upper; required: digit","pattern":"""#, 12...28, 26, .refused, false),
+      ("a symbol", #""rules":"required: lower, upper; required: digit; required: [!#]","pattern":"""#, 12...28, 26, .needed, true),
+    ]
+    for row in rows {
+      choice = StrongPasswordChoice(length: 26, symbols: false)
+      let controller = makeController()
+      focusNew(controller, extra: row.extra)
+      controller.toggleStrongControls(tabID: tab)
+      let shown = try XCTUnwrap(controls(controller), row.name)
+      XCTAssertEqual(shown.lengths, row.lengths, row.name)
+      XCTAssertEqual(shown.length, row.length, row.name)
+      XCTAssertEqual(shown.symbolsRule, row.rule, row.name)
+      XCTAssertEqual(shown.symbols, row.symbols, row.name)
+      if row.rule != .free { XCTAssertFalse(controller.setStrongPassword(tabID: tab, symbols: !row.symbols), row.name) }
+      XCTAssertEqual(controller.setStrongPassword(tabID: tab, length: row.lengths.lowerBound), row.lengths.count > 1, row.name)
+      let password = offered(controller)
+      controller.selectRow(tabID: tab, index: 0)
+      try await controller.fillStrongPassword(tabID: tab, password: password)
+      XCTAssertEqual(choice, StrongPasswordChoice(length: row.length == 26 ? row.lengths.lowerBound : 26, symbols: false), row.name)
+    }
+  }
+
+  func testALengthThePatternTurnsDownKeepsTheLast() {
+    let controller = makeController()
+    focusNew(controller, extra: #""rules":"","pattern":"[\\x21-\\x7e]{20}|[\\x21-\\x7e]{23}""#)
+    controller.toggleStrongControls(tabID: tab)
+    let first = offered(controller)
+    XCTAssertFalse(controller.setStrongPassword(tabID: tab, length: 21))
+    XCTAssertEqual(offered(controller), first)
+    XCTAssertTrue(controller.setStrongPassword(tabID: tab, length: 23))
+    XCTAssertEqual(controls(controller)?.length, 23)
+  }
+
+  func testTheOneWithoutSymbolsHidesWhileTheControlsAreOpenAndIsNeverRemembered() async throws {
+    let controller = makeController()
+    try await pick(controller)
+    focusNew(controller, filled: true)
+    XCTAssertEqual(controller.suggestions[tab]?.strongPasswords.count, 2)
+    controller.toggleStrongControls(tabID: tab)
+    XCTAssertEqual(controller.suggestions[tab]?.strongPasswords.count, 1)
+    controller.setStrongPassword(tabID: tab, length: 24)
+    controller.toggleStrongControls(tabID: tab)
+    XCTAssertEqual(controller.suggestions[tab]?.strongPasswords.map(\.count), [24, 24])
+    try await controller.fillStrongPassword(tabID: tab, password: controller.suggestions[tab]?.strongPasswords.last ?? "")
+    XCTAssertEqual(choice, .standard)
+  }
+
+  /// Over the password's row, the controls leave the row under it where it is: the list ends at the box.
+  func testTheOneWithoutSymbolsStaysUnderTheRowWhileTheControlsAreOverIt() async throws {
+    let controller = makeController()
+    func key(_ name: String) { send(controller, #"{"type":"key","token":"\#(token)","key":"\#(name)"}"#) }
+    func rows() -> [String] { controller.suggestions[tab]?.strongPasswords ?? [] }
+    try await pick(controller)
+    focusNew(controller)
+    let first = rows()
+    XCTAssertEqual(first.count, 2)
+    controller.strongControlsAbove[tab] = true
+    controller.toggleStrongControls(tabID: tab)
+    XCTAssertEqual(rows(), first)
+    XCTAssertTrue(controller.setStrongPassword(tabID: tab, length: 14))
+    XCTAssertEqual(rows().map(\.count), [14, 14])
+    XCTAssertFalse(SuggestedPassword.hasSymbols(rows()[1]))
+    XCTAssertTrue(controller.setStrongPassword(tabID: tab, symbols: false))
+    XCTAssertEqual(rows().count, 2, "with symbols off too")
+
+    for (name, index) in [("down", 1), ("up", 0), ("up", 0), ("down", 1)] {
+      key(name)
+      XCTAssertEqual(controller.suggestions[tab]?.selectedIndex, index, "\(name): the highlight stays on the passwords")
+    }
+    XCTAssertTrue(controller.escapeStrongControls(tabID: tab))
+    XCTAssertEqual(rows(), first, "Esc puts both back")
+    XCTAssertEqual(controller.suggestions[tab]?.selectedIndex, 0, "and the highlight on the first, which has the button")
+
+    // With symbols off it stays while they're open, the page scrolled too, and once the list is without it, it's not back
+    // as they open again: folded, or closed and shown again.
+    for closes in [false, true] {
+      controller.toggleStrongControls(tabID: tab)
+      XCTAssertEqual(rows().count, 2)
+      XCTAssertTrue(controller.setStrongPassword(tabID: tab, symbols: false))
+      focusNew(controller)
+      XCTAssertEqual(rows().count, 2, "the same box told again")
+      if closes {
+        controller.hide(tabID: tab)
+        focusNew(controller)
+      } else {
+        controller.toggleStrongControls(tabID: tab)
+      }
+      XCTAssertEqual(rows().count, 1)
+      controller.toggleStrongControls(tabID: tab)
+      XCTAssertEqual(rows().count, 1, "closed and shown again: \(closes)")
+      XCTAssertTrue(controller.setStrongPassword(tabID: tab, symbols: true))
+      XCTAssertEqual(rows().count, 1, "nor with symbols back on, until they fold")
+      controller.toggleStrongControls(tabID: tab)
+      XCTAssertEqual(rows().map(SuggestedPassword.hasSymbols), [true, false])
+    }
+  }
+
+  func testAChoiceThePageDidntTakeIsNotRemembered() async throws {
+    for answer in [#"{"user":false,"pass":false}"#, nil] {
+      let controller = makeController()
+      controller.evaluateInFrame = { _, _ in answer }
+      focusNew(controller)
+      controller.toggleStrongControls(tabID: tab)
+      XCTAssertTrue(controller.setStrongPassword(tabID: tab, length: 26))
+      do { try await pick(controller); XCTFail("the page didn't take it") } catch {}
+      XCTAssertEqual(choice, .standard, answer ?? "no answer")
+    }
+  }
+
+  /// The work of the person's own changes, "Use one without symbols" made anew among it, isn't the page's: the next box
+  /// on the page still gets its password.
+  func testThePersonsChangesDontUseThePagesWork() async throws {
+    let controller = makeController()
+    try await pick(controller)
+    focusNew(controller)
+    let pages = controller.strongPasswordWork[tab]
+    XCTAssertGreaterThan(pages ?? 0, 0)
+    for above in [false, true] {
+      controller.strongControlsAbove[tab] = above
+      for (length, end) in [(24, true), (22, false)] {
+        controller.toggleStrongControls(tabID: tab)
+        XCTAssertTrue(controller.setStrongPassword(tabID: tab, length: length))
+        if end { controller.toggleStrongControls(tabID: tab) } else { _ = controller.escapeStrongControls(tabID: tab) }
+        XCTAssertEqual(controller.suggestions[tab]?.strongPasswords.map(\.count), [24, 24])
+      }
+      controller.toggleStrongControls(tabID: tab)
+      XCTAssertTrue(controller.setStrongPassword(tabID: tab, length: 20))
+      controller.toggleStrongControls(tabID: tab)
+    }
+    XCTAssertEqual(controller.strongPasswordWork[tab], pages)
+  }
+
   // MARK: The password
+
+  /// Whatever the person sets: that length, symbols or none, and never under 60 bits.
+  func testEveryLengthIsStrongWithAndWithoutSymbols() throws {
+    var rng = PasswordGeneratorTests.SeededGenerator(state: 11)
+    for length in StrongPasswordChoice.lengths {
+      for symbols in [true, false] {
+        for _ in 0..<30 {
+          let password = try XCTUnwrap(SuggestedPassword.make(for: NewPasswordRules(), length: length, symbols: symbols, exact: true, using: &rng))
+          XCTAssertEqual(password.count, length)
+          XCTAssertEqual(SuggestedPassword.hasSymbols(password), symbols, password)
+          XCTAssertTrue(password.contains(where: \.isNumber) && password.contains(where: \.isUppercase) && password.contains(where: \.isLowercase), password)
+          let groups = password.split(separator: "-").map(\.count)
+          if symbols, length >= 20 { XCTAssertTrue(groups.count >= 3 && groups.allSatisfy { (5...8).contains($0) }, password) }
+        }
+      }
+    }
+    // A pool that small is weak at 12: the shortest it gets is longer.
+    XCTAssertEqual(SuggestedPassword.lengths(for: NewPasswordRules(passwordRules: "allowed: digit"), symbols: false), 19...28)
+    XCTAssertNil(SuggestedPassword.lengths(for: NewPasswordRules(maxLength: 11), symbols: true))
+  }
 
   func testAPasswordMeetsTheSitesRulesOrThereIsNone() throws {
     var rng = PasswordGeneratorTests.SeededGenerator(state: 7)
