@@ -433,8 +433,9 @@ final class PreferencesParityTests: XCTestCase {
       ("normal", "normal", 1, true),
     ]
     for row in rows {
-      let defaults = UserDefaults(suiteName: "PreferencesParityTests.developerSpeed")!
-      defaults.removePersistentDomain(forName: "PreferencesParityTests.developerSpeed")
+      let suite = TestDefaults.name("PreferencesParityTests.developerSpeed.")
+      let defaults = UserDefaults(suiteName: suite)!
+      defer { TestDefaults.clear(suite) }
       defaults.set(true, forKey: Preferences.Keys.developerMode)
       if let a = row.animation { defaults.set(a, forKey: Preferences.Keys.oldDeveloperAnimationSpeed) }
       if let m = row.slowMotion { defaults.set(m, forKey: Preferences.Keys.oldDeveloperSlowMotion) }

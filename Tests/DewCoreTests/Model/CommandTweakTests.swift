@@ -250,10 +250,9 @@ final class CommandTweakTests: XCTestCase {
     library.tweaksHeldThisLaunch = false
     same("turned back on")
 
-    let suite = "command-tweak-kept-ids"
+    let suite = TestDefaults.name("command-tweak-kept-ids-")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defaults.removePersistentDomain(forName: suite)
-    addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    addTeardownBlock { TestDefaults.clear(suite) }
     env.backend = DewBackend(config: DewBackendConfig.mock(api: URL(string: "https://api.test")!), tokenStore: MemoryDewTokenStore(),
                              defaults: defaults)
     same("a backend, Ask Dew on")

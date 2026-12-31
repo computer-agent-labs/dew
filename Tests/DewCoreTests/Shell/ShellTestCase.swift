@@ -1,8 +1,9 @@
 import XCTest
 @testable import DewCore
 
-/// Base class for shell-state tests: a fresh named `UserDefaults` suite per test (removed in
-/// tearDown) and a deterministic `ManualScheduler` (no real sleeping).
+/// Base class for shell-state tests: a fresh `UserDefaults` suite per test, this process's own (`TestDefaults`: a plain
+/// name is every test process's on the Mac, so another run's removal of it would show here), emptied in tearDown, and a
+/// deterministic `ManualScheduler` (no real sleeping).
 @MainActor
 class ShellTestCase: XCTestCase {
   private var testSuiteName: String!
@@ -11,14 +12,13 @@ class ShellTestCase: XCTestCase {
 
   override func setUp() async throws {
     try await super.setUp()
-    testSuiteName = "DewCoreTests.Shell.\(name)"
+    testSuiteName = TestDefaults.name("Shell.")
     testDefaults = UserDefaults(suiteName: testSuiteName)!
-    testDefaults.removePersistentDomain(forName: testSuiteName)
     scheduler = ManualScheduler()
   }
 
   override func tearDown() async throws {
-    testDefaults.removePersistentDomain(forName: testSuiteName)
+    TestDefaults.clear(testSuiteName)
     testDefaults = nil
     testSuiteName = nil
     scheduler = nil

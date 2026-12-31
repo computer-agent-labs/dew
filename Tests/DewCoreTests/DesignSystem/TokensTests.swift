@@ -162,8 +162,9 @@ final class MotionTests: XCTestCase {
       Motion.developerFactor = DeveloperSpeed.twiceFaster.lengthFactor
       XCTAssertEqual(Motion.response(0.4), 0.15, accuracy: 1e-12)
 
-      let defaults = UserDefaults(suiteName: "MotionTests.developer")!
-      defaults.removePersistentDomain(forName: "MotionTests.developer")
+      let suite = TestDefaults.name("MotionTests.developer.")
+      let defaults = UserDefaults(suiteName: suite)!
+      defer { TestDefaults.clear(suite) }
       let prefs = Preferences(defaults: defaults)
       prefs.developerModeShown = true
       prefs.developerMode = true

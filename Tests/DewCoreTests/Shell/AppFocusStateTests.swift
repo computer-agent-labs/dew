@@ -258,10 +258,9 @@ final class AppFocusStateTests: ShellTestCase {
       ("narrow, focus, widen, out", [.narrow, .focusOn, .widen, .focusOff]),
     ]
     for (label, steps) in rows {
-      let suite = "DewCoreTests.Shell.\(name).\(label)"
+      let suite = TestDefaults.name("Shell.focus.")
       let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-      defaults.removePersistentDomain(forName: suite)
-      defer { defaults.removePersistentDomain(forName: suite) }
+      defer { TestDefaults.clear(suite) }
       let layout = LayoutState(defaults: defaults)
       let focus = AppFocusState(layout: layout, scheduler: scheduler, shortcutModeProvider: { .preferWebsite })
       XCTAssertTrue(layout.showLeftPanel && !layout.leftPanelFloatingEnabled, "\(label): starts docked")

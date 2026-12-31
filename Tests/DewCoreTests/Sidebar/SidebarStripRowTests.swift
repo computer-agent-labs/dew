@@ -13,9 +13,8 @@ final class SidebarStripRowTests: XCTestCase {
   private var suiteName = ""
 
   override func setUp() async throws {
-    suiteName = "DewCoreTests.SidebarStripRow.\(name)"
+    suiteName = TestDefaults.name("SidebarStripRow.")
     defaults = UserDefaults(suiteName: suiteName)!
-    defaults.removePersistentDomain(forName: suiteName)
     library = Fixture.library()
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
@@ -24,7 +23,7 @@ final class SidebarStripRowTests: XCTestCase {
   }
 
   override func tearDown() async throws {
-    defaults.removePersistentDomain(forName: suiteName)
+    TestDefaults.clear(suiteName)
   }
 
   @discardableResult
