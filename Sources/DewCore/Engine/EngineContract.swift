@@ -1780,7 +1780,7 @@ public struct ExtensionProcess: Sendable, Equatable {
   /// Whether `id` is allowed in incognito, and on there, in `profile` (the shared one's from its listing, a separate
   /// one's as its last allow found it): its copy on WebKit's private pages follows it (`WebKitExtensionHost`).
   func allowedInIncognito(_ id: String, profile: ProfileKind) -> Bool
-  /// Extensions a workspace with separate cookies should have active, by its isolated profile id
+  /// Extensions a profile other than Personal has on (`ExtensionsModel`, per profile), by its isolated profile id
   /// (`ProfileKind.isolated(id:)`). The engine installs them into that profile from the shared profile's copies
   /// (a Web Store install for store extensions, the same directory for unpacked ones), enables them, disables the
   /// other shared extensions there and removes extensions the shared profile no longer has — when the profile loads

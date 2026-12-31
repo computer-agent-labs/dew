@@ -2,11 +2,36 @@ import Foundation
 import Observation
 import os
 
-/// Where an installed extension is active (old manager sections).
-public enum ExtensionScope: Equatable, Hashable, Sendable {
-  case global
-  case workspace(UUID)
-  case disabled
+/// Where an extension installed through Dew's prompt (or an import) is on. `profiles`: on in these, off in the others; `everywhere`: on in every profile; `off`: off in every profile.
+public enum ExtensionInstallTarget: Equatable, Hashable, Sendable {
+  case profiles(Set<UUID>)
+  case everywhere
+  case off
+}
+
+/// What the extensions model reads and changes the per-profile states through: the library (`BrowserLibrary`), which
+/// saves and syncs them.
+@MainActor
+public protocol ExtensionProfilesHost: AnyObject {
+  var extensionStates: ExtensionProfileStates { get set }
+  /// Every profile's id, Personal's first.
+  var extensionProfileIDs: [UUID] { get }
+  /// The profile a workspace is on; nil for a workspace this Mac doesn't have.
+  func extensionProfileID(ofWorkspace id: UUID) -> UUID?
+  /// Profiles deleted (here or on another Mac): the account's states of one go.
+  var extensionDeletedProfileIDs: Set<UUID> { get }
+}
+
+/// A host with Personal only, kept in memory (tests, previews).
+@MainActor
+@Observable
+public final class InMemoryExtensionProfilesHost: ExtensionProfilesHost {
+  public var extensionStates = ExtensionProfileStates()
+  public var extensionProfileIDs: [UUID] = [BrowserProfile.personalID]
+  public var workspaceProfiles: [UUID: UUID] = [:]
+  public var extensionDeletedProfileIDs: Set<UUID> = []
+  public init() {}
+  public func extensionProfileID(ofWorkspace id: UUID) -> UUID? { workspaceProfiles[id] }
 }
 
 /// Title-row cluster layout (its compact rule).
@@ -60,12 +85,16 @@ public struct ExtensionPillLayout: Equatable, Sendable {
   }
 }
 
-/// Activation / pin model over the engine's installed extensions.
+/// Activation / pin model over the engine's installed extensions: each extension on, off or pinned per profile
+/// (`ExtensionProfileStates`, kept by the host). Every workspace on a profile shows the same extensions and pins.
 @MainActor
 @Observable
 public final class ExtensionsModel {
   @ObservationIgnored public let controller: any ExtensionsController
   @ObservationIgnored private let persistence: any ExtensionSettingsPersistence
+  /// Where the per-profile states live (the library; it holds nothing of the model's, so no cycle); a Personal-only host
+  /// of its own when none is given.
+  @ObservationIgnored public let host: any ExtensionProfilesHost
   /// An extension uninstalled (here, or from another Mac), or gone from Chrome's list otherwise: the app forgets what it
   /// kept for it (its camera and microphone row).
   @ObservationIgnored public var onUninstalled: (String) -> Void = { _ in }
@@ -140,8 +169,9 @@ public final class ExtensionsModel {
   public private(set) var settings: ExtensionSettings { didSet { revision &+= 1 } }
   /// Extension just installed through Dew: drives the "New extension!" pin popover.
   public var newlyInstalledID: String?
-  /// Scope chosen in the install prompt, applied when the extension shows up in `installed`.
-  @ObservationIgnored private var pendingScopes: [String: ExtensionScope] = [:]
+  /// Where an install approved in the Dew prompt (or an import) lands, applied when the extension shows up in
+  /// `installed`.
+  @ObservationIgnored private var pendingTargets: [String: ExtensionInstallTarget] = [:]
   /// A password manager / ad blocker picked as the default and waiting for its install (`pickDefault`). Kept in the
   /// settings: an install that didn't finish is tried again at the next launch (`DefaultExtensionInstalls`).
   public private(set) var pendingDefaults: [ExtensionDefaultKind: String] {
@@ -177,9 +207,8 @@ public final class ExtensionsModel {
   @ObservationIgnored private var checkedSavedDefaults = false
   /// Expected installs that don't become `newlyInstalledID` (an import's: no "New extension!" popover for each).
   @ObservationIgnored private var quietInstalls: Set<String> = []
-  /// Apply workspace scoping to Chrome's enable state (a faithful mapping).
-  @ObservationIgnored public var mapsWorkspaceScopeToChrome = true
-  /// Called after every settings change (scope, pins, defaults) — e.g. to re-sync separate-cookies workspaces.
+  /// Called after every settings change (states, pins, defaults): Chrome's enable state and the other profiles' copies
+  /// follow.
   @ObservationIgnored public var onSettingsChange: (@MainActor () -> Void)?
   /// Live sync brought extensions this Mac doesn't have (`syncedInstallsWanted`): the app installs them, quietly
   /// (`ExtensionsSystem.installSyncedExtensions`).
@@ -206,7 +235,7 @@ public final class ExtensionsModel {
   @ObservationIgnored public var onDefaultsWaiting: (@MainActor () -> Void)?
 
   public init(controller: any ExtensionsController, persistence: any ExtensionSettingsPersistence,
-              barMemory: (any ExtensionsBarMemoryStore)? = nil) {
+              barMemory: (any ExtensionsBarMemoryStore)? = nil, host: (any ExtensionProfilesHost)? = nil) {
     self.controller = controller
     self.persistence = persistence
     self.barMemory = barMemory
@@ -216,22 +245,12 @@ public final class ExtensionsModel {
     }
     let loaded = persistence.load()
     self.settings = loaded ?? ExtensionSettings()
+    self.host = host ?? InMemoryExtensionProfilesHost()
     startedWithoutSettings = loaded == nil
-    stampLegacyPins()
+    if loaded == nil { settings.profilesMigrated = true }
+    restoreLostStates()
+    migrateToProfiles()
     reloadInstalled()
-  }
-
-  /// Pins from before `pinStamps` was kept get theirs now, in their lists' order (everywhere's, then each workspace's), so
-  /// a synced record that rewrites the lists never reorders them. Saved with the next change.
-  private func stampLegacyPins() {
-    var next = (settings.pinStamps.values.max() ?? 0) + 1
-    let scoped = [("*", settings.globalPinnedIDs)] + settings.workspacePinnedIDs.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-    for (scope, ids) in scoped {
-      for id in ids where settings.pinStamps["\(scope)/\(id)"] == nil {
-        settings.pinStamps["\(scope)/\(id)"] = next
-        next += 1
-      }
-    }
   }
 
   /// Live sync took the account's defaults in after a launch without `extensions.json`.
@@ -239,7 +258,7 @@ public final class ExtensionsModel {
 
   private func save() {
     refreshAccount()
-    persistence.save(settings)
+    persist()
     onSettingsChange?()
     noteAgentDebugOpened()
   }
@@ -254,6 +273,21 @@ public final class ExtensionsModel {
     defer { lastAgentDebugOpened = now }
     if !lastAgentDebugOpened.subtracting(now).isEmpty { onAgentDebugNarrowed?() }
   }
+
+  /// The per-profile states; a change also keeps the pins' order (`pinStamps`): a profile an extension is newly pinned
+  /// in puts it last there, one it left forgets it, and where it stays pinned it keeps its place (a replayed record
+  /// moves nothing).
+  private var states: ExtensionProfileStates {
+    get { host.extensionStates }
+    set {
+      let before = host.extensionStates
+      host.extensionStates = newValue
+      restampPins(from: before, to: newValue)
+    }
+  }
+
+  /// Every profile's id, Personal's first.
+  public var profileIDs: [UUID] { host.extensionProfileIDs }
 
   /// Re-reads `controller.installed` (call from `controller.onChange`).
   public func reloadInstalled() {
@@ -276,28 +310,29 @@ public final class ExtensionsModel {
       // downloaded, say): None holds, as for a copy that was there first (`removeDewAdBlocker`). The person's own Add
       // (announced) stays. (None from before an import that brings it turned on isn't None by now: `importBrings`.)
       let importedAfterNone = info.id == ExtensionDefaults.recommendedAdBlockerID && settings.defaultAdBlocker == ExtensionDefaults.off
-        && pendingScopes[info.id] != nil && quietInstalls.contains(info.id)
+        && pendingTargets[info.id] != nil && quietInstalls.contains(info.id)
       if withdrawnInstalls.remove(info.id) != nil || importedAfterNone {
         // Its pick moved on while it installed: it lands off, and goes.
         silentInstalls[info.id] = nil
-        pendingScopes[info.id] = nil
+        pendingTargets[info.id] = nil
         quietInstalls.remove(info.id)
-        apply(.disabled, to: info.id)
+        apply(.off, to: info.id)
         withdrawn.append(info.id)
         continue
       }
       silentInstalls[info.id] = nil
-      if let scope = pendingScopes.removeValue(forKey: info.id) {
-        apply(scope, to: info.id)
+      if let target = pendingTargets.removeValue(forKey: info.id) {
+        apply(target, to: info.id)
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
         if awaitedSigmaOSPlaces.ids.contains(info.id) { placeArrivedSigmaOS(info.id) }
       } else if let synced = settings.account[info.id], !info.isUnpacked {
-        // The account's (another Mac's install, or this Mac's own back after its engine profile went): where it's on
-        // and pinned there.
+        // The account's (another Mac's install, or this Mac's own back after its engine profile went): on and pinned in
+        // each profile as the account has it.
         place(info.id, as: synced)
-      } else if info.isEnabled, scope(of: info.id, in: nil) == .disabled {
-        // Installed outside Dew (first launch, import, engine default flow): active everywhere.
-        settings.globalActiveIDs.append(info.id)
+      } else if !info.isEnabled, !info.needsPermissionApproval, states.byExtension[info.id] == nil {
+        // Installed outside Dew and off in Chrome (first launch over a profile that had it off): off everywhere. One
+        // that's on, or that Dew had states for, is on as its states say (on where it has none).
+        apply(.off, to: info.id)
       }
       // Picked as the default before it was installed (this run or an earlier one): it takes over now.
       for (kind, id) in pendingDefaults where id == info.id {
@@ -316,9 +351,9 @@ public final class ExtensionsModel {
       withdrawnUninstall = removal
       for id in withdrawn { withdrawnRemovals[id] = removal }
     }
-    // Uninstalled extensions leave every list, judged on Chrome's list only: before the engine's first listing (the
-    // model starts at launch with an empty list) and after a failed one, every pin and scope was dropped and saved,
-    // so restarts lost them.
+    // Uninstalled extensions are forgotten, judged on Chrome's list only: before the engine's first listing (the model
+    // starts at launch with an empty list) and after a failed one, every known id was dropped. Their states stay
+    // (installed again outside the prompt, they're back as they were).
     guard controller.isInstalledListCurrent else {
       if changed { save() }
       noteAgentDebugOpened()
@@ -352,15 +387,10 @@ public final class ExtensionsModel {
       // Dew's own (uBlock Origin Lite) removed: ads show, as after Dew's Uninstall (Dew's own would install it again).
       settings.defaultAdBlocker = settings.defaultAdBlocker == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
     }
-    // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
-    // otherwise a reinstalled extension would keep no scope at all and reach no workspace, nor any other profile).
+    // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies).
     settings.knownIDs.removeAll { !ids.contains($0) }
     // Installed here again: no longer gone by another Mac's uninstall.
     settings.removedByAnotherMac.removeAll { ids.contains($0) }
-    settings.globalActiveIDs.removeAll { !ids.contains($0) }
-    settings.globalPinnedIDs.removeAll { !ids.contains($0) }
-    for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { !ids.contains($0) } }
-    for key in settings.workspacePinnedIDs.keys { settings.workspacePinnedIDs[key]?.removeAll { !ids.contains($0) } }
     // Let agents debug goes off for one that went, or stopped being one the person may open (no longer unpacked).
     let debuggable = AgentDebugExtensions.eligible(installed: installed, chosenPasswordManager: settings.defaultPasswordManager)
     settings.agentDebugIDs.removeAll { !debuggable.contains($0) }
@@ -415,6 +445,107 @@ public final class ExtensionsModel {
     save()
   }
 
+  // MARK: Migration
+
+  /// Once, from the per-workspace settings of earlier builds: on everywhere → on (and pinned) in
+  /// every profile; on in a workspace → on in that workspace's profile, pinned there if it was pinned in it; off
+  /// everywhere → off in every profile. Nobody loses an extension: one on in a single Personal workspace is on in all
+  /// of Personal. A state already there (another Mac's, synced first) stays when it's on and this one is off.
+  /// The account's extensions (`ExtensionSettings.account`, the `webext` records an earlier build took in) get their
+  /// states the same way, and the pins' order (`pinStamps`) moves from workspaces to profiles.
+  /// The flag is in extensions.json, saved at once with a copy of the states (`restoreLostStates` puts it back where the
+  /// library has none); the library saves its own a moment later.
+  /// The account's rows applied again after it win over these (`v42-extension-profiles`).
+  /// Public for the E2E that runs it on the real engine.
+  public func migrateToProfiles() {
+    let hasOldLists = !settings.globalActiveIDs.isEmpty || settings.workspaceActiveIDs.values.contains { !$0.isEmpty }
+    guard !settings.profilesMigrated || (hasOldLists && host.extensionStates.byExtension.isEmpty) else { return }
+    let profiles = host.extensionProfileIDs
+    var ids: [String] = []
+    for id in settings.knownIDs + settings.globalActiveIDs + settings.workspaceActiveIDs.values.flatMap({ $0 }) where !ids.contains(id) {
+      ids.append(id)
+    }
+    var states = host.extensionStates
+    for id in ids {
+      var on: Set<UUID> = [], pinned: Set<UUID> = []
+      if settings.globalActiveIDs.contains(id) {
+        on = Set(profiles)
+        if settings.globalPinnedIDs.contains(id) { pinned = Set(profiles) }
+      }
+      for (key, list) in settings.workspaceActiveIDs where list.contains(id) {
+        guard let workspace = UUID(uuidString: key), let profile = host.extensionProfileID(ofWorkspace: workspace) else { continue }
+        on.insert(profile)
+        if settings.workspacePinnedIDs[key]?.contains(id) == true { pinned.insert(profile) }
+      }
+      for profile in profiles {
+        let mine: ExtensionProfileState = pinned.contains(profile) ? .pinned : on.contains(profile) ? .on : .off
+        if let theirs = states[id, profile], Self.rank(theirs) >= Self.rank(mine) { continue }
+        states[id, profile] = mine
+      }
+    }
+    // The account's, from their workspaces (one installed here gets its states' again with the next save).
+    for (id, synced) in settings.account where synced.profiles.isEmpty {
+      settings.account[id]?.profiles = profileStates(of: synced)
+    }
+    // Each pin's order moves to its profile: everywhere's (`*`) to each profile, a workspace's to its profile; the
+    // earliest wins where two land on one.
+    var stamps: [String: Int] = [:]
+    for (key, stamp) in settings.pinStamps {
+      guard let slash = key.firstIndex(of: "/") else { continue }
+      let scope = String(key[..<slash]), id = String(key[key.index(after: slash)...])
+      let targets: [UUID]
+      if scope == "*" { targets = profiles } else if let workspace = UUID(uuidString: scope), let profile = host.extensionProfileID(ofWorkspace: workspace) {
+        targets = [profile]
+      } else if let profile = UUID(uuidString: scope), profiles.contains(profile) {
+        targets = [profile]
+      } else { continue }
+      for profile in targets where states[id, profile] == .pinned {
+        let k = Self.pinStampKey(id, profile)
+        stamps[k] = min(stamps[k] ?? .max, stamp)
+      }
+    }
+    settings.pinStamps = stamps
+    // Without restamping: the stamps above are the order already.
+    host.extensionStates = states
+    settings.profilesMigrated = true
+    persist()
+  }
+
+  /// Writes `extensions.json`, with the copies a build from before profiles leaves alone (`ExtensionSettings.statesCopy`).
+  private func persist() {
+    settings.statesCopy = host.extensionStates
+    settings.accountStates = settings.account.compactMapValues { $0.profiles.isEmpty ? nil : $0.profiles }
+    persistence.save(settings)
+  }
+
+  /// The library has no states while `extensions.json` has its copy (a build from before profiles saved the whole
+  /// library, writing back only the settings it knows): the copy comes back, rather than the earlier builds' lists being
+  /// moved again over every change made since. A deleted profile's stay gone.
+  private func restoreLostStates() {
+    guard settings.profilesMigrated, host.extensionStates.byExtension.isEmpty, !settings.statesCopy.byExtension.isEmpty else { return }
+    var kept = settings.statesCopy
+    for profile in host.extensionDeletedProfileIDs { kept.removeProfile(profile) }
+    host.extensionStates = kept
+  }
+
+  private static func rank(_ state: ExtensionProfileState) -> Int {
+    switch state {
+    case .off: 0
+    case .on: 1
+    case .pinned: 2
+    }
+  }
+
+  /// An earlier build's placement (a `webext` record without profiles, or an `extensions.json` of one) as this Mac's
+  /// profiles' states; another Mac's profiles it carries already stay.
+  public func profileStates(of synced: SyncedExtension) -> [String: ExtensionProfileState] {
+    let mapped = SyncedExtension.profileStates(on: synced.on, pinned: synced.pinned, workspaces: synced.workspaces,
+                                               profileIDs: profileIDs) { id in
+      UUID(uuidString: id).flatMap { self.host.extensionProfileID(ofWorkspace: $0) }
+    }
+    return synced.profiles.merging(mapped) { _, new in new }
+  }
+
   // MARK: The account's extensions (live sync)
 
   /// Whether an installed extension goes with the account (`webext` records): one from the Web Store, not unpacked, and
@@ -425,9 +556,19 @@ public final class ExtensionsModel {
   public nonisolated static func syncs(id: String) -> Bool { ExtensionDefaults.isWebStoreID(id) && !ExtensionDefaults.isAdBlocker(id) }
 
   /// The account's extensions as live sync's records carry them: every one of `settings.account`, but one this Mac has
-  /// unpacked under the same id (its folder's path gave it a store-shaped id: never sent, never taken).
+  /// unpacked under the same id (its folder's path gave it a store-shaped id: never sent, never taken). `on` and
+  /// `pinned` are what their profiles' states give (`SyncedExtension.summarized`).
   public var syncedExtensions: [String: SyncedExtension] {
-    settings.account.filter { id, _ in Self.syncs(id: id) && info(id)?.isUnpacked != true }
+    let profiles = profileIDs
+    // A deleted profile's state never goes up, whether or not the extension is installed here (`placement(of:)` leaves
+    // it out for an installed one): its field went null on the Mac that deleted it, and stays so.
+    let deleted = Set(host.extensionDeletedProfileIDs.map(\.uuidString))
+    return settings.account.filter { id, _ in Self.syncs(id: id) && info(id)?.isUnpacked != true }.mapValues { synced in
+      var out = SyncedExtension.summarized(name: synced.name, profiles: synced.profiles.filter { !deleted.contains($0.key) },
+                                           profileIDs: profiles)
+      out.wontInstall = synced.wontInstall
+      return out
+    }
   }
 
   /// The account's extensions this Mac hasn't got: what the app installs (`onSyncedInstallsWanted`). Not one whose install
@@ -445,15 +586,11 @@ public final class ExtensionsModel {
     save()
   }
 
-  /// Another Mac's record of an extension, whole (its fields merged over this Mac's by live sync, this Mac's places in
-  /// workspaces it keeps unsynced included): it's the account's, placed as it says here when it's installed, else kept
-  /// until it lands (`onSyncedInstallsWanted` installs it). Returns false when the place here isn't the record's `on`
-  /// (held, not sent back over the account's): the default password manager / ad blocker stays on everywhere
-  /// (`activateDefaultsEverywhere`), a private workspace's place stays, and an extension on only in workspaces this Mac
-  /// can't see is off here. One unpacked here isn't taken.
-  @discardableResult
-  public func takeSynced(_ id: String, _ synced: SyncedExtension) -> Bool {
-    guard Self.syncs(id: id), info(id)?.isUnpacked != true else { return true }
+  /// Another Mac's record of an extension, whole (its fields merged over this Mac's by live sync): it's the account's, on
+  /// and pinned in each profile as it says when it's installed here, else kept until it lands (`onSyncedInstallsWanted`
+  /// installs it). A profile it says nothing of keeps this Mac's state. One unpacked here isn't taken.
+  public func takeSynced(_ id: String, _ synced: SyncedExtension) {
+    guard Self.syncs(id: id), info(id)?.isUnpacked != true else { return }
     syncedRemovals.remove(id)
     forgetRemoval(id)
     // The account has it again (installed again on another Mac): an uninstall of it still waiting here is dropped, or
@@ -462,18 +599,9 @@ public final class ExtensionsModel {
     var synced = synced
     synced.wontInstall = false
     settings.account[id] = synced
-    var taken = true
-    if info(id) != nil {
-      var placed = synced
-      if isDefault(id), synced.on != .everywhere {
-        placed.on = .everywhere
-      }
-      place(id, as: placed)
-      taken = placement(of: id).on == synced.on
-    }
+    if info(id) != nil { place(id, as: synced) }
     save()
     if info(id) == nil { onSyncedInstallsWanted?() }
-    return taken
   }
 
   /// Another Mac uninstalled it: it leaves the account here, and Chrome. `union` (this Mac joining the account): one
@@ -561,50 +689,53 @@ public final class ExtensionsModel {
     if let onSyncedDefault { onSyncedDefault(value, kind) } else { pickDefault(value, kind: kind) }
   }
 
-  /// Where an extension is on and pinned, as the account has it (main's scopes: everywhere, some workspaces, off). A place
-  /// in a workspace this Mac keeps unsynced (in `synced.workspaces` whatever its `on`) stays: alongside everywhere it
-  /// waits in that workspace's list (everywhere decides while it lasts), and off leaves it on there alone.
+  /// On and pinned in each of this Mac's profiles as the account has it; a profile it has nothing of keeps its state.
   private func place(_ id: String, as synced: SyncedExtension) {
-    let pinnedBefore = pinnedScopes(id)
-    defer {
-      // Its pins' order (`pinStamps`): a place it's newly pinned in puts it last there, one it left forgets it; where it
-      // stays pinned it keeps its place (a replayed record moves nothing).
-      let pinnedNow = pinnedScopes(id)
-      for scope in pinnedBefore.subtracting(pinnedNow) { settings.pinStamps["\(scope)/\(id)"] = nil }
-      for scope in pinnedNow.subtracting(pinnedBefore) { settings.pinStamps["\(scope)/\(id)"] = (settings.pinStamps.values.max() ?? 0) + 1 }
+    var states = self.states
+    for profile in profileIDs {
+      if let state = synced.profiles[profile.uuidString] { states[id, profile] = state }
     }
-    settings.globalActiveIDs.removeAll { $0 == id }
-    settings.globalPinnedIDs.removeAll { $0 == id }
-    for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { $0 == id } }
-    for key in settings.workspacePinnedIDs.keys { settings.workspacePinnedIDs[key]?.removeAll { $0 == id } }
-    if synced.on == .everywhere {
-      settings.globalActiveIDs.append(id)
-      if synced.pinned { settings.globalPinnedIDs.append(id) }
-    }
-    for (workspace, pinned) in synced.workspaces.sorted(by: { $0.key < $1.key }) {
-      settings.workspaceActiveIDs[workspace, default: []].append(id)
-      if pinned { settings.workspacePinnedIDs[workspace, default: []].append(id) }
-    }
+    self.states = states
   }
 
-  /// An installed extension's place, from its lists (the workspaces it's in kept beside everywhere: `place`).
+  /// An installed extension's states as the account's record has them: this Mac's profiles' own, and the ones it has of
+  /// profiles this Mac doesn't have (yet).
   private func placement(of id: String) -> SyncedExtension {
     let name = info(id)?.name ?? settings.account[id]?.name ?? ""
-    var workspaces: [String: Bool] = [:]
-    for (workspace, ids) in settings.workspaceActiveIDs where ids.contains(id) {
-      workspaces[workspace] = settings.workspacePinnedIDs[workspace]?.contains(id) == true
-    }
-    if settings.globalActiveIDs.contains(id) {
-      return SyncedExtension(name: name, on: .everywhere, pinned: settings.globalPinnedIDs.contains(id), workspaces: workspaces)
-    }
-    return SyncedExtension(name: name, on: workspaces.isEmpty ? .off : .workspaces, workspaces: workspaces)
+    let deleted = Set(host.extensionDeletedProfileIDs.map(\.uuidString))
+    var profiles = (settings.account[id]?.profiles ?? [:]).filter { !deleted.contains($0.key) }
+    for profile in profileIDs { profiles[profile.uuidString] = states.state(id, in: profile) }
+    return SyncedExtension(name: name, profiles: profiles)
   }
 
-  /// The account's installed extensions keep their place up to date (what live sync sends), once Chrome's list is in.
+  /// States changed outside the model (a profile made or deleted): the account's records follow.
+  public func statesDidChange() {
+    let before = settings
+    refreshAccount()
+    if settings != before || settings.statesCopy != host.extensionStates { persist() }
+  }
+
+  /// The account's installed extensions keep their states up to date (what live sync sends), once Chrome's list is in.
+  /// A profile another Mac made comes with no states here: it takes the account's for it first.
   private func refreshAccount() {
     guard isInstalledListCurrent else { return }
+    var adopted = states
+    for (id, synced) in settings.account where info(id) != nil {
+      for profile in profileIDs where adopted[id, profile] == nil {
+        // The account's state, where it isn't the one the profile has with none (the default, on): a fresh install
+        // stores nothing.
+        if let state = synced.profiles[profile.uuidString], state != adopted.state(id, in: profile) { adopted[id, profile] = state }
+      }
+    }
+    if adopted != states { states = adopted }
+    // A deleted profile's states go from every entry, one this Mac hasn't installed too.
+    let deleted = Set(host.extensionDeletedProfileIDs.map(\.uuidString))
+    for (id, synced) in settings.account where synced.profiles.keys.contains(where: deleted.contains) {
+      settings.account[id]?.profiles = synced.profiles.filter { !deleted.contains($0.key) }
+    }
     for id in settings.account.keys where info(id).map({ Self.syncs($0) }) == true {
-      let place = placement(of: id)
+      var place = placement(of: id)
+      place.wontInstall = settings.account[id]?.wontInstall ?? false
       if settings.account[id] != place { settings.account[id] = place }
     }
   }
@@ -658,71 +789,53 @@ public final class ExtensionsModel {
     }
   }
 
-  // MARK: Queries
+  // MARK: Queries (per profile)
 
-  private func key(_ workspace: UUID) -> String { workspace.uuidString }
-
-  public func scope(of id: String, in workspace: UUID?) -> ExtensionScope {
-    if settings.globalActiveIDs.contains(id) { return .global }
-    if let workspace, settings.workspaceActiveIDs[key(workspace)]?.contains(id) == true { return .workspace(workspace) }
-    return .disabled
+  /// An extension's state in a profile. The default password manager / ad blocker is on in every profile (one off
+  /// somewhere lost its content scripts in pages kept open there).
+  public func state(_ id: String, inProfile profile: UUID) -> ExtensionProfileState {
+    let state = states.state(id, in: profile)
+    return state == .off && isDefault(id) ? .on : state
   }
 
-  public func isActive(_ id: String, in workspace: UUID?) -> Bool { scope(of: id, in: workspace) != .disabled }
+  public func isOn(_ id: String, inProfile profile: UUID) -> Bool { state(id, inProfile: profile).isOn }
 
-  /// `chrome.action.openPopup()` needs no click, so it may show a popup only where nothing of the person's is in the
-  /// way, as Chrome shows it only in the window in front with no popup showing: Dew in front, the extension active in
-  /// the workspace, the asking page the one in front, and no popup (shown or opening), modal or page question up.
-  public func allowsRequestedPopup(_ id: String, in workspace: UUID?, appActive: Bool, pageInFront: Bool,
-                                   popupShowing: Bool, popupOpening: Bool, somethingAsked: Bool) -> Bool {
-    appActive && pageInFront && isActive(id, in: workspace) && !popupShowing && !popupOpening && !somethingAsked
-  }
+  public func isPinned(_ id: String, inProfile profile: UUID) -> Bool { state(id, inProfile: profile) == .pinned }
 
-  /// Old pin rule: globally active → the global pin list; else the workspace's.
-  public func isPinned(_ id: String, in workspace: UUID?) -> Bool {
-    if settings.globalActiveIDs.contains(id) { return settings.globalPinnedIDs.contains(id) }
-    guard let workspace else { return false }
-    return settings.workspacePinnedIDs[key(workspace)]?.contains(id) == true
-  }
-
-  /// Global ∪ workspace-active, sorted by (pinned, name) — unpinned first, each alphabetical.
-  public func activeExtensions(in workspace: UUID?) -> [ExtensionInfo] { active(installed, in: workspace) }
+  /// On in a profile, sorted by (pinned, name): unpinned first, each alphabetical.
+  public func activeExtensions(inProfile profile: UUID) -> [ExtensionInfo] { active(installed, inProfile: profile) }
   /// `activeExtensions` of what the top bar draws (`shown`).
-  public func shownActiveExtensions(in workspace: UUID?) -> [ExtensionInfo] { active(shown, in: workspace) }
+  public func shownActiveExtensions(inProfile profile: UUID) -> [ExtensionInfo] { active(shown, inProfile: profile) }
 
-  private func active(_ list: [ExtensionInfo], in workspace: UUID?) -> [ExtensionInfo] {
-    list.filter { isActive($0.id, in: workspace) }.sorted { a, b in
-      let pa = isPinned(a.id, in: workspace) ? 1 : 0, pb = isPinned(b.id, in: workspace) ? 1 : 0
+  private func active(_ list: [ExtensionInfo], inProfile profile: UUID) -> [ExtensionInfo] {
+    list.filter { isOn($0.id, inProfile: profile) }.sorted { a, b in
+      let pa = isPinned(a.id, inProfile: profile) ? 1 : 0, pb = isPinned(b.id, inProfile: profile) ? 1 : 0
       return pa != pb ? pa < pb : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
   }
 
-  /// Ids a workspace with separate cookies should have in its own profile: global ∪ that workspace's scope.
-  public func isolatedProfileExtensionIDs(for workspace: UUID) -> Set<String> {
-    Set(installed.map(\.id).filter { isActive($0, in: workspace) })
+  /// Off in a profile, alphabetical.
+  public func offExtensions(inProfile profile: UUID) -> [ExtensionInfo] {
+    installed.filter { !isOn($0.id, inProfile: profile) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
   }
 
-  /// Ids a profile other than Personal should have (`BrowserProfile`): global ∪ the scope of each of its workspaces; the
-  /// global ones alone for a profile no workspace is on (its favorites).
-  public func isolatedProfileExtensionIDs(forWorkspaces workspaces: [UUID]) -> Set<String> {
-    let scopes: [UUID?] = workspaces.isEmpty ? [nil] : workspaces
-    return Set(installed.map(\.id).filter { id in scopes.contains { isActive(id, in: $0) } })
+  /// Ids a profile other than Personal should have on in its own Chromium profile (`BrowserProfile`).
+  public func isolatedProfileExtensionIDs(forProfile profile: UUID) -> Set<String> {
+    Set(installed.map(\.id).filter { isOn($0, inProfile: profile) })
   }
 
-  /// Pinned extensions of a workspace, in the order they were pinned (`ExtensionSettings.pinStamps`), on everywhere or
-  /// here alike, so one pinned later goes after the others and never moves them in the top bar. Pins from before the
-  /// order was kept come first, in their lists' order.
-  public func pinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] { pinned(installed, in: workspace) }
+  /// Pinned extensions of a profile, in the order they were pinned there (`ExtensionSettings.pinStamps`), so one pinned
+  /// later goes after the others and never moves them in the top bar. Pins from before the order was kept come first,
+  /// by name.
+  public func pinnedExtensions(inProfile profile: UUID) -> [ExtensionInfo] { pinned(installed, inProfile: profile) }
   /// `pinnedExtensions` of what the top bar draws (`shown`).
-  public func shownPinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] { pinned(shown, in: workspace) }
+  public func shownPinnedExtensions(inProfile profile: UUID) -> [ExtensionInfo] { pinned(shown, inProfile: profile) }
 
-  private func pinned(_ list: [ExtensionInfo], in workspace: UUID?) -> [ExtensionInfo] {
-    let legacy = settings.globalPinnedIDs + (workspace.flatMap { settings.workspacePinnedIDs[key($0)] } ?? [])
+  private func pinned(_ list: [ExtensionInfo], inProfile profile: UUID) -> [ExtensionInfo] {
     func rank(_ id: String) -> (Int, Int) {
-      if let stamp = settings.pinStamps[pinStampKey(id, in: workspace)] { return (1, stamp) }
-      return (0, legacy.firstIndex(of: id) ?? .max)
+      settings.pinStamps[Self.pinStampKey(id, profile)].map { (1, $0) } ?? (0, 0)
     }
-    return active(list, in: workspace).filter { isPinned($0.id, in: workspace) }
+    return active(list, inProfile: profile).filter { isPinned($0.id, inProfile: profile) }
       .enumerated().sorted { a, b in
         let ra = rank(a.element.id), rb = rank(b.element.id)
         return ra != rb ? ra < rb : a.offset < b.offset
@@ -730,118 +843,133 @@ public final class ExtensionsModel {
       .map(\.element)
   }
 
-  /// The places an extension's pins are kept, as `pinStamps` keys them: `*` while it's on and pinned everywhere, and the
-  /// workspaces whose own list pins it (kept beside everywhere too, for when everywhere ends).
-  private func pinnedScopes(_ id: String) -> Set<String> {
-    var scopes = Set(settings.workspacePinnedIDs.filter { $0.value.contains(id) }.map(\.key))
-    if settings.globalActiveIDs.contains(id), settings.globalPinnedIDs.contains(id) { scopes.insert("*") }
-    return scopes
+  // MARK: Queries (per workspace: its profile's)
+
+  /// The profile whose extensions show for a workspace: the app's answer first (a page with a profile of its own runs
+  /// that profile's extensions, `ExtensionsSystem.profile(forPage:)`), else the profile the workspace is on (Personal for
+  /// none, or one this Mac doesn't have). Earlier builds' placements and synced records map through the workspace's own
+  /// profile (`host.extensionProfileID(ofWorkspace:)`), never through a page's.
+  public func profile(of workspace: UUID?) -> UUID {
+    shownProfile?(workspace) ?? workspace.flatMap { host.extensionProfileID(ofWorkspace: $0) } ?? BrowserProfile.personalID
   }
 
-  /// Where a pin's stamp is kept: `*` for one on everywhere, else the workspace's.
-  private func pinStampKey(_ id: String, in workspace: UUID?) -> String {
-    let scope = settings.globalActiveIDs.contains(id) ? "*" : workspace.map(key) ?? "*"
-    return "\(scope)/\(id)"
+  /// The profile a workspace is on, never a page's (Personal for one this Mac doesn't have): where an import's or an
+  /// earlier build's places land.
+  private func ownProfile(of workspace: UUID) -> UUID { host.extensionProfileID(ofWorkspace: workspace) ?? BrowserProfile.personalID }
+
+  /// The profile a workspace's page in front runs in, when the app knows it (nil: the workspace's own).
+  @ObservationIgnored public var shownProfile: ((UUID?) -> UUID?)?
+
+  public func isActive(_ id: String, in workspace: UUID?) -> Bool { isOn(id, inProfile: profile(of: workspace)) }
+
+  public func isPinned(_ id: String, in workspace: UUID?) -> Bool { isPinned(id, inProfile: profile(of: workspace)) }
+
+  /// `chrome.action.openPopup()` needs no click, so it may show a popup only where nothing of the person's is in the
+  /// way, as Chrome shows it only in the window in front with no popup showing: Dew in front, the extension on in the
+  /// workspace's profile, the asking page the one in front, and no popup (shown or opening), modal or page question up.
+  public func allowsRequestedPopup(_ id: String, in workspace: UUID?, appActive: Bool, pageInFront: Bool,
+                                   popupShowing: Bool, popupOpening: Bool, somethingAsked: Bool) -> Bool {
+    appActive && pageInFront && isActive(id, in: workspace) && !popupShowing && !popupOpening && !somethingAsked
   }
 
-  /// Stamps the pin as made now (a new pin goes last); nil drops its stamp.
-  private func stampPin(_ id: String, in workspace: UUID?, _ stamp: Int? = nil, drop: Bool = false) {
-    let key = pinStampKey(id, in: workspace)
-    if drop { settings.pinStamps[key] = nil; return }
-    settings.pinStamps[key] = stamp ?? (settings.pinStamps.values.max() ?? 0) + 1
-  }
+  public func activeExtensions(in workspace: UUID?) -> [ExtensionInfo] { activeExtensions(inProfile: profile(of: workspace)) }
+  public func shownActiveExtensions(in workspace: UUID?) -> [ExtensionInfo] { shownActiveExtensions(inProfile: profile(of: workspace)) }
 
-  public func globallyActive() -> [ExtensionInfo] {
-    installed.filter { settings.globalActiveIDs.contains($0.id) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-  }
+  /// Pinned extensions of a workspace's profile, in the order they were pinned (`pinnedExtensions(inProfile:)`).
+  public func pinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] { pinnedExtensions(inProfile: profile(of: workspace)) }
+  public func shownPinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] { shownPinnedExtensions(inProfile: profile(of: workspace)) }
 
-  public func workspaceOnlyActive(in workspace: UUID) -> [ExtensionInfo] {
-    installed.filter { scope(of: $0.id, in: workspace) == .workspace(workspace) }
-      .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-  }
-
-  /// Installed extensions active neither globally nor in `workspace`.
-  public func disabled(in workspace: UUID?) -> [ExtensionInfo] {
-    installed.filter { !isActive($0.id, in: workspace) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-  }
+  /// Installed extensions off in the workspace's profile.
+  public func disabled(in workspace: UUID?) -> [ExtensionInfo] { offExtensions(inProfile: profile(of: workspace)) }
 
   public func isDefault(_ id: String) -> Bool {
     settings.defaultPasswordManager == id || settings.defaultAdBlocker == id
   }
 
+  // MARK: Pins' order
+
+  /// Where a pin's stamp is kept (`ExtensionSettings.pinStamps`).
+  nonisolated static func pinStampKey(_ id: String, _ profile: UUID) -> String { "\(profile.uuidString)/\(id)" }
+
+  /// The stamps follow a change of states: a new pin goes last in its profile, an unpin forgets it, the rest stay.
+  private func restampPins(from before: ExtensionProfileStates, to after: ExtensionProfileStates) {
+    var next = (settings.pinStamps.values.max() ?? 0) + 1
+    for id in Set(before.byExtension.keys).union(after.byExtension.keys) where before.byExtension[id] != after.byExtension[id] {
+      for profile in Set((before.byExtension[id] ?? [:]).keys).union((after.byExtension[id] ?? [:]).keys) {
+        let was = before.byExtension[id]?[profile] == .pinned, now = after.byExtension[id]?[profile] == .pinned
+        guard was != now, let uuid = UUID(uuidString: profile) else { continue }
+        let key = Self.pinStampKey(id, uuid)
+        if now {
+          settings.pinStamps[key] = next
+          next += 1
+        } else {
+          settings.pinStamps[key] = nil
+        }
+      }
+    }
+  }
+
   // MARK: Mutations
 
+  /// Turns an extension on or off in profiles. Turning it off unpins it; turning on one that's on keeps its pin.
+  public func setOn(_ id: String, _ on: Bool, inProfiles profiles: [UUID]) {
+    var states = self.states
+    for profile in profiles {
+      let current = states.state(id, in: profile)
+      if on, current.isOn { states[id, profile] = current; continue }
+      states[id, profile] = on ? .on : .off
+    }
+    self.states = states
+    save()
+  }
+
+  /// Pins (turning it on) or unpins an extension in a profile.
+  public func setPinned(_ id: String, inProfile profile: UUID, pinned: Bool) {
+    var states = self.states
+    if pinned {
+      states[id, profile] = .pinned
+    } else if states.state(id, in: profile) == .pinned {
+      states[id, profile] = .on
+    }
+    self.states = states
+    save()
+  }
+
+  /// The workspace's profile's pin.
   public func setPinned(_ id: String, in workspace: UUID?, pinned: Bool) {
-    // Pinned again where it's pinned: nothing moves (a repeated write, a replayed record).
-    if pinned != isPinned(id, in: workspace) { stampPin(id, in: workspace, drop: !pinned) }
-    if settings.globalActiveIDs.contains(id) {
-      settings.globalPinnedIDs.removeAll { $0 == id }
-      if pinned { settings.globalPinnedIDs.append(id) }
-    } else if let workspace {
-      settings.workspacePinnedIDs[key(workspace), default: []].removeAll { $0 == id }
-      if pinned { settings.workspacePinnedIDs[key(workspace), default: []].append(id) }
-    }
+    setPinned(id, inProfile: profile(of: workspace), pinned: pinned)
+  }
+
+  /// Pinned in every profile (a default password manager / ad blocker chosen: pinned to the top bar).
+  public func pinEverywhere(_ id: String) {
+    var states = self.states
+    for profile in profileIDs { states[id, profile] = .pinned }
+    self.states = states
     save()
   }
 
-  /// Manager drag & drop / context menu: moves an extension between sections, preserving its pinned state.
-  public func move(_ id: String, to scope: ExtensionScope, from workspace: UUID?) {
-    let wasPinned = isPinned(id, in: workspace)
-    let stampKey = pinStampKey(id, in: workspace)
-    let stamp = settings.pinStamps[stampKey]
-    apply(scope, to: id)
-    settings.pinStamps[stampKey] = nil
-    if scope != .disabled, wasPinned {
-      let there = scope.workspaceID ?? workspace
-      setPinned(id, in: there, pinned: true)
-      // Moved, not pinned anew: it keeps its place among the pins.
-      if let stamp { stampPin(id, in: there, stamp) }
+  private func apply(_ target: ExtensionInstallTarget, to id: String) {
+    var states = self.states
+    for profile in profileIDs {
+      switch target {
+      case .everywhere: states[id, profile] = .on
+      case .off: states[id, profile] = .off
+      case .profiles(let on): states[id, profile] = on.contains(profile) ? .on : .off
+      }
     }
+    self.states = states
     save()
   }
-
-  private func apply(_ scope: ExtensionScope, to id: String) {
-    // Leaving a list also unpins there.
-    settings.globalActiveIDs.removeAll { $0 == id }
-    settings.globalPinnedIDs.removeAll { $0 == id }
-    for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { $0 == id } }
-    for key in settings.workspacePinnedIDs.keys { settings.workspacePinnedIDs[key]?.removeAll { $0 == id } }
-    switch scope {
-    case .global: settings.globalActiveIDs.append(id)
-    case .workspace(let workspace): settings.workspaceActiveIDs[key(workspace), default: []].append(id)
-    case .disabled: break
-    }
-    save()
-  }
-
-  /// The default password manager / ad blocker extension is active in every workspace (extension choices are
-  /// activated everywhere). A default scoped to one workspace — installed as the default through
-  /// the install prompt's main button "Only add to <workspace>" — was disabled in Chrome whenever another workspace was
-  /// current, and its content scripts died in pages kept open across a workspace round trip.
-  /// Returns the ids it moved to the global scope (pins kept).
-  @discardableResult
-  public func activateDefaultsEverywhere() -> [String] {
-    var moved: [String] = []
-    for id in [settings.defaultPasswordManager, settings.defaultAdBlocker]
-    where !moved.contains(id) && info(id) != nil && !settings.globalActiveIDs.contains(id) {
-      let from = settings.workspaceActiveIDs.first { $0.value.contains(id) }.flatMap { UUID(uuidString: $0.key) }
-      move(id, to: .global, from: from)
-      moved.append(id)
-    }
-    return moved
-  }
-
-  /// Old click on a disabled tile: enable in the current workspace.
-  public func enableInWorkspace(_ id: String, workspace: UUID) { move(id, to: .workspace(workspace), from: workspace) }
 
   /// Chrome refused an uninstall, or still lists the extension after it.
   public struct UninstallError: Error, CustomStringConvertible {
     public var description: String
   }
 
-  /// Uninstalls from Chrome; throws when Chrome refused or still lists it (nothing in Dew changes then). Once gone it
-  /// leaves every list, Dew forgets it was ever installed (installed again later, it's a new install: its prompt's scope
-  /// and, chosen as the default, its pin), and a default password manager / ad blocker goes back to Dew's own.
+  /// Uninstalls from Chrome (so from every profile); throws when Chrome refused or still lists it (nothing in Dew
+  /// changes then). Once gone Dew forgets it was installed (installed again later, it's a new install: its prompt's
+  /// choice and, chosen as the default, its pin), and a default password manager / ad blocker goes back to Dew's own.
+  /// It leaves the account too, so the other Macs uninstall it (`noteAccountChanges`); its states stay here.
   public func uninstall(_ id: String) async throws {
     // Chrome's list decides, not the call's answer: an error can come with the extension gone (the confirmation dialog
     // answered late), and Chrome may list it a moment longer.
@@ -855,7 +983,6 @@ public final class ExtensionsModel {
     guard !controller.installed.contains(where: { $0.id == id }) else {
       throw UninstallError(description: failure.map { "\($0)" } ?? "still installed")
     }
-    apply(.disabled, to: id)
     settings.knownIDs.removeAll { $0 == id }
     onUninstalled(id)
     Analytics.capture(.extensionRemoved)
@@ -865,20 +992,21 @@ public final class ExtensionsModel {
     if settings.defaultAdBlocker == id {
       settings.defaultAdBlocker = id == ExtensionDefaults.recommendedAdBlockerID ? ExtensionDefaults.off : ExtensionDefaults.builtIn
     }
-    pendingScopes[id] = nil
+    pendingTargets[id] = nil
+    quietInstalls.remove(id)
     awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
     if newlyInstalledID == id { newlyInstalledID = nil }
     save()
   }
 
-  /// Scope to apply once an install approved in the Dew prompt completes. `announce`: it becomes `newlyInstalledID` (the
+  /// Where an install approved in the Dew prompt (or an import) lands once it completes. `announce`: it becomes `newlyInstalledID` (the
   /// "New extension!" popover, a default's setup); an import's extensions come in quietly.
   /// An install the person asked for (the install prompt, an import) is theirs: a silent install of the same extension
   /// whose pick moved on no longer decides where it lands, and it isn't uninstalled.
-  public func expectInstall(_ id: String, scope: ExtensionScope, announce: Bool = true) {
+  public func expectInstall(_ id: String, target: ExtensionInstallTarget, announce: Bool = true) {
     silentInstalls[id] = nil
     withdrawnInstalls.remove(id)
-    setExpected(id, scope: scope, announce: announce)
+    setExpected(id, target: target, announce: announce)
   }
 
   /// An import starts installing `extensions` (`fresh`: not one resumed after a quit). One bringing uBlock Origin Lite
@@ -905,18 +1033,18 @@ public final class ExtensionsModel {
     }
   }
 
-  /// A SigmaOS import's extension places (`SigmaOSImportService.Summary.extensions`), added to this Mac's: the workspaces
-  /// SigmaOS's became get SigmaOS's places, and nothing here is turned off, unpinned or moved.
-  /// - Extensions installed here, as every list here holds (`reloadInstalled` drops the others); before Chrome's first
-  ///   listing, any (that listing drops the ones not installed). `awaiting`: the ones the import is installing
-  ///   (`ImportExtensionInstaller`): theirs wait, this run, until each comes in (`placeArrivedSigmaOS`), or doesn't
-  ///   (`cancelExpectedInstall`). Any other not installed here goes nowhere.
-  /// - On: on in each of those workspaces SigmaOS had it on in (everywhere: every one of them). One on everywhere here is
-  ///   on there already; one off here, or on only in some of this Mac's other workspaces, stays so in those.
-  /// - Pinned: each pin SigmaOS showed (pinned everywhere, or in that workspace, and on there) is made as Dew's Pin makes
-  ///   one (`setPinned`), after the pins already here: in that workspace, or, for one on everywhere here, everywhere (Dew
-  ///   pins those in every workspace at once: the one change this Mac's other workspaces can see, a pin added). One
-  ///   pinned there already stays where it is.
+  /// A SigmaOS import's extension places (`SigmaOSImportService.Summary.extensions`), added to this Mac's: each SigmaOS
+  /// workspace's places land in the profile of the workspace it became (extensions are per profile), and nothing here
+  /// is turned off, unpinned or moved.
+  /// - Extensions installed here; before Chrome's first listing, any (that listing drops the ones not installed).
+  ///   `awaiting`: the ones the import is installing (`ImportExtensionInstaller`): theirs wait, this run, until each
+  ///   comes in (`placeArrivedSigmaOS`), or doesn't (`cancelExpectedInstall`). Any other not installed here goes nowhere.
+  /// - On: on in the profile of each workspace SigmaOS had it on in (everywhere: in every one of them). One off here in
+  ///   a profile no such workspace is on stays so there. A profile the import made (a workspace with cookies of its own)
+  ///   has SigmaOS's set only: the other installed extensions are off there.
+  /// - Pinned: each pin SigmaOS showed (pinned everywhere, or in that workspace, and on there) is made in that
+  ///   workspace's profile, after the pins already there (`restampPins`). With no workspace placed, a pin SigmaOS showed
+  ///   everywhere is made in Personal where it's on. One pinned there already stays where it is.
   /// Returns whether anything changed now.
   @discardableResult
   public func takeSigmaOSPlaces(_ places: SigmaOSExtensionPlaces, awaiting: Set<String> = []) -> Bool {
@@ -932,57 +1060,66 @@ public final class ExtensionsModel {
   /// How many awaited extensions came in and were placed (the app follows with Chrome's enable state).
   @ObservationIgnored public private(set) var sigmaOSArrivals = 0
 
-  /// An awaited extension came in (`reloadInstalled`, after its landing scope): it lands where SigmaOS had it. On
-  /// everywhere there, it stays on everywhere; on in workspaces the import placed, it's on only there, not everywhere as
-  /// an import's other extensions land (unless it's the default password manager or ad blocker, on everywhere). On only
-  /// in a workspace the import doesn't place (Workspaces unticked, SigmaOS's Shared with me), it stays as it landed, as
-  /// the other browsers' do: on everywhere.
+  /// An awaited extension came in (`reloadInstalled`, after its landing target): it lands where SigmaOS had it. On
+  /// everywhere there, it stays on everywhere; on in workspaces the import placed, it's on only in their profiles, not in
+  /// every profile as an import's other extensions land (unless it's the default password manager or ad blocker, on
+  /// everywhere). On only in a workspace the import doesn't place (Workspaces unticked, SigmaOS's Shared with me), it
+  /// stays as it landed, as the other browsers' do: on everywhere.
   private func placeArrivedSigmaOS(_ id: String) {
     let places = awaitedSigmaOSPlaces.filtered([id])
     awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
-    if !places.globalActive.contains(id), places.workspaces.contains(where: { $0.active.contains(id) }), !isDefault(id),
-       !pendingDefaults.values.contains(id), settings.globalActiveIDs.contains(id) {
-      settings.globalActiveIDs.removeAll { $0 == id }
-      settings.globalPinnedIDs.removeAll { $0 == id }
-      settings.pinStamps["*/\(id)"] = nil
+    let homes = Set(places.workspaces.filter { $0.active.contains(id) }.map { ownProfile(of: $0.id) })
+    if !places.globalActive.contains(id), !homes.isEmpty, !isDefault(id), !pendingDefaults.values.contains(id) {
+      var next = states
+      for other in profileIDs where !homes.contains(other) { next[id, other] = .off }
+      if next != states { states = next }
     }
     mergeSigmaOSPlaces(places)
     sigmaOSArrivals += 1
   }
 
-  /// `takeSigmaOSPlaces`' merge, unsaved; whether anything changed.
+  /// `takeSigmaOSPlaces`' merge, unsaved; whether anything changed. Pins are made one at a time, in SigmaOS's order,
+  /// each after the pins already there (`restampPins`).
   @discardableResult
   private func mergeSigmaOSPlaces(_ places: SigmaOSExtensionPlaces) -> Bool {
     let listed = isInstalledListCurrent
     func here(_ id: String) -> Bool { !listed || info(id) != nil }
-    let before = settings
+    var next = states
     for place in places.workspaces {
-      for id in places.globalActive + place.active where here(id) && !settings.globalActiveIDs.contains(id)
-        && settings.workspaceActiveIDs[key(place.id)]?.contains(id) != true {
-        settings.workspaceActiveIDs[key(place.id), default: []].append(id)
+      let home = ownProfile(of: place.id)
+      // A profile the import just made for a workspace with cookies of its own has no states (each would read as on):
+      // it gets SigmaOS's set, the others off. Personal, and a profile with states, never turn one off.
+      if home != BrowserProfile.personalID, !next.byExtension.values.contains(where: { $0[home.uuidString] != nil }) {
+        let wanted = Set(places.globalActive + place.active)
+        for id in installed.map(\.id) where !wanted.contains(id) && !isDefault(id) { next[id, home] = .off }
       }
+      for id in places.globalActive + place.active where here(id) && !next.state(id, in: home).isOn { next[id, home] = .on }
     }
-    func pin(_ id: String, in workspace: UUID?) {
-      guard here(id), isActive(id, in: workspace), !isPinned(id, in: workspace) else { return }
-      stampPin(id, in: workspace)
-      if settings.globalActiveIDs.contains(id) {
-        settings.globalPinnedIDs.append(id)
-      } else if let workspace {
-        settings.workspacePinnedIDs[key(workspace), default: []].append(id)
-      }
+    var changed = next != states
+    if changed { states = next }
+    func pin(_ id: String, in home: UUID) {
+      guard here(id), states.state(id, in: home) != .pinned else { return }
+      var pinned = states
+      pinned[id, home] = .pinned
+      states = pinned
+      changed = true
     }
     // Pinned where SigmaOS showed it pinned: on there, and pinned everywhere or in that workspace.
-    for id in places.globalPinned where places.globalActive.contains(id) { pin(id, in: nil) }
     for place in places.workspaces {
       for id in places.globalPinned + place.pinned where places.globalActive.contains(id) || place.active.contains(id) {
-        pin(id, in: place.id)
+        pin(id, in: ownProfile(of: place.id))
       }
     }
-    return settings != before
+    if places.workspaces.isEmpty {
+      for id in places.globalPinned where places.globalActive.contains(id) && states.state(id, in: BrowserProfile.personalID) == .on {
+        pin(id, in: BrowserProfile.personalID)
+      }
+    }
+    return changed
   }
 
-  private func setExpected(_ id: String, scope: ExtensionScope, announce: Bool) {
-    pendingScopes[id] = scope
+  private func setExpected(_ id: String, target: ExtensionInstallTarget, announce: Bool) {
+    pendingTargets[id] = target
     if announce { quietInstalls.remove(id) } else { quietInstalls.insert(id) }
   }
 
@@ -990,7 +1127,7 @@ public final class ExtensionsModel {
   /// popover, unless the pick moves on first (`pickDefault`).
   public func beginSilentInstall(_ id: String, kind: ExtensionDefaultKind, forPick pick: String) {
     withdrawnInstalls.remove(id)
-    setExpected(id, scope: .global, announce: false)
+    setExpected(id, target: .everywhere, announce: false)
     silentInstalls[id] = (kind, pick)
   }
 
@@ -1011,7 +1148,7 @@ public final class ExtensionsModel {
 
   /// An expected install that won't happen (declined, or it failed): a later install of it is an ordinary one.
   public func cancelExpectedInstall(_ id: String) {
-    pendingScopes[id] = nil
+    pendingTargets[id] = nil
     quietInstalls.remove(id)
     // A SigmaOS import's places for it go too: installed later, it's an ordinary install.
     awaitedSigmaOSPlaces = awaitedSigmaOSPlaces.filtered([id], keep: false)
@@ -1034,13 +1171,13 @@ public final class ExtensionsModel {
     for (installID, install) in silentInstalls where install.kind == kind {
       let forThisPick = install.pick == id || installID == id
       if forThisPick { withdrawnInstalls.remove(installID) } else { withdrawnInstalls.insert(installID) }
-      pendingScopes[installID] = forThisPick ? .global : .disabled
+      pendingTargets[installID] = forThisPick ? .everywhere : .off
       quietInstalls.insert(installID)
     }
     // Installed, unless it's a withdrawn copy on its way out: that one waits for its install again.
     guard id == ExtensionDefaults.builtIn || id == ExtensionDefaults.off || info(id) != nil && withdrawnRemovals[id] == nil else {
       pendingDefaults[kind] = id
-      expectInstall(id, scope: .global)
+      expectInstall(id, target: .everywhere)
       save()
       return false
     }
@@ -1055,7 +1192,7 @@ public final class ExtensionsModel {
   private func removeDewAdBlocker() {
     let id = ExtensionDefaults.recommendedAdBlockerID
     guard adBlockerRemoval == nil, info(id) != nil else { return }
-    apply(.disabled, to: id)
+    apply(.off, to: id)
     adBlockerRemoval = Task { [weak self] in
       guard let self else { return }
       do {
@@ -1110,10 +1247,8 @@ public final class ExtensionsModel {
     return result.announce
   }
 
-  /// Whether the extension is on in any workspace (or everywhere): its keys work somewhere.
-  public func isActiveSomewhere(_ id: String) -> Bool {
-    settings.globalActiveIDs.contains(id) || settings.workspaceActiveIDs.values.contains { $0.contains(id) }
-  }
+  /// Whether the extension is on in any profile: its keys work somewhere.
+  public func isActiveSomewhere(_ id: String) -> Bool { profileIDs.contains { isOn(id, inProfile: $0) } }
 
   /// Tests: extension `id`'s connect cards may show again (`notePasswordAppCardDismissed`).
   public func forgetPasswordAppCardDismissed(_ id: String) {
@@ -1140,30 +1275,37 @@ public final class ExtensionsModel {
     save()
   }
 
-  /// Replaces every activation / pin / default setting at once (E2E state restore, settings import). Call
-  /// `syncChromeEnabledState(for:)` afterwards.
-  public func replaceSettings(_ newValue: ExtensionSettings) {
+  /// Replaces the defaults and every profile's states at once (E2E state restore, settings import). Call
+  /// `syncChromeEnabledState()` afterwards.
+  public func replaceSettings(_ newValue: ExtensionSettings, states newStates: ExtensionProfileStates? = nil) {
     settings = newValue
-    stampLegacyPins()
+    if let newStates { states = newStates }
     save()
   }
 
-  /// Removes a deleted workspace's lists.
-  public func workspaceDeleted(_ workspace: UUID) {
-    settings.workspaceActiveIDs[key(workspace)] = nil
-    settings.workspacePinnedIDs[key(workspace)] = nil
-    save()
-  }
+  /// The per-profile states as they are (E2E state snapshot).
+  public var profileStates: ExtensionProfileStates { states }
 
   // MARK: Chrome enable state
 
-  /// Ids Chrome should have enabled while `workspace` is current (global ∪ workspace-active); all active ids when
-  /// workspace scoping isn't mapped.
-  public func chromeEnabledIDs(for workspace: UUID?) -> Set<String> {
-    guard mapsWorkspaceScopeToChrome else {
-      return Set(settings.globalActiveIDs).union(settings.workspaceActiveIDs.values.flatMap { $0 })
-    }
-    return Set(installed.map(\.id).filter { isActive($0, in: workspace) })
+  /// Ids Chrome should have enabled in the shared profile: Personal's. Workspace switches don't change it (they did
+  /// when extensions were per workspace, and an extension of one workspace lost its content scripts in pages kept open
+  /// across a round trip).
+  public func chromeEnabledIDs() -> Set<String> {
+    Set(installed.map(\.id).filter { isOn($0, inProfile: BrowserProfile.personalID) })
+  }
+
+  /// What the last sync got Chrome to have on (nil: none did yet). Recorded only with Chrome's list known and every
+  /// change it asked for made: one before the engine's first listing (launch) or with a refused call leaves it, so the
+  /// next list change syncs again.
+  @ObservationIgnored public private(set) var lastChromeSyncWanted: Set<String>?
+
+  /// Whether Chrome should be synced after its installed list changed: what Dew wants on differs from what the last
+  /// sync asked for (the engine's first listing, an install, an uninstall). Not when only Chrome's own state moved: an
+  /// extension Chrome turns back off by itself (a damaged copy) would set the two off again and again, as every
+  /// `setEnabled` reports a change.
+  public var chromeSyncNeededAfterListChange: Bool {
+    controller.isInstalledListCurrent && chromeEnabledIDs() != lastChromeSyncWanted
   }
 
   /// The running sync's number (0: none; -1: handed to the next, which hasn't started yet); the next ones wait for
@@ -1176,30 +1318,12 @@ public final class ExtensionsModel {
   /// page's evaluate has no timeout) before it runs anyway.
   @ObservationIgnored var chromeSyncTimeout: Duration = .seconds(10)
 
-  /// Told before Chrome turns an extension off to match a workspace: its pages that stay are freed first.
-  @ObservationIgnored public var onTurningOff: (@MainActor (String) -> Void)?
-  /// Told once Chrome matches a workspace: pages that waited for an extension (`waitsForChrome`) can load.
-  @ObservationIgnored public var onChromeSynced: (@MainActor () -> Void)?
-  /// Turned off by a sync, and not on again since: `installed` says so only as the sync ends.
-  @ObservationIgnored private var turnedOff: Set<String> = []
-  /// The workspace the last sync made Chrome match; none while one changes something.
-  @ObservationIgnored private var syncedWorkspace: UUID??
-
-  /// Whether `id`, on in `workspace`, is off in Chrome only because Chrome still matches another workspace. Not once
-  /// `workspace`'s own sync ended: one that couldn't turn it on leaves its pages to load and say so.
-  public func waitsForChrome(_ id: String, in workspace: UUID?) -> Bool {
-    guard mapsWorkspaceScopeToChrome, syncedWorkspace != .some(workspace), isActive(id, in: workspace),
-          let info = installed.first(where: { $0.id == id }), !info.needsPermissionApproval else { return false }
-    return turnedOff.contains(id) || !info.isEnabled
-  }
-
-  /// Enables/disables extensions in Chrome to match the current workspace (call on workspace switch and after edits).
-  /// One at a time: each switch and edit starts its own, and two running at once (two quick workspace switches) each
-  /// worked from the list as it was before the other's changes, so the older one could finish last and leave Chrome
-  /// matching the workspace before (a workspace's own extension off there, its content scripts gone).
+  /// Enables/disables extensions in Chrome's shared profile to match Personal (call after changes and installs).
+  /// One at a time: two running at once each worked from the list as it was before the other's changes, so the older one
+  /// could finish last and leave Chrome matching the states before.
   /// An extension Chrome turned off for new permissions stays off until the user accepts them
   /// (`acceptNewPermissions`): only Chrome's own dialog could turn it on otherwise.
-  public func syncChromeEnabledState(for workspace: UUID?) async {
+  public func syncChromeEnabledState() async {
     if chromeSyncHolder != 0 { await withCheckedContinuation { chromeSyncWaiters.append($0) } }
     chromeSyncCount += 1
     let sync = chromeSyncCount
@@ -1208,35 +1332,29 @@ public final class ExtensionsModel {
       try? await Task.sleep(for: timeout)
       guard !Task.isCancelled, let self, chromeSyncHolder == sync else { return }
       Self.log.error("extensions: a Chrome enable sync is still running after \(timeout, privacy: .public); the next runs")
-      let last = chromeSyncWaiters.isEmpty
       releaseChromeSync(sync)
-      if last { chromeMatches(workspace) }  // nothing else would let its pages load
     }
     defer { releaseChromeSync(sync) }
-    let wanted = chromeEnabledIDs(for: workspace)
+    let wanted = chromeEnabledIDs()
+    let listed = controller.isInstalledListCurrent
+    var refused = false
     // An extension Chrome turned off for new permissions is never turned on here (only acceptNewPermissions does).
     let changes = installed.compactMap { info -> (id: String, enabled: Bool)? in
       let shouldEnable = wanted.contains(info.id)
       guard info.isEnabled != shouldEnable, !(info.needsPermissionApproval && !info.isEnabled) else { return nil }
       return (info.id, shouldEnable)
     }
-    if !changes.isEmpty { syncedWorkspace = nil }
     var changedAny = false
     for (index, change) in changes.enumerated() {
-      // Passed over by the watchdog: the rest of this plan is an old workspace's, and the next sync has the list now.
+      // Passed over by the watchdog: the rest of this plan is an older one, and the next sync has the list now.
       // (The call in flight when it fired can still land late; stopping it would need canceling Chrome's calls.)
       guard chromeSyncHolder == sync else { return }
       let isLast = index == changes.count - 1
-      if !change.enabled {
-        turnedOff.insert(change.id)
-        onTurningOff?(change.id)
-      }
       do {
         try await controller.setEnabled(change.id, enabled: change.enabled, refresh: isLast)
         changedAny = true
-        if change.enabled { turnedOff.remove(change.id) }
       } catch {
-        if !change.enabled { turnedOff.remove(change.id) }
+        refused = true
         // If the last call failed after earlier deferred calls succeeded, still refresh once so Chrome's state lands.
         if isLast, changedAny, chromeSyncHolder == sync {
           await controller.refresh()
@@ -1246,13 +1364,8 @@ public final class ExtensionsModel {
     if chromeSyncHolder == sync {
       let updated = Self.withDisplayNames(controller.installed)
       if updated != installed { installed = updated }
-      chromeMatches(workspace)
     }
-  }
-
-  private func chromeMatches(_ workspace: UUID?) {
-    syncedWorkspace = .some(workspace)
-    onChromeSynced?()
+    if listed, !refused { lastChromeSyncWanted = wanted }
   }
 
   /// Ends `sync`'s turn (once: finishing after its watchdog let the next one run does nothing).
@@ -1273,21 +1386,14 @@ public final class ExtensionsModel {
   /// Installed extensions Chrome turned off until the user accepts their new permissions.
   public var needingPermissionApproval: [ExtensionInfo] { installed.filter(\.needsPermissionApproval) }
 
-  /// The user accepted an extension's new permissions: Chrome grants them and turns it on, then its Dew scope applies
-  /// for the current `workspace` (off again there when it isn't active in it). `activate`: it was in the Disabled section
-  /// (a click there turns an extension on in the workspace). `version`: the one whose permissions the user saw (refused
-  /// when it's another by now).
-  public func acceptNewPermissions(_ id: String, version: String? = nil, in workspace: UUID?, activate: Bool) async throws {
+  /// The user accepted an extension's new permissions: Chrome grants them and turns it on, then Personal's state applies
+  /// (off again when it's off in Personal). `activate`: it was in the Off section of `profile` (a click there turns an
+  /// extension on in the profile). `version`: the one whose permissions the user saw (refused when it's
+  /// another by now).
+  public func acceptNewPermissions(_ id: String, version: String? = nil, inProfile profile: UUID, activate: Bool) async throws {
     try await controller.acceptNewPermissions(id, version: version)
     reloadInstalled()
-    if activate, let workspace, !isActive(id, in: workspace) { enableInWorkspace(id, workspace: workspace) }
-    await syncChromeEnabledState(for: workspace)
-  }
-}
-
-public extension ExtensionScope {
-  var workspaceID: UUID? {
-    if case .workspace(let id) = self { return id }
-    return nil
+    if activate, !isOn(id, inProfile: profile) { setOn(id, true, inProfiles: [profile]) }
+    await syncChromeEnabledState()
   }
 }

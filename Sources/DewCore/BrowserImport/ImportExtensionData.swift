@@ -27,13 +27,13 @@ public struct ImportedExtensionData: Sendable, Equatable, Codable {
 }
 
 public extension ImportedExtension {
-  /// `list` with `others` added: one already there (from another source profile) keeps its first copy and takes the
-  /// other's data too, since each source profile's data goes to its own Dew profile.
+  /// `list` with `others` added: one already there (from another source profile) is merged (`merging(_:)`): on in the
+  /// profiles of both, with both's data, since each source profile's data goes to its own Dew profile.
   static func merging(_ list: [ImportedExtension], _ others: [ImportedExtension]) -> [ImportedExtension] {
     var result = list
     for other in others {
       if let index = result.firstIndex(where: { $0.id == other.id }) {
-        result[index].data += other.data
+        result[index] = result[index].merging(other)
       } else {
         result.append(other)
       }

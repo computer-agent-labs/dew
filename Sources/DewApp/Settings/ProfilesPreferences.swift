@@ -24,7 +24,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
   private let profilesCard = ScrollingCard()
   private let workspacesCard = ScrollingCard()
   private let notes: [(icon: String, text: String)] = [
-    ("person.2.circle", "Separate per profile: cookies, sign-ins, site data, favorites, and extension sign-ins."),
+    ("person.2.circle", "Separate per profile: cookies, sign-ins, site data, favorites, and extensions (on, pinned and signed in)."),
     ("square.on.square", "Shared across profiles: history, saved passwords, and installed extensions."),
   ]
   private var noteLabels: [NSTextField] = []

@@ -171,6 +171,14 @@ final class ImportFolderExtensionsTests: XCTestCase {
     XCTAssertEqual(loader.removed, ["other"])
   }
 
+  func testSetProfileRetargetsWhereTheyLand() {
+    let profile = UUID()
+    let offer = ImportFolderExtensions(extensions: [ext("tool"), ext("off", on: false)], loader: FakeLoader())
+    offer.setProfile(profile, for: ["tool", "off"])
+    XCTAssertEqual(offer.items.map(\.ext.profiles), [[profile], [profile]])
+    XCTAssertEqual(offer.items.map(\.ext.onProfiles), [[profile], []], "off there: off here")
+  }
+
   func testATakeOutChromeRefusedKeepsItAdded() async {
     let loader = FakeLoader()
     let offer = offer([ext("tool")], loader)

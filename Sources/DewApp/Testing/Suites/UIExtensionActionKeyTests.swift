@@ -43,12 +43,12 @@ extension UISuites {
           info = try ctx.unwrap(ctx.engine.extensions.installed.first { $0.id == id }, "\(name) loaded (\(id))")
         }
         try await ctx.waitUntil("Dew lists \(name)", timeout: 10) { model.info(info.id) != nil }
-        model.move(info.id, to: .global, from: workspace)
+        model.setOnEverywhere(info.id, true)
         return info
       }
       let popupKey = try await loaded("action-key", "Dew E2E Action Key")
       let clickKey = try await loaded("action-key-click", "Dew E2E Action Key Click")
-      await model.syncChromeEnabledState(for: workspace)
+      await model.syncChromeEnabledState()
       ctx.onCleanup {
         if extensions.popup != nil { extensions.closePopup() }
         Task { @MainActor in
@@ -157,8 +157,8 @@ extension UISuites {
       }
 
       try await ctx.step("off in this workspace, its key does nothing and goes to the page") {
-        model.move(popupKey.id, to: .disabled, from: workspace)
-        await model.syncChromeEnabledState(for: workspace)
+        model.setOnEverywhere(popupKey.id, false)
+        await model.syncChromeEnabledState()
         try focusPage()
         ctx.expectEqual(press("u").0, .passThrough, "⌥⇧U with the extension off")
         ctx.expect(extensions.popup == nil, "no popup")

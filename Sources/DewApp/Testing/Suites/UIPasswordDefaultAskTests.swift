@@ -45,7 +45,7 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
           // own (`adoptDefault`): run after this turns the fixture off, it would turn it straight back on. Let it start,
           // then wait behind it (the syncs run one at a time).
           await Task.yield()
-          await model.syncChromeEnabledState(for: system.currentWorkspaceID)
+          await model.syncChromeEnabledState()
           try await engine.setEnabled(bitwarden, enabled: false)
           try await ctx.waitUntil("the fixture let go of password saving", timeout: 8) { !engine.passwordSavingControllers.contains(bitwarden) }
           try await engine.setEnabled(bitwarden, enabled: true)
@@ -197,7 +197,7 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
         }
         try await ctx.step("it installs from the store under its store name: asked at once, by Dew's short name") {
           app.colorScheme = .light
-          model.expectInstall(nordPass, scope: .global)
+          model.expectInstall(nordPass, target: .everywhere)
           mock.installed.append(ExtensionInfo(id: nordPass, name: "NordPass® Password Manager & Digital Vault", version: "1.0",
                                               description: "", isEnabled: true, iconPNG: MockExtensionsController.icon(hue: 0.55),
                                               hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
@@ -290,7 +290,7 @@ final class UIPasswordDefaultAskSuites: E2ESuiteProvider {
           popup.selectItem(at: index)
           _ = popup.sendAction(popup.action, to: popup.target)
           try await ctx.waitUntil("NordPass the default", timeout: 5) { system.currentPasswordManager == nordPass }
-          ctx.expect(model.scope(of: nordPass, in: system.currentWorkspaceID) == .global, "on everywhere")
+          ctx.expect(model.isOnEverywhere(nordPass), "on everywhere")
           ctx.expect(model.isPinned(nordPass, in: system.currentWorkspaceID), "pinned to the top bar")
           ctx.expect(app.passwords?.isBuiltInDefault == false, "Dew Keychain no longer fills logins")
           await ctx.sleep(0.6)

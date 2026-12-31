@@ -13,16 +13,17 @@ protocol ExtensionsListHoverable: NSView {
 }
 
 /// The right panel's "Extensions" (Extensions/Views/ExtensionsManager.swift's `ExtensionsManager`, ⌥E): the header
-/// (‹ · Extensions ⓘ · +), the info nudge, Passwords and the ad blocker on the grids' first two columns, then the drop
-/// zones "Active everywhere" / "Active in <workspace>" / "Disabled" with draggable tiles about three a row, their pins
-/// and menus. "+" opens a menu: the Chrome Web Store, or Load unpacked…. With nothing installed (once the engine has
+/// (✕ · Extensions ⓘ · +), the profile it shows ("In <profile>", a menu of the others with several), the info nudge,
+/// Passwords and the ad blocker on the grids' first two columns, then the drop zones "On in <profile>" / "Off" with
+/// draggable tiles about three a row, their pins and menus. Extensions are per profile: every workspace on a profile has
+/// the same ones. "+" opens a menu: the Chrome Web Store, or Load unpacked…. With nothing installed (once the engine has
 /// listed), a line and the Web Store take the sections' place. 15 pt in, 10 pt apart; the nudge comes and goes on an
 /// interactive spring.
 @MainActor
 final class ExtensionsManager: NSView, SidePanelBandHeader {
   var band: SidePanelBand? { didSet { if band != oldValue { needsLayout = true } } }
   var bandControls: [NSView] { header.controls }
-  enum DropTarget: Hashable { case global, workspace, disabled }
+  enum DropTarget: Hashable { case on, off }
 
   /// Three tiles a row in the panel's usual width (400 pt), four at most in a wider one.
   static let tileMinWidth: CGFloat = 108
@@ -59,6 +60,7 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
   /// The info card: closed until its header button opens it.
   private var showInfo = false
   private let header: Header
+  private let profileRow: ProfileRow
   private let nudge: InfoNudge
   private let scroll = NSScrollView()
   private let document = ExtensionSuggestionsFlipped()
@@ -91,6 +93,7 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     self.app = app
     self.system = system
     header = Header(app: app)
+    profileRow = ProfileRow(app: app, system: system)
     nudge = InfoNudge(app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -103,7 +106,7 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     // the scroll bars' style changing lays them out again.
     NotificationCenter.default.addObserver(self, selector: #selector(scrollerStyleChanged),
                                            name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
-    for view in [header, nudge, scroll] as [NSView] { addSubview(view) }
+    for view in [header, profileRow, nudge, scroll] as [NSView] { addSubview(view) }
     header.close = { [weak app] in app?.closeSideViewToHome() }
     header.webStore = { [weak system] in system?.openWebStore() }
     header.loadUnpacked = { [weak system] in system?.loadUnpacked() }
@@ -125,11 +128,16 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
 
   override var isFlipped: Bool { true }
 
+  /// `.onDisappear { system.managerProfileID = nil }`: back to the current workspace's profile when the manager closes.
   @objc private func scrollerStyleChanged() { needsLayout = true }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window == nil { hover.clear() }
+    // Closed: the hover goes, and so does a profile picked from the menu (it opens on the page's own again).
+    if window == nil {
+      hover.clear()
+      system.managerProfileID = nil
+    }
   }
 
   /// The section and the tile or row under the pointer, nil for neither.
@@ -236,10 +244,13 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     let nh = nudge.height(width: innerWidth)
     // Taller than the panel (a narrow one with the nudge open): the scroll view gets nothing and the rest, centered,
     // runs over at the top and the bottom alike.
-    let overflow = max(0, hh + Self.bodyTop + (showInfo ? nh : 0) - bounds.height)
+    let ph = profileRow.height
+    let overflow = max(0, hh + ph + Self.bodyTop + (showInfo ? nh : 0) - bounds.height)
     let top = -(overflow / 2).rounded()
     header.frame = CGRect(x: 0, y: top, width: bounds.width, height: hh)
-    var y = top + hh
+    // "In <profile>" right under the header: which profile the sections below are (none with one profile).
+    profileRow.frame = CGRect(x: inset, y: top + hh, width: innerWidth, height: ph)
+    var y = top + hh + ph
     LayerMotion.set(nudge, frame: CGRect(x: inset, y: y + Self.bodyTop, width: innerWidth, height: nh), animation: animation)
     // A plain layout pass leaves a running fade alone; the nudge hides once it has faded out.
     let opacity: CGFloat = showInfo ? 1 : 0
@@ -391,6 +402,69 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     }
   }
 
+  // MARK: Profile
+
+  /// "In <profile>" (`ExtensionsManager.profileRow`): which profile's extensions show, centered, as a header row's list
+  /// button (`HeaderWordButton`, design rule K1). Its ⌄ opens a menu of the profiles, a tick by the one shown (the page in
+  /// front's: back to it, the pick forgotten). With one profile there is nothing to tell apart: no row.
+  final class ProfileRow: NSView {
+    private let app: AppState
+    private weak var system: ExtensionsSystem?
+    private let button = HeaderWordButton("", .list, identifier: "extensions.profile")
+    private var observation: StateObservation?
+
+    init(app: AppState, system: ExtensionsSystem) {
+      self.app = app
+      self.system = system
+      super.init(frame: .zero)
+      addSubview(button)
+      button.action = { [weak self] in self?.openMenu() }
+      observation = StateObservation(value: { [weak system] in
+        system.map { "\($0.profileName($0.shownProfileID))|\($0.profiles.count)" }
+      }, changed: { [weak self] _ in self?.refresh() })
+      refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func refresh() {
+      guard let system else { return }
+      button.title = "In \(system.profileName(system.shownProfileID))"
+      button.opensList = shows
+      isHidden = !shows
+      needsLayout = true
+      superview?.needsLayout = true
+    }
+
+    /// Only with two or more profiles.
+    var shows: Bool { system?.namesProfiles ?? false }
+    var height: CGFloat { shows ? HeaderWordButton.height : 0 }
+
+    override func layout() {
+      super.layout()
+      button.levels = app.palette.levels
+      let width = min(bounds.width, button.intrinsicContentSize.width)
+      button.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: 0, width: width, height: HeaderWordButton.height)
+    }
+
+    private func openMenu() {
+      guard let system, system.namesProfiles else { return }
+      let shown = system.shownProfileID
+      let items: [DewMenuItem] = system.profiles.map { profile in
+        .button(profile.name, checked: profile.id == shown) { [weak system] in
+          guard let system else { return }
+          system.managerProfileID = profile.id == system.currentProfileID ? nil : profile.id
+        }
+      }
+      button.listShown = true
+      Menus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: button.bounds.maxY + 2), in: button)
+      button.listShown = false
+    }
+  }
+
   // MARK: Info nudge
 
   /// "Extensions in Dew": the bulb (title, rounded, bold, the information blue) and the title (title 2, rounded, bold, 15
@@ -427,8 +501,7 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       for (emoji, title, text) in [
         ("🧩", "Download any extension",
          "You can download extensions directly from the Chrome Extension Store, except ad-blockers (because it's already built-in!)."),
-        ("👌", "Workspace-specific",
-         "Choose which workspaces to activate your extensions in. They're installed in every workspace; each profile keeps their sign-in separate."),
+        ("👌", "Per profile", "Each profile has its own extensions, pins and sign-ins. Every workspace on a profile has the same ones."),
         ("📌", "Pinned", "Pin any extension to easily access it from your top bar."),
       ] {
         let head = wrappingLabel("")
@@ -606,9 +679,8 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
 
   // MARK: Sections
 
-  /// The sections (`sections`): Passwords and the ad blocker on the grids' first two columns (`DefaultsRow`), "Active
-  /// everywhere", "Active in <workspace>" (and, for a workspace with its own profile, a line on it), "Disabled" (or, empty,
-  /// a 60 pt drop area). The tiles' columns come from the sections' width (`tileColumns`). Drag a tile to another zone to
+  /// The sections (`sections`): Passwords and the ad blocker on the grids' first two columns (`DefaultsRow`), "On in
+  /// <profile>" and "Off" (or, empty, a 60 pt drop area), for the profile the manager shows (`ProfileRow`). The tiles' columns come from the sections' width (`tileColumns`). Drag a tile to another zone to
   /// move it; ⌘-hovering a section shows its shortcut.
   final class Sections: NSView {
     private let app: AppState
@@ -646,44 +718,41 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     private struct Snapshot: Equatable {
       var passwords: String?
       var blocker: String?
-      var global: [String]
-      var inWorkspace: [String]
-      var disabled: [String]
-      var workspaceID: UUID?
-      var workspaceTitle: String?
-      var workspaceIcon: String?
-      var ownProfile: Bool
+      var on: [String]
+      var off: [String]
+      var profileID: UUID
+      var profileName: String
+      var profiles: [String]
       var pinned: [String]
       var names: [String]
       var unpacked: [String]
       var unpackedToAdd: Int
       /// What the extensions that can control pages are doing (`ExtensionDebuggers.status(of:)`), for their tiles.
       var controlling: [String]
-      /// The workspace zone's tint, taken when it's made.
+      /// The "On" zone's tint, taken when it's made.
       var accent: NSColor
     }
 
     /// The default password manager's and ad blocker's tiles (the ad blocker only when it isn't also the password manager),
-    /// and the rest active everywhere.
-    private func defaults() -> (passwords: ExtensionInfo?, blocker: ExtensionInfo?, global: [ExtensionInfo]) {
+    /// and the rest on in the profile shown, alphabetical.
+    private func defaults() -> (passwords: ExtensionInfo?, blocker: ExtensionInfo?, on: [ExtensionInfo]) {
       let model = system.model
       let pmID = model.settings.defaultPasswordManager
       let blockerID = model.settings.defaultAdBlocker
-      let active = model.globallyActive()
+      let active = model.activeExtensions(inProfile: system.shownProfileID)
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
       return (active.first { $0.id == pmID }, active.first { $0.id == blockerID && $0.id != pmID },
               active.filter { $0.id != pmID && $0.id != blockerID })
     }
 
     private func snapshot() -> Snapshot {
       let model = system.model
-      let workspaceID = system.currentWorkspaceID
-      let workspace = system.workspace(workspaceID)
+      let profileID = system.shownProfileID
       let d = defaults()
-      return Snapshot(passwords: d.passwords?.id, blocker: d.blocker?.id, global: d.global.map(\.id),
-                      inWorkspace: workspaceID.map { model.workspaceOnlyActive(in: $0).map(\.id) } ?? [],
-                      disabled: model.disabled(in: workspaceID).map(\.id), workspaceID: workspaceID, workspaceTitle: workspace?.title,
-                      workspaceIcon: workspace?.icon, ownProfile: workspace?.hasOwnProfile == true,
-                      pinned: model.pinnedExtensions(in: workspaceID).map(\.id),
+      return Snapshot(passwords: d.passwords?.id, blocker: d.blocker?.id, on: d.on.map(\.id),
+                      off: model.offExtensions(inProfile: profileID).map(\.id), profileID: profileID,
+                      profileName: system.profileName(profileID), profiles: system.profiles.map(\.name),
+                      pinned: model.pinnedExtensions(inProfile: profileID).map(\.id),
                       names: model.installed.map {
                         "\($0.id)|\($0.name)|\($0.needsPermissionApproval)|\($0.version)|\($0.optionsURL?.absoluteString ?? "")"
                       },
@@ -700,61 +769,42 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       parts.forEach { $0.removeFromSuperview() }
       parts = []
       let model = system.model
-      let workspaceID = system.currentWorkspaceID
-      let (passwords, blocker, global) = defaults()
-      let inWorkspace = workspaceID.map { model.workspaceOnlyActive(in: $0) } ?? []
-      let disabled = model.disabled(in: workspaceID)
+      let profileID = system.shownProfileID
+      let (passwords, blocker, on) = defaults()
+      let off = model.offExtensions(inProfile: profileID)
+      let name = system.profileName(profileID)
 
       if passwords != nil || blocker != nil {
-        add(DefaultsRow(passwords: passwords.map { defaultSection($0, isPasswords: true, workspaceID: workspaceID) },
-                        blocker: blocker.map { defaultSection($0, isPasswords: false, workspaceID: workspaceID) }))
+        add(DefaultsRow(passwords: passwords.map { defaultSection($0, isPasswords: true, profileID: profileID) },
+                        blocker: blocker.map { defaultSection($0, isPasswords: false, profileID: profileID) }))
       }
 
-      let globalTitle = SectionTitle(app: app, title: "Active everywhere")
-      let globalZone = DropZone(app: app, target: .global, color: app.palette.accent, isEmpty: global.isEmpty, idleText: "Drag an extension here",
-                                dropText: "Use in every workspace", content: grid(global, scope: .global, workspaceID: workspaceID))
-      let globalGroup = SectionGroup([globalTitle, globalZone], spacing: ExtensionsManager.titleGap)
-      globalGroup.hoverKey = "section.global"
-      globalGroup.hover = { [weak self, weak globalTitle] on in
-        self?.hoveredSection = on ? .global : nil
-        globalTitle?.keys = on ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
+      let names = system.namesProfiles
+      let onTitle = SectionTitle(app: app, title: names ? "On in \(name)" : "On")
+      let onZone = DropZone(app: app, target: .on, color: app.palette.accent, isEmpty: on.isEmpty, idleText: "Drag an extension here",
+                            dropText: names ? "Turn on in \(name)" : "Turn on", content: grid(on, isOn: true, profileID: profileID))
+      let onGroup = SectionGroup([onTitle, onZone], spacing: ExtensionsManager.titleGap)
+      onGroup.hoverKey = "section.on"
+      onGroup.hover = { [weak self, weak onTitle] hovering in
+        self?.hoveredSection = hovering ? .on : nil
+        onTitle?.keys = hovering ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
       }
-      add(globalGroup)
+      add(onGroup)
 
-      if let workspaceID {
-        let workspace = system.workspace(workspaceID)
-        let title = SectionTitle(app: app, title: "Active in \(workspace?.title ?? "this workspace")")
-        let zone = DropZone(app: app, target: .workspace, color: app.palette.accent, isEmpty: inWorkspace.isEmpty,
-                            idleText: "Drag an extension here", dropText: "Use only in \(workspace?.title ?? "this workspace")",
-                            content: grid(inWorkspace, scope: .workspace(workspaceID), workspaceID: workspaceID))
-        var views: [NSView] = [title, zone]
-        if workspace?.hasOwnProfile == true {
-          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, size: 11, color: .textSecondary)
-          views.append(InsetView(note, horizontal: 0))
-        }
-        let group = SectionGroup(views, spacing: ExtensionsManager.titleGap)
-        group.hoverKey = "section.workspace"
-        group.hover = { [weak self, weak title] on in
-          self?.hoveredSection = on ? .workspace : nil
-          title?.keys = on ? self?.keycaps(.favoriteExtensionsLauncher) ?? [] : []
-        }
-        add(group)
-      }
-
-      // Empty: a clear 60 pt drop area, which becomes the "Disabled" title and zone while a tile is over it (the same views,
-      // so a drag over it never rebuilds the manager under the dragged tile).
-      let title = SectionTitle(app: app, title: "Disabled")
-      let content = grid(disabled, scope: .disabled, workspaceID: workspaceID)
+      // Empty: a clear 60 pt drop area, which becomes the "Off" title and zone while a tile is over it (the same views, so
+      // a drag over it never rebuilds the manager under the dragged tile).
+      let title = SectionTitle(app: app, title: "Off")
+      let content = grid(off, isOn: false, profileID: profileID)
       content.desaturated = true
-      let zone = DropZone(app: app, target: .disabled, color: .textSecondary, isEmpty: disabled.isEmpty, idleText: "",
-                          dropText: "Disable", tintWhenIdle: false, content: content)
-      zone.bareWhenIdle = disabled.isEmpty
-      disabledTitle = disabled.isEmpty ? title : nil
-      title.isHidden = disabled.isEmpty && dragOver != .disabled
+      let zone = DropZone(app: app, target: .off, color: .textSecondary, isEmpty: off.isEmpty, idleText: "",
+                          dropText: "Turn off", tintWhenIdle: false, content: content)
+      zone.bareWhenIdle = off.isEmpty
+      offTitle = off.isEmpty ? title : nil
+      title.isHidden = off.isEmpty && dragOver != .off
       let group = SectionGroup([title, zone], spacing: ExtensionsManager.titleGap)
-      group.hoverKey = "section.disabled"
-      // No keys on Disabled's title: no command acts on it (⌥E there was the panel's own).
-      group.hover = { [weak self] on in self?.hoveredSection = on ? .disabled : nil }
+      group.hoverKey = "section.off"
+      // No keys on Off's title: no command acts on it.
+      group.hover = { [weak self] hovering in self?.hoveredSection = hovering ? .off : nil }
       add(group)
       // "From folders on your Mac · n", once an import found any (`unpackedRow`).
       if !system.unpackedRecord.entries.isEmpty { add(SectionGroup([UnpackedRow(app: app, system: system)], spacing: 0)) }
@@ -805,9 +855,9 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     }
 
     /// Passwords or the ad blocker: its title and its tile (`defaultSection`).
-    private func defaultSection(_ info: ExtensionInfo, isPasswords: Bool, workspaceID: UUID?) -> DefaultSection {
+    private func defaultSection(_ info: ExtensionInfo, isPasswords: Bool, profileID: UUID) -> DefaultSection {
       let title = SectionTitle(app: app, title: isPasswords ? "Passwords" : "Ad blocker")
-      let tile = ExtensionManagerTile(app: app, system: system, info: info, scope: .global, workspaceID: workspaceID, draggable: false)
+      let tile = ExtensionManagerTile(app: app, system: system, info: info, isOn: true, profileID: profileID, draggable: false)
       let view = DefaultSection(title: title, tile: tile)
       view.hoverKey = "default.\(info.id)"
       view.hover = { [weak self, weak title] on in
@@ -820,16 +870,16 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       return view
     }
 
-    private func grid(_ items: [ExtensionInfo], scope: ExtensionScope, workspaceID: UUID?) -> TileGrid {
+    private func grid(_ items: [ExtensionInfo], isOn: Bool, profileID: UUID) -> TileGrid {
       let grid = TileGrid(items.map { info in
-        ExtensionManagerTile(app: app, system: system, info: info, scope: scope, workspaceID: workspaceID, draggable: true)
+        ExtensionManagerTile(app: app, system: system, info: info, isOn: isOn, profileID: profileID, draggable: true)
       })
       for tile in grid.tiles { tile.dragBegan = { [weak self] in self?.dragging = true; self?.refreshZones() } }
       return grid
     }
 
-    /// The empty Disabled area's title, shown while a tile is over it.
-    private weak var disabledTitle: SectionTitle?
+    /// The empty Off area's title, shown while a tile is over it.
+    private weak var offTitle: SectionTitle?
 
     private func setOver(_ target: DropTarget?) {
       dragOver = target
@@ -837,7 +887,7 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     }
 
     private func refreshZones() {
-      disabledTitle?.isHidden = dragOver != .disabled
+      offTitle?.isHidden = dragOver != .off
       for case let group as SectionGroup in parts {
         for case let zone as DropZone in group.items {
           zone.over = dragOver == zone.target
@@ -848,25 +898,15 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       sizeChanged?()
     }
 
-    /// `dropDelegate(_:)`'s move.
+    /// `dropDelegate(_:)`: on or off in the profile shown.
     private func drop(_ id: String, on target: DropTarget) {
       dragOver = nil
       dragging = false
-      let model = system.model
-      guard let workspace = system.currentWorkspaceID else {
-        if target == .global { model.move(id, to: .global, from: nil) }
-        rebuild()
-        return
-      }
+      let profile = system.shownProfileID
       switch target {
-      case .global: model.move(id, to: .global, from: workspace)
-      case .workspace: model.move(id, to: .workspace(workspace), from: workspace)
-      case .disabled:
-        system.disable(id)
-        rebuild()
-        return
+      case .on: system.model.setOn(id, true, inProfiles: [profile])
+      case .off: system.disable(id, inProfile: profile)
       }
-      Task { await model.syncChromeEnabledState(for: workspace) }
       rebuild()
     }
 
@@ -1513,9 +1553,9 @@ enum RoundedFonts {
 /// (11 medium, orange), or for one that can control pages (`ExtensionDebuggers.canDebug`) while it controls one or is
 /// stopped, "Controls a page" / "Controls 2 pages" / "Stopped" (11 medium, the panel's quiet gray), 8 and 6 pt apart,
 /// centered with 12 pt round them; Background 2 see-through, 3 and the page rows' emboss while hovered (r10). A click opens its popup
-/// (a disabled tile is turned on in this workspace; one needing approval opens Dew's prompt); the pin in the tile's top
+/// (an off tile is turned on in the profile it shows; one needing approval opens Dew's prompt); the pin in the tile's top
 /// right corner (12 pt semibold in a 22 pt square, 4 pt in; an unpinned one only while the tile is hovered) pins it to
-/// the title row; a right click: its menu. Drag it to another zone.
+/// the title row in that profile; a right click: its menu. Drag it to another zone.
 @MainActor
 final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHoverable {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -1523,8 +1563,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   private let app: AppState
   private let system: ExtensionsSystem
   private let info: ExtensionInfo
-  private let scope: ExtensionScope
-  private let workspaceID: UUID?
+  private let isOn: Bool
+  private let profileID: UUID
   private let draggable: Bool
   var dragBegan: (() -> Void)?
   private let icon: ExtensionIcon
@@ -1576,12 +1616,12 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     var levels: ThemeLevels = .fixed
   }
 
-  init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo, scope: ExtensionScope, workspaceID: UUID?, draggable: Bool) {
+  init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo, isOn: Bool, profileID: UUID, draggable: Bool) {
     self.app = app
     self.system = system
     self.info = info
-    self.scope = scope
-    self.workspaceID = workspaceID
+    self.isOn = isOn
+    self.profileID = profileID
     self.draggable = draggable
     icon = ExtensionIcon(system: system, id: info.id, size: 30)
     name = wrappingLabel(info.name, size: 12, weight: .medium, alignment: .center, lines: 2)
@@ -1602,10 +1642,10 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
       addSubview(controlling)
       ViewAnchors.tag(controlling, "extension.tile.controlling.\(info.id)")
     }
-    if scope != .disabled {
+    if isOn {
       pin.action = { [weak self] in
         guard let self else { return }
-        self.system.model.setPinned(info.id, in: workspaceID, pinned: !self.isPinned)
+        self.system.model.setPinned(info.id, inProfile: profileID, pinned: !self.isPinned)
       }
       // A 22 pt squircle plate while the pin itself is hovered (r6, the row actions'), Background 4 held.
       pin.style = .standard(hovered: app.palette.levels.background3Glass, pressed: app.palette.levels.background4Glass)
@@ -1626,7 +1666,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   }
 
   private func readLook() -> Look {
-    Look(pinned: system.model.isPinned(info.id, in: workspaceID), background: app.palette.background, accent: app.palette.accent, levels: app.palette.levels)
+    Look(pinned: system.model.isPinned(info.id, inProfile: profileID), background: app.palette.background, accent: app.palette.accent, levels: app.palette.levels)
   }
 
   @available(*, unavailable)
@@ -1634,7 +1674,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
 
   override var isFlipped: Bool { true }
 
-  private var isPinned: Bool { system.model.isPinned(info.id, in: workspaceID) }
+  private var isPinned: Bool { system.model.isPinned(info.id, inProfile: profileID) }
 
   /// The status line of an extension that can control pages: nil for one that can't, or that neither controls a page
   /// nor is stopped.
@@ -1827,10 +1867,9 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   private func click() {
     let model = system.model
     if info.needsPermissionApproval {
-      system.reviewNewPermissions(info.id, activate: scope == .disabled)
-    } else if scope == .disabled, let workspaceID {
-      model.enableInWorkspace(info.id, workspace: workspaceID)
-      Task { await model.syncChromeEnabledState(for: workspaceID) }
+      system.reviewNewPermissions(info.id, activate: !isOn)
+    } else if !isOn {
+      model.setOn(info.id, true, inProfiles: [profileID])
     } else {
       system.togglePopup(info.id)
     }
@@ -1843,41 +1882,40 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     needsLayout = true
   }
 
-  /// `ExtensionTileMenu`.
+  /// `ExtensionTileMenu`: with several profiles, a Profiles submenu turns it on or off in each.
   // Pointer action: extension-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     let model = system.model
     let system = system
     let info = info
-    let workspaceID = workspaceID
-    let enabled = scope != .disabled
-    let global = scope == .global
+    let profileID = profileID
+    let isOn = isOn
+    let profiles = system.profiles
     var items: [DewMenuItem] = []
     if info.needsPermissionApproval {
-      items.append(.button("Allow new permissions") { [scope] in system.reviewNewPermissions(info.id, activate: scope == .disabled) })
+      items.append(.button("Allow new permissions") { system.reviewNewPermissions(info.id, activate: !isOn) })
       items.append(.divider)
     }
-    if enabled {
+    if isOn {
       items.append(.button("Options", enabled: info.optionsURL != nil) { system.openOptions(info.id) })
     }
     let details = system.offersDetails(info.id)
     if details { items.append(.button("Details") { system.openDetails(info.id) }) }
-    if enabled || details { items.append(.divider) }
-    if enabled {
-      let pinned = model.isPinned(info.id, in: workspaceID)
-      items.append(.button("Pin to top bar", checked: pinned) { model.setPinned(info.id, in: workspaceID, pinned: !pinned) })
+    if isOn || details { items.append(.divider) }
+    if isOn {
+      let pinned = model.isPinned(info.id, inProfile: profileID)
+      items.append(.button("Pin to top bar", checked: pinned) { model.setPinned(info.id, inProfile: profileID, pinned: !pinned) })
     }
-    if !global || !enabled {
-      items.append(.button("Activate in all workspaces") {
-        model.move(info.id, to: .global, from: workspaceID)
-        Task { await model.syncChromeEnabledState(for: workspaceID) }
-      })
-    }
-    if global || !enabled, let workspaceID {
-      items.append(.button(system.workspaceLabel(workspaceID).map { "Activate only in \($0)" } ?? "Activate only in this workspace") {
-        model.move(info.id, to: .workspace(workspaceID), from: workspaceID)
-        Task { await model.syncChromeEnabledState(for: workspaceID) }
-      })
+    if profiles.count > 1 {
+      var each: [DewMenuItem] = profiles.map { profile in
+        let on = model.isOn(info.id, inProfile: profile.id)
+        return .button(profile.name, checked: on) {
+          if on { system.disable(info.id, inProfile: profile.id) } else { model.setOn(info.id, true, inProfiles: [profile.id]) }
+        }
+      }
+      each.append(.divider)
+      each.append(.button("Turn on in all profiles") { model.setOn(info.id, true, inProfiles: profiles.map(\.id)) })
+      items.append(.menu("Profiles", each))
     }
     // An extension the person loaded from a folder, not a password manager: agents may debug it while this is on
     // (`AgentDebugExtensions`). The person's alone: a click from `dew` is refused.
@@ -1910,8 +1948,12 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
       })
     }
     items.append(.divider)
-    if enabled { items.append(.button("Disable") { system.disable(info.id) }) }
-    items.append(.button("Uninstall") { system.uninstall(info.id) })
+    if isOn {
+      items.append(.button("Turn off") { system.disable(info.id, inProfile: profileID) })
+    } else {
+      items.append(.button("Turn on") { model.setOn(info.id, true, inProfiles: [profileID]) })
+    }
+    items.append(.button("Uninstall from Dew") { system.uninstall(info.id) })
     items.append(.divider)
     items.append(.button("Check for updates") {
       Task {

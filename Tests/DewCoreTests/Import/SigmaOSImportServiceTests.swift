@@ -242,13 +242,15 @@ final class SigmaOSImportServiceTests: XCTestCase {
   /// A SigmaOS store (`SigmaOSStoreFixture`) with extension places on its UserData (`everywhere`) and workspaces: Work,
   /// Plain (none of its own) and an incognito Shared with me with a page (imported under a new id), read as the import
   /// reads it.
-  private func storeWithExtensionPlaces(everywhere: Places, work: Places, shared: Places = ([], [])) throws -> SigmaOSSnapshot {
+  /// SigmaOS's Work has cookies of its own (`workOwnCookies`): a profile of its own here.
+  private func storeWithExtensionPlaces(everywhere: Places, work: Places, shared: Places = ([], []),
+                                        workOwnCookies: Bool = true) throws -> SigmaOSSnapshot {
     let fixture = try SigmaOSStoreFixture()
     try fixture.addUser(pk: 1, userID: UUID(), currentWorkspace: 10, extra: [
       "ZACTIVEEXTENSIONSDATA": .json(everywhere.on), "ZPINNEDEXTENSIONSDATA": .json(everywhere.pinned),
     ])
     try fixture.addWorkspace(pk: 10, id: sigmaOSTestUUID(10), title: "Work", user: 1, order: 1, extra: [
-      "ZACTIVEEXTENSIONSDATA": .json(work.on), "ZPINNEDEXTENSIONSDATA": .json(work.pinned),
+      "ZACTIVEEXTENSIONSDATA": .json(work.on), "ZPINNEDEXTENSIONSDATA": .json(work.pinned), "ZSEPARATECOOKIES": workOwnCookies ? 1 : 0,
     ])
     try fixture.addWorkspace(pk: 11, id: sigmaOSTestUUID(11), title: "Plain", user: 1, order: 2)
     try fixture.addWorkspace(pk: 12, id: SigmaOSWorkspace.sharedWithMeID, title: "Shared with me", user: 1, order: 3, extra: [
@@ -258,81 +260,79 @@ final class SigmaOSImportServiceTests: XCTestCase {
     return try SigmaOSStoreReader(storeURL: fixture.storeURL).read()
   }
 
-  /// SigmaOS's pins show on the workspaces the import made, under the ids they have here (the incognito Shared with me's
-  /// new one too). One SigmaOS had on and pinned everywhere, on everywhere here, is pinned everywhere; one off here comes
-  /// on only in the imported workspace SigmaOS had it on in; one not installed here goes nowhere.
-  func testSigmaOSExtensionPinsShowOnTheImportedWorkspaces() async throws {
-    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence())
-    model.move(ubol, to: .disabled, from: nil)
+  /// SigmaOS's places land in the profiles of the workspaces the import made (extensions are per profile): Work, with
+  /// cookies of its own, gets a profile of its own with SigmaOS's set only, pinned where SigmaOS showed them; Plain and
+  /// the incognito Shared with me are on Personal, which takes theirs over what it had; one not installed here goes
+  /// nowhere.
+  func testSigmaOSExtensionPlacesLandInTheImportedWorkspacesProfiles() async throws {
     let library = BrowserLibrary()
+    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence(), host: library)
+    model.setOnEverywhere(ubol, false)
     let source = try storeWithExtensionPlaces(everywhere: ([onePassword], [onePassword]), work: ([grammar], [grammar]),
                                               shared: ([ubol, notInstalled], [ubol, notInstalled]))
     let summary = try await SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
     XCTAssertTrue(model.takeSigmaOSPlaces(summary.extensions))
 
-    let work = sigmaOSTestUUID(10), plain = sigmaOSTestUUID(11), elsewhere = UUID()
+    let work = sigmaOSTestUUID(10), plain = sigmaOSTestUUID(11)
+    let workProfile = try XCTUnwrap(library.workspace(withID: work)?.profileID, "Work: a profile of its own")
+    XCTAssertTrue(library.profiles.contains { $0.id == workProfile })
     let shared = try XCTUnwrap(library.workspaces.first(where: \.isPrivate)).id
     XCTAssertNotEqual(shared, SigmaOSWorkspace.sharedWithMeID)
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [onePassword, grammar])
+    XCTAssertFalse(model.isActive(ubol, in: work), "Work's new profile: SigmaOS's set only")
     XCTAssertEqual(model.pinnedExtensions(in: shared).map(\.id), [onePassword, ubol])
-    XCTAssertEqual(model.pinnedExtensions(in: plain).map(\.id), [onePassword])
-    XCTAssertEqual(model.pinnedExtensions(in: elsewhere).map(\.id), [onePassword])
-    XCTAssertEqual(model.settings.workspacePinnedIDs, [work.uuidString: [grammar], shared.uuidString: [ubol]])
-    XCTAssertEqual(model.settings.workspaceActiveIDs, [work.uuidString: [grammar], shared.uuidString: [ubol]], "nothing for Grammarly")
-    XCTAssertFalse(model.isActive(ubol, in: elsewhere), "off here stays off outside the imported workspace")
+    XCTAssertEqual(model.pinnedExtensions(in: plain).map(\.id), [onePassword, ubol], "Plain is on Personal, as Shared with me")
+    XCTAssertNil(model.info(notInstalled))
     XCTAssertFalse(model.takeSigmaOSPlaces(summary.extensions), "taken again: nothing changes")
   }
 
-  /// The pins already here stay, in their order, and SigmaOS's come after them; nothing is unpinned or moved. One on only
-  /// in a workspace here that SigmaOS had on everywhere stays so there and comes on in every imported workspace; one on
-  /// everywhere here that SigmaOS pinned in a workspace is pinned everywhere, as Dew's Pin does.
+  /// The pins already here stay, in their order, and SigmaOS's come after them; nothing is unpinned or turned off. Work's
+  /// profile, made by the import, has SigmaOS's set and pins alone.
   func testSigmaOSExtensionPinsAddToThePinsAlreadyHere() async throws {
-    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence())
+    let library = BrowserLibrary()
+    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence(), host: library)
     let home = UUID()
     model.setPinned(ubol, in: home, pinned: true)
-    model.move(grammar, to: .workspace(home), from: home)
     model.setPinned(grammar, in: home, pinned: true)
-    let library = BrowserLibrary()
-    let source = try storeWithExtensionPlaces(everywhere: ([grammar], []), work: ([onePassword, ubol], [onePassword]))
+    let source = try storeWithExtensionPlaces(everywhere: ([grammar], [grammar]), work: ([onePassword, ubol], [onePassword]))
     let summary = try await SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
     XCTAssertTrue(model.takeSigmaOSPlaces(summary.extensions))
 
     let work = sigmaOSTestUUID(10), plain = sigmaOSTestUUID(11)
-    XCTAssertEqual(model.pinnedExtensions(in: home).map(\.id), [ubol, grammar, onePassword])
-    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword], "uBlock Origin Lite stays pinned")
-    XCTAssertEqual([model.scope(of: grammar, in: home), model.scope(of: grammar, in: work), model.scope(of: grammar, in: plain)],
-                   [.workspace(home), .workspace(work), .workspace(plain)])
-    XCTAssertFalse(model.isActive(grammar, in: UUID()), "not turned on everywhere")
-    XCTAssertTrue(model.isPinned(grammar, in: home))
-    XCTAssertFalse(model.isPinned(grammar, in: work))
+    XCTAssertEqual(model.pinnedExtensions(in: home).map(\.id), [ubol, grammar], "Personal's pins stay, in their order")
+    XCTAssertEqual(model.pinnedExtensions(in: plain).map(\.id), [ubol, grammar])
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [grammar, onePassword], "SigmaOS's, in its order")
+    XCTAssertTrue(model.isActive(ubol, in: work))
+    XCTAssertFalse(model.isPinned(ubol, in: work))
   }
 
   /// The import's own installs (Extensions ticked): an extension not here yet takes its places as it comes in, landing
-  /// where SigmaOS had it (on in Work only, not everywhere as an import's installs land; on everywhere and pinned
+  /// where SigmaOS had it (on in Work's profile only, not in every profile as an import's installs land; on and pinned
   /// everywhere); one whose install didn't happen comes in later as an ordinary install, without them.
   func testSigmaOSPlacesOfExtensionsTheImportInstallsWaitForEachInstall() async throws {
     let controller = MockExtensionsController()
-    let model = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence())
-    let darkReader = "eimadpbcbfnmbkopoojfekhnkhdbieeh", declined = "bgnkhhnnamicmpeenaelnjfhikgbkllg"
     let library = BrowserLibrary()
+    let model = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(), host: library)
+    let darkReader = "eimadpbcbfnmbkopoojfekhnkhdbieeh", declined = "bgnkhhnnamicmpeenaelnjfhikgbkllg"
     let source = try storeWithExtensionPlaces(everywhere: ([darkReader], [darkReader]), work: ([notInstalled, declined], [notInstalled]))
     let summary = try await SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
     model.takeSigmaOSPlaces(summary.extensions, awaiting: [notInstalled, darkReader, declined])
     let work = sigmaOSTestUUID(10), plain = sigmaOSTestUUID(11), elsewhere = UUID()
-    XCTAssertTrue(model.settings.workspaceActiveIDs.isEmpty && model.settings.globalPinnedIDs.isEmpty, "nothing before they're in")
+    XCTAssertTrue(model.pinnedExtensions(in: work).isEmpty && model.pinnedExtensions(in: plain).isEmpty, "nothing before they're in")
 
     // As the import's installs land (`ExtensionsSystem.expectImportedInstall`: on everywhere, quietly), one at a time.
     func install(_ id: String) {
-      model.expectInstall(id, scope: .global, announce: false)
+      model.expectInstall(id, target: .everywhere, announce: false)
       controller.installed.append(ExtensionInfo(id: id, name: id, version: "1", description: "", isEnabled: true, iconPNG: nil,
                                                 hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
       model.reloadInstalled()
     }
     install(notInstalled)
-    XCTAssertEqual([model.scope(of: notInstalled, in: work), model.scope(of: notInstalled, in: elsewhere)], [.workspace(work), .disabled])
+    XCTAssertTrue(model.isActive(notInstalled, in: work))
+    XCTAssertFalse(model.isActive(notInstalled, in: elsewhere), "off in Personal")
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [notInstalled])
     install(darkReader)
-    XCTAssertEqual(model.scope(of: darkReader, in: elsewhere), .global)
+    XCTAssertTrue(model.isOnEverywhere(darkReader))
     XCTAssertEqual(model.pinnedExtensions(in: plain).map(\.id), [darkReader])
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [notInstalled, darkReader])
     XCTAssertEqual(model.sigmaOSArrivals, 2)
@@ -342,7 +342,7 @@ final class SigmaOSImportServiceTests: XCTestCase {
     let unplaced = "mlomiejdfkolichcflejclcbmpeaniij"
     model.takeSigmaOSPlaces(SigmaOSExtensionPlaces(globalPinned: [unplaced]), awaiting: [unplaced])
     install(unplaced)
-    XCTAssertEqual(model.scope(of: unplaced, in: elsewhere), .global)
+    XCTAssertTrue(model.isOnEverywhere(unplaced))
     XCTAssertEqual(model.sigmaOSArrivals, 3)
 
     // Declined (its prompt answered no): installed later by hand, an ordinary install, on everywhere, no SigmaOS place.
@@ -350,17 +350,17 @@ final class SigmaOSImportServiceTests: XCTestCase {
     controller.installed.append(ExtensionInfo(id: declined, name: "AdGuard", version: "1", description: "", isEnabled: true, iconPNG: nil,
                                               hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: declined, in: work), .global)
+    XCTAssertTrue(model.isOnEverywhere(declined))
     XCTAssertEqual(model.sigmaOSArrivals, 3)
   }
 
   /// Imported again (an earlier import, from before its places were kept): the workspaces it made then are found by
   /// their SigmaOS ids and take their places with the Extensions tick; without it only the workspaces made now do. The
-  /// incognito Shared with me comes in again under a new id (it can't be found), with its places there.
+  /// incognito Shared with me comes in again under a new id (it can't be found), with its places in its profile.
   func testSigmaOSPlacesReachTheWorkspacesAnEarlierImportMade() async throws {
-    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence())
-    model.move(ubol, to: .disabled, from: nil)
     let library = BrowserLibrary()
+    let model = ExtensionsModel(controller: MockExtensionsController(), persistence: InMemoryExtensionSettingsPersistence(), host: library)
+    model.setOnEverywhere(ubol, false)
     let source = try storeWithExtensionPlaces(everywhere: ([], []), work: ([grammar], [grammar]), shared: ([ubol], [ubol]))
     let service = SigmaOSImportService(library: library, database: try AppDatabase.inMemory())
     let first = try await service.apply(source)
@@ -373,10 +373,12 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertNotEqual(shared.id, firstShared, "the incognito Shared with me: a new workspace again")
     XCTAssertFalse(again.extensions.madeNow.workspaces.contains { $0.id == work }, "without the Extensions tick: not Work")
 
+    // Work, found again, has its profile from the first import; Shared with me is on Personal (extensions are per
+    // profile), as the first import's was.
     model.takeSigmaOSPlaces(again.extensions)
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [grammar])
+    XCTAssertFalse(model.isActive(ubol, in: work), "Work's profile: SigmaOS's set only")
     XCTAssertEqual(model.pinnedExtensions(in: shared.id).map(\.id), [ubol])
-    XCTAssertFalse(model.isActive(ubol, in: firstShared), "the first import's incognito one isn't found")
     // Extensions alone (no workspaces brought): the earlier import's workspaces all the same.
     XCTAssertEqual(SigmaOSImportService.extensionPlaces(source, in: library).workspaces.map(\.id).contains(work), true)
   }

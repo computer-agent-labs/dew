@@ -22,6 +22,7 @@ struct CommandTrackState {
   private let tabIDs: Set<String>
   private let commandSettings: CommandSettings
   private let extensionSettings: ExtensionSettings?
+  private let extensionStates: ExtensionProfileStates?
   private let showLeftPanel: Bool
   private let rightPanelShowing: Bool
   private let sideViewType: SideViewType
@@ -39,14 +40,22 @@ struct CommandTrackState {
     return CommandTrackState(
       app: app, system: system, workspaceID: d.e2eCurrentWorkspaceID(), workspaceIDs: Set(workspaces.map(\.id)),
       tabIDs: Set(workspaces.flatMap { $0.tabs.map(\.id) }), commandSettings: system.env.settings.settings,
-      extensionSettings: system.extensions?.model.settings, showLeftPanel: app.layout.showLeftPanel,
+      extensionSettings: system.extensions?.model.settings, extensionStates: system.extensions?.model.profileStates, showLeftPanel: app.layout.showLeftPanel,
       rightPanelShowing: app.rightPanel.showing, sideViewType: app.rightPanel.sideViewType, syntheticHistory: system.env.syntheticHistory,
       credentials: Set((try? system.passwords?.controller.store.credentials()) ?? []), toastIDs: Set(app.toasts.toasts.map(\.id)),
       database: database.map { (maxItemID: $0.0, maxVisitID: $0.1) })
   }
 
-  /// `snapshot`'s scopes / pins / defaults for the extensions it knew; extensions that appeared since (e.g. the probe,
-  /// loaded asynchronously at launch) keep their current lists.
+  /// `snapshot`'s per-profile states for the extensions it knew; extensions that appeared since (e.g. the probe, loaded
+  /// asynchronously at launch) keep their current states.
+  static func restoring(_ snapshot: ExtensionProfileStates, known: [String], onto current: ExtensionProfileStates) -> ExtensionProfileStates {
+    var result = snapshot
+    for (id, states) in current.byExtension where snapshot.byExtension[id] == nil && !known.contains(id) { result.byExtension[id] = states }
+    return result
+  }
+
+  /// `snapshot`'s defaults and (earlier builds') lists for the extensions it knew; extensions that appeared since keep
+  /// their current lists.
   static func restoring(_ snapshot: ExtensionSettings, onto current: ExtensionSettings) -> ExtensionSettings {
     let known = Set(snapshot.knownIDs)
     func merge(_ now: [String], _ then: [String]) -> [String] { then + now.filter { !known.contains($0) && !then.contains($0) } }
@@ -111,29 +120,30 @@ struct CommandTrackState {
     for id in newWorkspaces { await d.e2eDeleteWorkspace(id: id) }
     if !newWorkspaces.isEmpty { restored.append("\(newWorkspaces.count) workspace(s)") }
 
-    // Extensions: activation / pins, then Chrome's enable state for the current workspace.
+    // Extensions: states / pins per profile and defaults, then Chrome's enable state (Personal's).
     var extensionsRestored = true
     if let extensions = system.extensions, let extensionSettings {
       let model = extensions.model
       let target = Self.restoring(extensionSettings, onto: model.settings)
-      if model.settings != target {
-        model.replaceSettings(target)
+      let targetStates = extensionStates.map { Self.restoring($0, known: extensionSettings.knownIDs, onto: model.profileStates) }
+      if model.settings != target || (targetStates != nil && model.profileStates != targetStates) {
+        model.replaceSettings(target, states: targetStates)
         restored.append("extension settings")
       }
-      extensionsRestored = model.settings == target
-      await model.syncChromeEnabledState(for: extensions.currentWorkspaceID)
+      extensionsRestored = targetStates == nil || model.profileStates == targetStates
+      await model.syncChromeEnabledState()
       // What Chrome should have enabled is asked again on every look, and Chrome synced to it when it changes: a refresh
       // that brings a change Dew hadn't heard of reloads the model (onChange), and an extension it meets there for the
       // first time can become active (one installed outside Dew is active everywhere). Right after launch, before the
       // engine's first listing (1.5 s in), that is the probe `run-e2e.sh` loads: compared with the list from before the
       // refresh, a test that ended that early failed its cleanup on every bare launch.
-      var wanted = model.chromeEnabledIDs(for: extensions.currentWorkspaceID)
+      var wanted = model.chromeEnabledIDs()
       let synced = await ctx.poll(timeout: 10, interval: 0.1) {
         await extensions.controller.refresh()
-        let now = model.chromeEnabledIDs(for: extensions.currentWorkspaceID)
+        let now = model.chromeEnabledIDs()
         if now != wanted {
           wanted = now
-          await model.syncChromeEnabledState(for: extensions.currentWorkspaceID)
+          await model.syncChromeEnabledState()
         }
         return extensions.controller.installed.allSatisfy { $0.isEnabled == wanted.contains($0.id) }
       }
@@ -148,7 +158,7 @@ struct CommandTrackState {
       }
       extensionsRestored = extensionsRestored && actual == expected
       model.reloadInstalled()
-      ctx.expect(synced, "cleanup: Chrome's extension enable state matches the restored scopes",
+      ctx.expect(synced, "cleanup: Chrome's extension enable state matches the restored states",
                  extensions.controller.installed.map { "\($0.name)=\($0.isEnabled)" }.joined(separator: ", ")
                    + "; wanted: \(wanted.sorted().joined(separator: ", "))")
     }

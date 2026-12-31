@@ -19,6 +19,9 @@ final class UnpackedExtensionsPage: NSView {
   private let document = UnpackedFlipped()
   private let title = UnpackedText.wrapping("From folders on your Mac", size: 26, weight: .bold)
   private let intro = UnpackedText.wrapping("", size: 14, color: .textSecondary)
+  /// "Adds to <profile>" under the intro, 10 pt below it, when every row lands in the same profiles (none with one
+  /// profile).
+  private let profile: UnpackedProfileMenu
   private let empty = UnpackedText.wrapping(
     "No extensions from folders on this Mac. When you import from another browser, the ones you loaded there with developer mode show up here.",
     size: 13.5, color: .textSecondary)
@@ -73,6 +76,7 @@ final class UnpackedExtensionsPage: NSView {
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
     self.system = system
+    profile = UnpackedProfileMenu(app: app, system: system)
     super.init(frame: .zero)
     card.app = app
     wantsLayer = true
@@ -84,14 +88,16 @@ final class UnpackedExtensionsPage: NSView {
     scroll.documentView = document
     addSubview(scroll)
     _ = hover
-    for view in [title, intro, empty, card, note1, note2] as [NSView] { document.addSubview(view) }
+    for view in [title, intro, profile, empty, card, note1, note2] as [NSView] { document.addSubview(view) }
     ViewAnchors.tag(scroll, "unpacked.page")
+    ViewAnchors.tag(profile, "unpacked.profile")
     ViewAnchors.tag(card, "unpacked.list")
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
       let offer = self.system.unpackedOfferForPage()
       _ = offer.items
       _ = self.system.unpackedRecord.entries
+      _ = self.system.profiles
       _ = self.app.palette.accent
       _ = self.app.palette.levels
     }, changed: { [weak self] motion in self?.refresh(motion) })
@@ -142,9 +148,15 @@ final class UnpackedExtensionsPage: NSView {
       rows = next
       builtIDs = ids
     }
+    // With Personal alone, no chip and no row's target: everything lands there.
+    let names = system.namesProfiles
+    let shared = UnpackedProfileMenu.sharedTarget(offer)
+    profile.isHidden = items.isEmpty || shared == nil || !names
+    if let shared, names { profile.update(target: shared, ids: Set(ids), prefix: "Adds to") }
     for (k, item) in items.enumerated() {
       let browser = system.unpackedRecord.entries.first { $0.id == item.id }?.browser
-      rows[k].update(item: item, offer: offer, browser: browser, open: expanded.contains(item.id), last: k == items.count - 1)
+      rows[k].update(item: item, offer: offer, browser: browser, open: expanded.contains(item.id), last: k == items.count - 1,
+                     profile: shared == nil && names ? item.ext.profiles : nil)
     }
     let none = items.isEmpty
     empty.isHidden = !none
@@ -183,7 +195,13 @@ final class UnpackedExtensionsPage: NSView {
     y += th + 10
     let ih = UnpackedText.height(intro, width: width)
     UnpackedText.place(intro, x: x, y: y, width: width, height: ih)
-    y += ih + 18
+    y += ih
+    if !profile.isHidden {
+      let ps = profile.size
+      profile.frame = CGRect(x: x, y: y + 10, width: ps.width, height: ps.height)
+      y += 10 + ps.height
+    }
+    y += 18
     if !empty.isHidden {
       let eh = UnpackedText.height(empty, width: width)
       UnpackedText.place(empty, x: x, y: y, width: width, height: eh)
@@ -273,6 +291,8 @@ final class UnpackedRow: NSView {
   private let icon = StillLayer()
   private let name = UnpackedText.line("", size: 14.5, weight: .semibold)
   private let off = UnpackedText.line("", size: 12, color: .textTertiary)
+  /// "to <profile>" after the name, when the rows land in different profiles.
+  private let profile: UnpackedProfileMenu
   private let summary = UnpackedText.line("", size: 12.5, color: .textSecondary)
   private let failed = UnpackedText.wrapping("", size: 12.5, color: .warningInk)
   private let chevron: UnpackedChevron
@@ -293,13 +313,15 @@ final class UnpackedRow: NSView {
     self.app = app
     chevron = UnpackedChevron { toggle(id) }
     add = UnpackedAddButton(app: app)
+    profile = UnpackedProfileMenu(app: app, system: app.extensions)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.addSublayer(icon)
     failed.maximumNumberOfLines = 2
     failed.lineBreakMode = .byTruncatingTail
     failed.cell?.truncatesLastVisibleLine = true
-    for view in [name, off, summary, failed, chevron, add, details] as [NSView] { addSubview(view) }
+    for view in [name, off, profile, summary, failed, chevron, add, details] as [NSView] { addSubview(view) }
+    profile.isHidden = true
     details.isHidden = true
     divider.wantsLayer = true
     divider.autoresizingMask = [.width, .minYMargin]
@@ -316,9 +338,13 @@ final class UnpackedRow: NSView {
 
   override var isFlipped: Bool { true }
 
-  func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, browser: String?, open: Bool, last: Bool) {
+  /// `profile`: the profiles it lands in, when the rows don't all land in the same ones (nil: the page's header says it).
+  func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, browser: String?, open: Bool, last: Bool,
+              profile target: Set<UUID>? = nil) {
     self.item = item
     self.last = last
+    profile.isHidden = target == nil
+    if let target { profile.update(target: target, ids: [item.id], prefix: "to") }
     name.stringValue = item.ext.name
     off.isHidden = item.ext.isEnabled
     off.stringValue = "off in \(browser ?? "the other browser")"
@@ -428,12 +454,17 @@ final class UnpackedRow: NSView {
     let top = midY - (nameH + 2 + second) / 2
     let ns = UnpackedText.size(name)
     let offW = off.isHidden ? 0 : UnpackedText.size(off).width + 6
-    let nameW = min(ns.width, max(0, tw - offW))
+    let menuW = profile.isHidden ? 0 : profile.size.width + 6
+    let nameW = min(ns.width, max(0, tw - offW - menuW))
     name.textColor = .textPrimary
     UnpackedText.place(name, x: tx, y: top, width: nameW)
     if !off.isHidden {
       let os = UnpackedText.size(off)
       UnpackedText.place(off, x: tx + nameW + 6, y: top + (nameH - os.height) / 2, width: min(os.width, max(0, tw - nameW - 6)))
+    }
+    if !profile.isHidden {
+      let ps = profile.size
+      profile.frame = CGRect(x: tx + nameW + offW + 6, y: top + (nameH - ps.height) / 2, width: ps.width, height: ps.height)
     }
     if failed.isHidden {
       summary.textColor = .textSecondary
@@ -811,6 +842,75 @@ final class UnpackedLink: NSView {
     UnpackedText.place(label, x: 0, y: 0, width: bounds.width)
   }
 }
+
+/// "Adds to Personal ⌄" (`UnpackedExtensionsPageView.profileMenu`): where Add lands each extension, as a header row's
+/// list button (`HeaderWordButton`, design rule K1). With several profiles its ⌄ opens a menu of them (a tick by the one
+/// they land in), and a pick lands the ids there only (`setUnpackedProfile`). With one profile the page shows none.
+@MainActor
+final class UnpackedProfileMenu: NSView {
+  private weak var app: AppState?
+  private weak var system: ExtensionsSystem?
+  private let button = HeaderWordButton("", .list, identifier: "unpackedExtensions.profile")
+  private var target: Set<UUID> = []
+  private var ids: Set<String> = []
+
+  init(app: AppState?, system: ExtensionsSystem?) {
+    self.app = app
+    self.system = system
+    super.init(frame: .zero)
+    addSubview(button)
+    button.action = { [weak self] in self?.openMenu() }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+
+  /// Where every row lands, when they all land in the same profiles (else each row says its own).
+  static func sharedTarget(_ offer: ImportFolderExtensions) -> Set<UUID>? {
+    let targets = Set(offer.items.map(\.ext.profiles))
+    return targets.count == 1 ? targets.first : nil
+  }
+
+  /// The profiles a row lands in, by name, as Add lands it (`expectImportedInstall`): the ones it came for, or every
+  /// profile when it names none.
+  private func targetName(_ profiles: Set<UUID>) -> String {
+    let all = system?.profiles ?? []
+    if profiles.isEmpty || Set(all.map(\.id)).isSubset(of: profiles) { return "every profile" }
+    return all.filter { profiles.contains($0.id) }.map(\.name).formatted(.list(type: .and))
+  }
+
+  func update(target: Set<UUID>, ids: Set<String>, prefix text: String) {
+    self.target = target
+    self.ids = ids
+    button.title = "\(text) \(targetName(target))"
+    button.opensList = system?.namesProfiles ?? false
+    needsLayout = true
+  }
+
+  var size: CGSize { CGSize(width: button.intrinsicContentSize.width, height: HeaderWordButton.height) }
+
+  override func layout() {
+    super.layout()
+    if let app { button.levels = app.palette.levels }
+    button.frame = bounds
+  }
+
+  private func openMenu() {
+    guard let system, system.namesProfiles else { return }
+    let current: UUID? = target.count == 1 ? target.first : nil
+    let ids = ids
+    let items: [DewMenuItem] = system.profiles.map { other in
+      .button(other.name, checked: other.id == current) { [weak system] in system?.setUnpackedProfile(other.id, for: ids) }
+    }
+    button.listShown = true
+    Menus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: button.bounds.maxY + 2), in: button)
+    button.listShown = false
+  }
+}
+
 
 /// Labels placed by where their text goes: a label's text sits 2 pt in from its frame on each side (its cell's
 /// padding).

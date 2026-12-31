@@ -65,7 +65,8 @@ final class ImportApprovalRequest: ExtensionPromptRequest {
 }
 
 extension ImportSystem {
-  /// The import's extensions install by themselves, on in every workspace (off when they were off in the other browser),
+  /// The import's extensions install by themselves, on in the Dew profiles of the profiles they came from (off when they
+  /// were off there),
   /// one at a time behind whatever is on screen; `flow.installer` has each one's state for the list and the setup's row.
   /// A password manager or ad blocker becomes Dew's default while Dew's own is. What the store's current version asks
   /// for beyond the person's copy waits for Dew's prompt, which shows once the import is out of the way.
@@ -263,17 +264,24 @@ extension ImportSystem {
 }
 
 extension ExtensionsSystem {
-  /// Where an imported extension lands: on in every workspace, or off when it was off in the other browser, with no "New
-  /// extension!" popover for each. The password manager / ad blocker already picked as Dew's (onboarding's Preferences)
-  /// finishes its own setup instead (pinned, on everywhere). Returns whether it lands on.
+  /// Where an imported extension lands: on in the Dew profiles of the source profiles it was on in, off in the others
+  /// (extensions are per profile), with no "New extension!" popover for each. One from an earlier build's pending list
+  /// (no profiles): on everywhere, or off. The password manager / ad blocker already picked as Dew's (onboarding's
+  /// Preferences) finishes its own setup instead (pinned, on everywhere). Returns whether it lands on.
   @discardableResult
   func expectImportedInstall(_ ext: ImportedExtension, announce: Bool = false) -> Bool {
     if pendingDefaultIDs.contains(ext.id) || currentPasswordManager == ext.id || currentAdBlocker == ext.id {
-      model.expectInstall(ext.id, scope: .global)
+      model.expectInstall(ext.id, target: .everywhere)
       return true
     }
-    model.expectInstall(ext.id, scope: ext.isEnabled ? .global : .disabled, announce: announce)
-    return ext.isEnabled
+    let target: ExtensionInstallTarget
+    if ext.profiles.isEmpty {
+      target = ext.isEnabled ? .everywhere : .off
+    } else {
+      target = ext.onProfiles.isEmpty ? .off : .profiles(ext.onProfiles)
+    }
+    model.expectInstall(ext.id, target: target, announce: announce)
+    return target != .off
   }
 
   /// An imported password manager / ad blocker becomes Dew's while Dew's own is (as the old import did): pinned and on
@@ -308,9 +316,13 @@ struct PendingExtensionInstalls: Codable, Equatable {
     var defaultPick: Bool
     /// Its own data, staged (`ImportedExtension.data`); nil in records from before.
     var data: [ImportedExtensionData]?
+    /// The Dew profiles it came for and was on in (nil: an earlier build's record).
+    var profiles: [UUID]?
+    var onProfiles: [UUID]?
 
     var ext: ImportedExtension {
-      var ext = ImportedExtension(id: id, name: name, iconFile: iconPath.map { URL(fileURLWithPath: $0) }, manifest: manifest, isEnabled: isEnabled)
+      var ext = ImportedExtension(id: id, name: name, iconFile: iconPath.map { URL(fileURLWithPath: $0) }, manifest: manifest, isEnabled: isEnabled,
+                                  profiles: Set(profiles ?? []), onProfiles: Set(onProfiles ?? []))
       ext.data = data ?? []
       return ext
     }
@@ -327,7 +339,8 @@ struct PendingExtensionInstalls: Codable, Equatable {
     guard !unfinished.isEmpty else { return clear(in: defaults, account: account) }
     let items = unfinished.map {
       Item(id: $0.ext.id, name: $0.ext.name, iconPath: $0.ext.iconFile?.path, manifest: $0.ext.manifest,
-           isEnabled: $0.ext.isEnabled, defaultPick: defaultPicks.contains($0.ext.id), data: $0.ext.data.isEmpty ? nil : $0.ext.data)
+           isEnabled: $0.ext.isEnabled, defaultPick: defaultPicks.contains($0.ext.id), data: $0.ext.data.isEmpty ? nil : $0.ext.data,
+           profiles: $0.ext.profiles.map { $0 }, onProfiles: $0.ext.onProfiles.map { $0 })
     }
     let record = PendingExtensionInstalls(account: account, items: items, date: Date())
     if let data = try? JSONEncoder().encode(record) { defaults.set(data, forKey: key) }

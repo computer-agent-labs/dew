@@ -55,7 +55,7 @@ extension UISuites {
         let (installed, error) = await DewEngineBootstrap.installCRX(ctx.engine, at: v1)
         ctx.expectEqual(installed, id, "installed as the key's id (\(error ?? "no error"))")
         try await ctx.waitUntil("Dew lists it, active everywhere", timeout: 10) {
-          model.info(id)?.isEnabled == true && model.scope(of: id, in: env.context.currentWorkspaceID) == .global
+          model.info(id)?.isEnabled == true && model.onProfiles(id).count == model.profileIDs.count
         }
         // A dropped CRX gets Chrome's "added" bubble (a test-only path: Dew's own installs are the Web Store's, whose
         // post-install UI is off). Closed, as the `extpermissions` self-test does, so the steps below see only what the
@@ -141,9 +141,16 @@ extension UISuites {
 
       try await ctx.step("a centered popup (a mini-window's) asking for more stays open behind Dew's prompt and comes back after it") {
         extensions.togglePopup(id, placement: .center)
-        try await ctx.waitUntil("the centered popup", timeout: 10) {
+        let shown = await ctx.poll(timeout: 10, interval: 0.1) {
           extensions.popup?.handle != nil && env.modals.modal == .extensionPopup(extensionID: id)
         }
+        if !shown {
+          ctx.log("no centered popup: popup=\(extensions.popup.map { "\($0.extensionID) \($0.placement) handle=\($0.handle != nil)" } ?? "nil") "
+                  + "modal=\(env.modals.modal.map { "\($0)".prefix(60) } ?? "nil") page=\(extensions.activeBrowser() != nil) "
+                  + "on=\(model.isActive(id, in: extensions.currentWorkspaceID)) enabled=\(model.info(id)?.isEnabled ?? false) "
+                  + "needsOK=\(model.info(id)?.needsPermissionApproval ?? false) workspace=\(extensions.currentWorkspaceID != nil)")
+        }
+        try ctx.require(shown, "the centered popup")
         let popup = try ctx.unwrap(extensions.popup?.handle, "popup")
         try await ctx.waitUntil("its page is loaded", timeout: 10) { !popup.state.isLoading }
         _ = try? await popup.evaluateJavaScript("window.__r = 'pending'; chrome.permissions.request({permissions: ['bookmarks']}).then(r => window.__r = 'resolved:' + r, e => window.__r = 'rejected:' + e.message); 1", userGesture: true)

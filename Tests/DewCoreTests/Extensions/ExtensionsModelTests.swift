@@ -8,8 +8,12 @@ import XCTest
 final class ExtensionsModelTests: XCTestCase {
   private var controller: MockExtensionsController!
   private var model: ExtensionsModel!
+  private var host: InMemoryExtensionProfilesHost!
+  /// Workspaces: `home` on Personal, `work` on the Work profile.
   private let work = UUID()
   private let home = UUID()
+  private let workProfile = UUID()
+  private let personal = BrowserProfile.personalID
   private let onePassword = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
   private let ubol = "ddkjiahejlhfcafbddmgiahcphecmpfh"
   private let grammar = "mock.unpacked.example"
@@ -18,13 +22,22 @@ final class ExtensionsModelTests: XCTestCase {
 
   override func setUp() async throws {
     controller = MockExtensionsController()
-    model = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence())
+    host = InMemoryExtensionProfilesHost()
+    host.extensionProfileIDs = [personal, workProfile]
+    host.workspaceProfiles = [home: personal, work: workProfile]
+    model = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(), host: host)
   }
 
-  func testChromeEnabledExtensionsStartActiveEverywhere() {
-    XCTAssertEqual(model.scope(of: onePassword, in: work), .global)
-    XCTAssertEqual(model.scope(of: ubol, in: work), .global)
-    XCTAssertEqual(model.scope(of: grammar, in: work), .disabled, "disabled in Chrome → Disabled section")
+  private func enabledInChrome(_ id: String) -> Bool { controller.installed.first { $0.id == id }!.isEnabled }
+  private func onEverywhere(_ id: String) -> Bool { model.profileIDs.allSatisfy { model.isOn(id, inProfile: $0) } }
+  private func offEverywhere(_ id: String) -> Bool { model.profileIDs.allSatisfy { !model.isOn(id, inProfile: $0) } }
+
+  func testChromeEnabledExtensionsStartOnInEveryProfile() {
+    for profile in [personal, workProfile] {
+      XCTAssertTrue(model.isOn(onePassword, inProfile: profile))
+      XCTAssertTrue(model.isOn(ubol, inProfile: profile))
+      XCTAssertFalse(model.isOn(grammar, inProfile: profile), "off in Chrome when first seen → off everywhere")
+    }
     XCTAssertEqual(model.activeExtensions(in: work).map(\.name), ["1Password", "uBlock Origin Lite"])
   }
 
@@ -46,8 +59,8 @@ final class ExtensionsModelTests: XCTestCase {
         self.controller.installed[0].isEnabled = false
         self.model.reloadInstalled()
       }),
-      ("a scope change", { self.model.move(self.onePassword, to: .workspace(self.work), from: self.work) }),
-      ("off in a workspace", { self.model.move(self.onePassword, to: .disabled, from: self.work) }),
+      ("on in one profile only", { self.model.setOnOnly(self.onePassword, inProfileOf: self.work) }),
+      ("off in a profile", { self.model.setOn(self.onePassword, false, inProfiles: [self.workProfile]) }),
       ("a pin", { self.model.setPinned(self.ubol, in: self.work, pinned: true) }),
     ]
     for (what, change) in rows {
@@ -97,52 +110,58 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertTrue(AgentDebugExtensions.isPasswordManager(plain, chosen: ExtensionDefaults.builtIn), "by its id, whatever it's called")
   }
 
-  func testIsolatedProfileGetsGlobalAndWorkspaceScopedExtensions() {
-    // A separate-cookies workspace's profile gets what is active there: global ∪ its own workspace scope.
-    model.move(grammar, to: .workspace(work), from: work)
-    model.move(ubol, to: .workspace(home), from: home)
-    XCTAssertEqual(model.isolatedProfileExtensionIDs(for: work), [onePassword, grammar])
-    XCTAssertEqual(model.isolatedProfileExtensionIDs(for: home), [onePassword, ubol])
-    model.move(onePassword, to: .disabled, from: work)
-    XCTAssertEqual(model.isolatedProfileExtensionIDs(for: work), [grammar])
+  func testEachProfileHasItsOwnOnOffAndPins() {
+    model.setOn(grammar, true, inProfiles: [workProfile])
+    XCTAssertTrue(model.isActive(grammar, in: work))
+    XCTAssertFalse(model.isActive(grammar, in: home), "Personal keeps it off")
+    model.setPinned(ubol, in: work, pinned: true)
+    XCTAssertTrue(model.isPinned(ubol, in: work))
+    XCTAssertFalse(model.isPinned(ubol, in: home), "pins are the profile's")
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol])
+    model.setOn(ubol, false, inProfiles: [workProfile])
+    XCTAssertFalse(model.isPinned(ubol, in: work), "off unpins")
+    XCTAssertTrue(model.isActive(ubol, in: home))
+    // Every workspace on a profile is the same: another Work workspace has what Work has.
+    let work2 = UUID()
+    host.workspaceProfiles[work2] = workProfile
+    XCTAssertEqual(model.activeExtensions(in: work2).map(\.id), model.activeExtensions(in: work).map(\.id))
+    // An unknown workspace (or none) is Personal.
+    XCTAssertEqual(model.profile(of: UUID()), personal)
+    XCTAssertEqual(model.profile(of: nil), personal)
   }
 
-  func testInstallsReachEveryWorkspaceProfileAndUninstallsLeaveThem() async throws {
-    // Installed outside a scoped prompt (e.g. from a private page or another profile): active everywhere, so every
-    // separate-profile workspace's sync installs it — including one just given a profile of its own.
+  func testIsolatedProfileGetsItsOwnExtensions() {
+    model.setOn(grammar, true, inProfiles: [workProfile])
+    model.setOn(ubol, false, inProfiles: [workProfile])
+    XCTAssertEqual(model.isolatedProfileExtensionIDs(forProfile: workProfile), [onePassword, grammar])
+    let unknown = UUID()
+    XCTAssertEqual(model.isolatedProfileExtensionIDs(forProfile: unknown), [onePassword, ubol, grammar],
+                   "a profile with no states (another Mac's, before it knew them): every one on")
+  }
+
+  func testInstallsOutsideThePromptAreOnEverywhereAndUninstallsLeaveEveryProfile() async throws {
     let id = try await controller.loadUnpacked(at: URL(fileURLWithPath: "/tmp/NewExt"))
     model.reloadInstalled()
-    for workspace in [work, home, UUID()] {
-      XCTAssertTrue(model.isolatedProfileExtensionIDs(for: workspace).contains(id))
+    for profile in [personal, workProfile, UUID()] {
+      XCTAssertTrue(model.isolatedProfileExtensionIDs(forProfile: profile).contains(id))
     }
-    // Scope still decides where it is enabled.
-    model.move(id, to: .workspace(home), from: home)
-    XCTAssertFalse(model.isolatedProfileExtensionIDs(for: work).contains(id))
-    XCTAssertTrue(model.isolatedProfileExtensionIDs(for: home).contains(id))
+    model.setOn(id, false, inProfiles: [workProfile])
+    XCTAssertFalse(model.isolatedProfileExtensionIDs(forProfile: workProfile).contains(id))
     try await model.uninstall(id)
-    for workspace in [work, home] {
-      XCTAssertFalse(model.isolatedProfileExtensionIDs(for: workspace).contains(id), "uninstalled: removed from every profile")
+    for profile in [personal, workProfile] {
+      XCTAssertFalse(model.isolatedProfileExtensionIDs(forProfile: profile).contains(id), "uninstalled: in no profile")
     }
+    XCTAssertEqual(host.extensionStates[id, workProfile], .off, "its states stay (another Mac may have it)")
   }
 
-  func testSettingsChangesNotifyForIsolatedProfileSync() {
+  func testSettingsChangesNotifyForSync() {
     var calls = 0
     model.onSettingsChange = { calls += 1 }
-    model.move(grammar, to: .workspace(work), from: work)
-    XCTAssertGreaterThan(calls, 0, "scope change → re-sync of separate-cookies workspaces")
-    let afterMove = calls
+    model.setOn(grammar, true, inProfiles: [workProfile])
+    XCTAssertGreaterThan(calls, 0, "state change → Chrome and the other profiles' copies follow")
+    let afterOn = calls
     model.setPinned(grammar, in: work, pinned: true)
-    XCTAssertGreaterThan(calls, afterMove)
-  }
-
-  func testPinRuleFollowsScope() {
-    model.setPinned(onePassword, in: work, pinned: true)
-    XCTAssertTrue(model.isPinned(onePassword, in: home), "globally active → pinned in every workspace")
-    model.move(grammar, to: .workspace(work), from: work)
-    model.setPinned(grammar, in: work, pinned: true)
-    XCTAssertTrue(model.isPinned(grammar, in: work))
-    XCTAssertFalse(model.isPinned(grammar, in: home))
-    XCTAssertFalse(model.isActive(grammar, in: home))
+    XCTAssertGreaterThan(calls, afterOn)
   }
 
   func testActiveOrderIsUnpinnedFirstThenAlphabetical() {
@@ -154,10 +173,9 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [onePassword])
   }
 
-  func testPinnedOrderIsTheOrderPinnedWhereverEachIsOn() {
-    // The top bar's pill shows them so: a later pin goes last and never moves the others, whether it's on everywhere
-    // or in this workspace only.
-    model.move(grammar, to: .workspace(work), from: work)
+  func testPinnedOrderIsTheOrderPinnedInTheProfile() {
+    // The top bar's pill shows them so: a later pin goes last and never moves the others.
+    model.setOn(grammar, true, inProfiles: [workProfile])
     model.setPinned(grammar, in: work, pinned: true)
     model.setPinned(ubol, in: work, pinned: true)
     model.setPinned(onePassword, in: work, pinned: true)
@@ -167,36 +185,133 @@ final class ExtensionsModelTests: XCTestCase {
     model.setPinned(grammar, in: work, pinned: false)
     model.setPinned(grammar, in: work, pinned: true)
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar], "unpinned and pinned again: last")
-    model.move(ubol, to: .workspace(work), from: work)
-    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar], "moved to the workspace: same place")
+    model.setOn(ubol, true, inProfiles: [workProfile, personal])
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar], "turned on where it's on: same place")
+    XCTAssertEqual(model.pinnedExtensions(in: home).map(\.id), [], "the order is the profile's")
     // Kept with the rest of the settings.
-    let persistence = InMemoryExtensionSettingsPersistence(model.settings)
-    let again = ExtensionsModel(controller: controller, persistence: persistence)
+    let again = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(model.settings), host: host)
     XCTAssertEqual(again.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar])
   }
 
-  func testPinsFromBeforeTheOrderWasKeptAreStampedInTheirListsOrder() {
+  func testAnEarlierBuildsPinOrderMovesToProfiles() {
+    // Main's order was kept by workspace (`*`: pinned everywhere); a workspace's goes to its profile.
     var settings = ExtensionSettings()
     settings.globalActiveIDs = [onePassword, ubol]
-    settings.globalPinnedIDs = [ubol, onePassword]
-    let launched = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(settings))
-    XCTAssertEqual(launched.pinnedExtensions(in: work).map(\.id), [ubol, onePassword])
-    XCTAssertEqual(launched.settings.pinStamps.count, 2, "stamped at launch: a synced record rewriting the lists moves nothing")
+    settings.globalPinnedIDs = [onePassword, ubol]
+    settings.workspaceActiveIDs = [work.uuidString: [grammar]]
+    settings.workspacePinnedIDs = [work.uuidString: [grammar]]
+    settings.pinStamps = ["*/\(ubol)": 1, "*/\(onePassword)": 2, "\(work.uuidString)/\(grammar)": 3]
+    let fresh = InMemoryExtensionProfilesHost()
+    fresh.extensionProfileIDs = [personal, workProfile]
+    fresh.workspaceProfiles = [home: personal, work: workProfile]
+    let launched = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(settings), host: fresh)
+    XCTAssertEqual(launched.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar])
+    XCTAssertEqual(launched.pinnedExtensions(in: home).map(\.id), [ubol, onePassword])
+    XCTAssertEqual(launched.settings.pinStamps.keys.sorted(),
+                   ["\(personal.uuidString)/\(onePassword)", "\(personal.uuidString)/\(ubol)", "\(workProfile.uuidString)/\(grammar)",
+                    "\(workProfile.uuidString)/\(onePassword)", "\(workProfile.uuidString)/\(ubol)"].sorted())
   }
 
-  func testMovesPreservePinsAndDisableUnpins() {
-    model.setPinned(onePassword, in: work, pinned: true)
-    model.move(onePassword, to: .workspace(work), from: work)
-    XCTAssertEqual(model.scope(of: onePassword, in: work), .workspace(work))
-    XCTAssertTrue(model.isPinned(onePassword, in: work), "pin survives global → workspace")
-    model.move(onePassword, to: .global, from: work)
-    XCTAssertTrue(model.isPinned(onePassword, in: home), "and back to global")
-    model.move(onePassword, to: .disabled, from: work)
-    XCTAssertEqual(model.scope(of: onePassword, in: work), .disabled)
-    XCTAssertFalse(model.isPinned(onePassword, in: work))
-    model.enableInWorkspace(onePassword, workspace: home)
-    XCTAssertEqual(model.scope(of: onePassword, in: home), .workspace(home))
-    XCTAssertFalse(model.isPinned(onePassword, in: home))
+  func testTurningOnKeepsThePinAndPinningTurnsOn() {
+    model.setPinned(onePassword, inProfile: workProfile, pinned: true)
+    model.setOn(onePassword, true, inProfiles: [workProfile])
+    XCTAssertTrue(model.isPinned(onePassword, inProfile: workProfile), "on already: the pin stays")
+    model.setPinned(grammar, inProfile: workProfile, pinned: true)
+    XCTAssertTrue(model.isOn(grammar, inProfile: workProfile), "pinned means on")
+    XCTAssertEqual(model.onProfiles(grammar), [workProfile])
+    XCTAssertEqual(model.offExtensions(inProfile: personal).map(\.id), [grammar])
+  }
+
+  // MARK: Migration from per-workspace settings
+
+  /// Nobody loses an extension. Everywhere → every profile (pins too); one workspace → that
+  /// workspace's profile (on in all of it); off everywhere → off.
+  func testPerWorkspaceSettingsMoveToProfiles() {
+    var legacy = ExtensionSettings()
+    legacy.knownIDs = [onePassword, ubol, grammar, "other.ext"]
+    legacy.globalActiveIDs = [onePassword]
+    legacy.globalPinnedIDs = [onePassword]
+    legacy.workspaceActiveIDs = [home.uuidString: [ubol], work.uuidString: [grammar], UUID().uuidString: ["other.ext"]]
+    legacy.workspacePinnedIDs = [work.uuidString: [grammar]]
+    let host = InMemoryExtensionProfilesHost()
+    let third = UUID()
+    host.extensionProfileIDs = [personal, workProfile, third]
+    host.workspaceProfiles = [home: personal, work: workProfile]
+    let migrated = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(legacy), host: host)
+    for profile in [personal, workProfile, third] {
+      XCTAssertEqual(host.extensionStates[onePassword, profile], .pinned, "on everywhere and pinned → pinned in every profile")
+    }
+    XCTAssertEqual(host.extensionStates[ubol, personal], .on, "on in a Personal workspace → on in all of Personal")
+    XCTAssertEqual(host.extensionStates[ubol, workProfile], .off)
+    XCTAssertEqual(host.extensionStates[grammar, workProfile], .pinned, "pinned in a Work workspace → pinned in Work")
+    XCTAssertEqual(host.extensionStates[grammar, personal], .off)
+    XCTAssertEqual(host.extensionStates["other.ext", personal], .off, "a gone workspace's list reaches no profile")
+    XCTAssertTrue(migrated.settings.profilesMigrated)
+    XCTAssertTrue(migrated.isActive(ubol, in: home))
+    XCTAssertFalse(migrated.isActive(ubol, in: work))
+
+    // Once only: a later change isn't undone at the next launch.
+    migrated.setOn(onePassword, false, inProfiles: [third])
+    let persistence = InMemoryExtensionSettingsPersistence(migrated.settings)
+    _ = ExtensionsModel(controller: controller, persistence: persistence, host: host)
+    XCTAssertEqual(host.extensionStates[onePassword, third], .off)
+  }
+
+  /// Another Mac's migration synced first: an extension it has on stays on; one this Mac has on is turned on.
+  func testMigrationKeepsWhatIsOnAlready() {
+    var legacy = ExtensionSettings()
+    legacy.knownIDs = [onePassword, ubol]
+    legacy.globalActiveIDs = [ubol]
+    let host = InMemoryExtensionProfilesHost()
+    host.extensionStates[onePassword, personal] = .pinned
+    host.extensionStates[ubol, personal] = .off
+    _ = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(legacy), host: host)
+    XCTAssertEqual(host.extensionStates[onePassword, personal], .pinned, "the other Mac's on stays")
+    XCTAssertEqual(host.extensionStates[ubol, personal], .on, "this Mac's on wins over the other's off")
+  }
+
+  /// The flag is saved at once, the states with the library a moment later: quit between the two, it runs again.
+  func testMigrationRunsAgainWhenItsStatesWereLost() {
+    var legacy = ExtensionSettings()
+    legacy.knownIDs = [ubol]
+    legacy.workspaceActiveIDs = [work.uuidString: [ubol]]
+    legacy.profilesMigrated = true
+    let host = InMemoryExtensionProfilesHost()
+    host.extensionProfileIDs = [personal, workProfile]
+    host.workspaceProfiles = [work: workProfile]
+    _ = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(legacy), host: host)
+    XCTAssertEqual(host.extensionStates[ubol, workProfile], .on)
+    XCTAssertEqual(host.extensionStates[ubol, personal], .off)
+  }
+
+  func testAFreshInstallHasNothingToMigrate() {
+    let host = InMemoryExtensionProfilesHost()
+    let fresh = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(), host: host)
+    XCTAssertTrue(fresh.settings.profilesMigrated)
+    XCTAssertEqual(host.extensionStates[onePassword, personal], nil, "on, with nothing saved")
+    XCTAssertTrue(fresh.isOn(onePassword, inProfile: personal))
+  }
+
+  /// D2: a profile made here starts with Personal's states; a later change in Personal doesn't reach it.
+  @MainActor
+  func testANewProfileStartsWithPersonalsExtensions() {
+    let library = BrowserLibrary()
+    let libraryModel = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(), host: library)
+    libraryModel.setOn(ubol, false, inProfiles: [personal])
+    libraryModel.setPinned(onePassword, inProfile: personal, pinned: true)
+    let profile = BrowserProfile(name: "Work", color: .green)
+    library.addProfile(profile)
+    XCTAssertFalse(libraryModel.isOn(ubol, inProfile: profile.id))
+    XCTAssertTrue(libraryModel.isPinned(onePassword, inProfile: profile.id))
+    libraryModel.setOn(ubol, true, inProfiles: [personal])
+    XCTAssertFalse(libraryModel.isOn(ubol, inProfile: profile.id), "its own from then on")
+    // One from another Mac copies nothing: its states come with it.
+    let synced = BrowserProfile(name: "Synced", color: .red)
+    library.addProfile(synced, copyingExtensionStates: false)
+    XCTAssertNil(library.extensionStates[onePassword, synced.id])
+    // A deleted profile's states go.
+    library.removeProfile(profile.id)
+    XCTAssertNil(library.extensionStates[ubol, profile.id])
   }
 
   func testTitleRowCompactRule() {
@@ -236,113 +351,159 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(emptyPins.places, 1)
   }
 
-  func testApprovedInstallGetsItsScopeAndThePinPrompt() async throws {
-    model.expectInstall("new.ext", scope: .workspace(work))
-    _ = try await controller.loadUnpacked(at: URL(fileURLWithPath: "/tmp/new.ext"))
-    // Mock ids unpacked installs "unpacked.<name>"; simulate the Web Store id instead.
+  func testApprovedInstallGoesWhereThePromptSaid() async throws {
+    model.expectInstall("new.ext", target: .profiles([workProfile]))
     controller.installed.append(ExtensionInfo(id: "new.ext", name: "New", version: "1", description: "", isEnabled: true, iconPNG: nil,
                                               hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: "new.ext", in: work), .workspace(work))
+    XCTAssertTrue(model.isOn("new.ext", inProfile: workProfile))
+    XCTAssertFalse(model.isOn("new.ext", inProfile: personal), "Add to <profile>: off in the others")
     XCTAssertEqual(model.newlyInstalledID, "new.ext")
-    XCTAssertEqual(model.scope(of: "unpacked.new.ext", in: work), .global, "installed outside the prompt → everywhere")
+    _ = try await controller.loadUnpacked(at: URL(fileURLWithPath: "/tmp/new.ext"))
+    model.reloadInstalled()
+    XCTAssertEqual(model.onProfiles("unpacked.new.ext"), [personal, workProfile], "installed outside the prompt → everywhere")
   }
 
-  /// An import's extensions come in with their scope but quietly (no "New extension!" popover each); one that won't come
+  /// An import's extensions come in where it said but quietly (no "New extension!" popover each); one that won't come
   /// (declined, failed) leaves nothing waiting, so a later install of it is an ordinary one.
   func testQuietAndCancelledExpectedInstalls() {
     func info(_ id: String, enabled: Bool = true) -> ExtensionInfo {
       ExtensionInfo(id: id, name: id, version: "1", description: "", isEnabled: enabled, iconPNG: nil, hasPopup: true,
                     optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: [])
     }
-    model.expectInstall("quiet.on", scope: .global, announce: false)
-    model.expectInstall("quiet.off", scope: .disabled, announce: false)
-    model.expectInstall("dropped", scope: .disabled, announce: false)
+    model.expectInstall("quiet.on", target: .profiles([workProfile]), announce: false)
+    model.expectInstall("quiet.off", target: .off, announce: false)
+    model.expectInstall("dropped", target: .off, announce: false)
     model.cancelExpectedInstall("dropped")
     controller.installed += [info("quiet.on"), info("quiet.off"), info("dropped")]
     model.reloadInstalled()
     XCTAssertNil(model.newlyInstalledID, "no popover for an import's")
-    XCTAssertEqual(model.scope(of: "quiet.on", in: work), .global)
-    XCTAssertEqual(model.scope(of: "quiet.off", in: work), .disabled, "off in the other browser: off here")
-    XCTAssertEqual(model.scope(of: "dropped", in: work), .global, "no longer expected: an ordinary install, on everywhere")
+    XCTAssertEqual(model.onProfiles("quiet.on"), [workProfile], "on in the profile its browser profile maps to")
+    XCTAssertEqual(model.onProfiles("quiet.off"), [], "off in the other browser: off here")
+    XCTAssertEqual(model.onProfiles("dropped"), [personal, workProfile], "no longer expected: an ordinary install, on everywhere")
 
-    model.expectInstall("loud", scope: .global, announce: false)
-    model.expectInstall("loud", scope: .global)
+    model.expectInstall("loud", target: .everywhere, announce: false)
+    model.expectInstall("loud", target: .everywhere)
     controller.installed.append(info("loud"))
     model.reloadInstalled()
     XCTAssertEqual(model.newlyInstalledID, "loud", "expected again with an announcement: it has one")
   }
 
-  func testReinstalledExtensionGetsThePromptsScopeAgain() async throws {
-    // An uninstalled extension is forgotten: if it stayed "known", installing it again would ignore "Add to all
-    // workspaces", give it no scope, and no workspace — and no other profile — would have it.
+  func testReinstalledExtensionGetsThePromptsChoiceAgain() async throws {
+    // An uninstalled extension is forgotten: if it stayed "known", installing it again would ignore the prompt's choice.
     let store = ExtensionInfo(id: "re.ext", name: "Re", version: "1", description: "", isEnabled: true, iconPNG: nil, hasPopup: true,
                               optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: [])
-    model.expectInstall(store.id, scope: .global)
+    model.expectInstall(store.id, target: .profiles([personal]))
     controller.installed.append(store)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: store.id, in: work), .global)
+    XCTAssertEqual(model.onProfiles(store.id), [personal])
     try await model.uninstall(store.id)
     XCTAssertNil(model.info(store.id))
     XCTAssertFalse(model.settings.knownIDs.contains(store.id), "forgotten once uninstalled")
 
-    model.expectInstall(store.id, scope: .global)
+    model.expectInstall(store.id, target: .everywhere)
     controller.installed.append(store)
     model.reloadInstalled()
-    for workspace in [work, home, UUID()] {
-      XCTAssertEqual(model.scope(of: store.id, in: workspace), .global, "installed again: in every workspace")
-    }
-    XCTAssertTrue(model.isolatedProfileExtensionIDs(forWorkspaces: [UUID()]).contains(store.id), "and every profile")
+    XCTAssertEqual(model.onProfiles(store.id), [personal, workProfile], "installed again: the new choice")
     XCTAssertEqual(model.newlyInstalledID, store.id)
   }
 
-  func testUninstallAndChromeSync() async throws {
-    model.move(ubol, to: .workspace(home), from: home)
-    await model.syncChromeEnabledState(for: work)
-    XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "home-only extension disabled while in Work")
-    XCTAssertTrue(controller.installed.first { $0.id == onePassword }!.isEnabled)
-    await model.syncChromeEnabledState(for: home)
-    XCTAssertTrue(controller.installed.first { $0.id == ubol }!.isEnabled)
+  /// Chrome's enable state is Personal's, whatever workspace is in front (it used to follow the workspace).
+  func testChromeFollowsPersonalOnly() async throws {
+    model.setOn(ubol, false, inProfiles: [personal])
+    model.setOn(grammar, true, inProfiles: [workProfile])
+    await model.syncChromeEnabledState()
+    XCTAssertFalse(enabledInChrome(ubol), "off in Personal → off in Chrome's own profile")
+    XCTAssertFalse(enabledInChrome(grammar), "on in Work only → off in Chrome's own profile (Work has its copy)")
+    XCTAssertTrue(enabledInChrome(onePassword))
+    XCTAssertEqual(model.chromeEnabledIDs(), [onePassword])
     try await model.uninstall(onePassword)
     XCTAssertNil(model.info(onePassword))
-    XCTAssertFalse(model.settings.globalActiveIDs.contains(onePassword))
   }
 
-  /// Switching workspaces when multiple extensions toggle refreshes once at the end of the batch rather than once per
-  /// extension; a no-op switch triggers no refresh or revision bump; a failure on the final item still refreshes for
-  /// earlier deferred toggles.
-  func testWorkspaceSyncCoalescesRefreshesAcrossMultipleExtensions() async {
+  /// After the installed list changes, Chrome is synced only when what Dew wants on changed: not when Chrome turned one
+  /// off by itself (a damaged copy), which would have the two turn it on and off forever.
+  func testChromeSyncAfterAListChangeOnlyWhenWhatDewWantsChanged() async throws {
+    XCTAssertTrue(model.chromeSyncNeededAfterListChange, "never synced: the first listing syncs")
+    await model.syncChromeEnabledState()
+    XCTAssertFalse(model.chromeSyncNeededAfterListChange)
+    let i = try XCTUnwrap(controller.installed.firstIndex { $0.id == ubol })
+    controller.installed[i].isEnabled = false   // Chrome turned it off by itself
+    model.reloadInstalled()
+    XCTAssertFalse(model.chromeSyncNeededAfterListChange, "Chrome's own change isn't fought over")
+    _ = try await controller.loadUnpacked(at: URL(fileURLWithPath: "/tmp/Another"))
+    model.reloadInstalled()
+    XCTAssertTrue(model.chromeSyncNeededAfterListChange, "a new install: Chrome is synced")
+    controller.isInstalledListCurrent = false
+    XCTAssertFalse(model.chromeSyncNeededAfterListChange, "not before Chrome's list is known")
+  }
+
+  /// A sync before Chrome lists anything (launch) or with a refused call isn't taken as done: with nothing on in
+  /// Personal, the first listing still syncs (and turns off what an earlier build left on), and a refused change is
+  /// tried again at the next list change.
+  func testAChromeSyncCountsOnlyWithTheListKnownAndNothingRefused() async throws {
+    model.setOn(onePassword, false, inProfiles: [personal])
+    model.setOn(ubol, false, inProfiles: [personal])
+    // Launch: the engine hasn't listed anything yet.
+    let listed = controller.installed
+    controller.installed = []
+    controller.isInstalledListCurrent = false
+    model.reloadInstalled()
+    await model.syncChromeEnabledState()
+    XCTAssertNil(model.lastChromeSyncWanted, "before the list: not recorded")
+    // The first listing: an earlier build left 1Password and uBlock on; Personal wants nothing on.
+    controller.installed = listed
+    controller.isInstalledListCurrent = true
+    model.reloadInstalled()
+    XCTAssertEqual(model.chromeEnabledIDs(), [])
+    XCTAssertTrue(model.chromeSyncNeededAfterListChange, "Personal wants nothing on: the first listing still syncs")
+    struct Refused: Error {}
+    controller.setEnabledError = Refused()
+    await model.syncChromeEnabledState()
+    XCTAssertTrue(model.chromeSyncNeededAfterListChange, "a refused change: tried again")
+    await model.syncChromeEnabledState()
+    XCTAssertFalse(model.chromeSyncNeededAfterListChange)
+    XCTAssertFalse(enabledInChrome(onePassword))
+    XCTAssertFalse(enabledInChrome(ubol))
+  }
+
+  /// A Chrome sync that toggles several extensions (Chrome's own profile follows Personal) refreshes once at the end of
+  /// the batch rather than once per extension; a no-op sync triggers no refresh or revision bump; a failure on the final
+  /// item still refreshes for earlier deferred toggles.
+  func testChromeSyncCoalescesRefreshesAcrossMultipleExtensions() async {
     let batch = BatchRecordingExtensionsController()
     let model = ExtensionsModel(controller: batch, persistence: InMemoryExtensionSettingsPersistence())
     var onChangeCount = 0
     batch.onChange = { onChangeCount += 1 }
-    // ubol is on in Home only; grammar is on in Work only (currently disabled in Chrome).
-    model.move(ubol, to: .workspace(home), from: home)
-    model.move(grammar, to: .workspace(work), from: work)
+    // Personal turns ubol off and grammar on (off in Chrome, and with no states, it starts off).
+    model.setOn(ubol, false, inProfiles: [personal])
+    model.setOn(grammar, true, inProfiles: [personal])
 
-    // Switching to Work toggles two extensions: ubol off (refresh: false), then grammar on (refresh: true).
-    await model.syncChromeEnabledState(for: work)
+    // Two toggles: ubol off (refresh: false), then grammar on (refresh: true).
+    await model.syncChromeEnabledState()
     XCTAssertEqual(batch.setEnabledCalls.count, 2)
     XCTAssertEqual(batch.setEnabledCalls.map(\.refresh), [false, true], "only the last toggle triggers a refresh")
     XCTAssertEqual(onChangeCount, 1, "one coalesced onChange for the batch")
     XCTAssertEqual(Set(batch.installed.filter(\.isEnabled).map(\.id)), [onePassword, grammar])
 
-    // Switching to another workspace with the same active set does zero work and keeps revision steady.
+    // Nothing changed since: zero work, and revision steady.
     let revisionBeforeNoOp = model.revision
     batch.resetLog()
     onChangeCount = 0
-    await model.syncChromeEnabledState(for: work)
+    await model.syncChromeEnabledState()
     XCTAssertTrue(batch.setEnabledCalls.isEmpty)
     XCTAssertEqual(batch.refreshCount, 0)
     XCTAssertEqual(onChangeCount, 0)
     XCTAssertEqual(model.revision, revisionBeforeNoOp, "no-op sync does not bump revision")
 
     // If the final call in a multi-extension batch fails after an earlier deferred call succeeded, refresh() runs once.
-    // Order in installed: [onePassword, ubol, grammar], so switching to Home runs ubol on (deferred), then grammar off (last).
+    // Order in installed: [onePassword, ubol, grammar]: ubol on (deferred), then grammar off (last).
+    model.setOn(ubol, true, inProfiles: [personal])
+    model.setOn(grammar, false, inProfiles: [personal])
     batch.resetLog()
     onChangeCount = 0
     batch.failID = grammar
-    await model.syncChromeEnabledState(for: home)
+    await model.syncChromeEnabledState()
     XCTAssertEqual(batch.setEnabledCalls.count, 2)
     XCTAssertEqual(batch.setEnabledCalls.map(\.refresh), [false, true])
     XCTAssertEqual(batch.refreshCount, 1, "fallback refresh runs when the final call throws after an earlier change")
@@ -393,48 +554,48 @@ final class ExtensionsModelTests: XCTestCase {
   }
 
   func testAnExtensionWaitingForNewPermissionsStaysOffUntilAccepted() async throws {
-    // An update asked for more: Chrome turned it off. Dew keeps its scope (it's still where the user put it) but never
+    // An update asked for more: Chrome turned it off. Dew keeps its state (it's still where the user put it) but never
     // tries to turn it on, which would open Chrome's own re-enable dialog.
     controller.simulatePermissionsIncrease(ubol, newPermissions: ["Read and change all your data on all websites"])
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: ubol, in: work), .global)
+    XCTAssertTrue(model.isOn(ubol, inProfile: personal))
     XCTAssertEqual(model.needingPermissionApproval.map(\.id), [ubol])
     XCTAssertEqual(model.info(ubol)?.newPermissions, ["Read and change all your data on all websites"])
-    await model.syncChromeEnabledState(for: work)
-    XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "not enabled behind the user's back")
+    await model.syncChromeEnabledState()
+    XCTAssertFalse(enabledInChrome(ubol), "not enabled behind the user's back")
     XCTAssertTrue(controller.acceptedPermissions.isEmpty)
 
     // The prompt showed another version's permissions (an update came in under it): refused, nothing granted.
     do {
-      try await model.acceptNewPermissions(ubol, version: "0.0.0-shown-before-the-update", in: work, activate: false)
+      try await model.acceptNewPermissions(ubol, version: "0.0.0-shown-before-the-update", inProfile: personal, activate: false)
       XCTFail("a version the user didn't see is never granted")
     } catch {}
     XCTAssertTrue(controller.acceptedPermissions.isEmpty)
     XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled)
 
-    try await model.acceptNewPermissions(ubol, version: model.info(ubol)!.version, in: work, activate: false)
+    try await model.acceptNewPermissions(ubol, version: model.info(ubol)!.version, inProfile: personal, activate: false)
     XCTAssertEqual(controller.acceptedPermissions, [ubol])
-    XCTAssertTrue(controller.installed.first { $0.id == ubol }!.isEnabled)
+    XCTAssertTrue(enabledInChrome(ubol))
     XCTAssertTrue(model.needingPermissionApproval.isEmpty)
   }
 
-  func testAcceptedNewPermissionsFollowTheExtensionsScope() async throws {
-    // Scoped to Home and accepted while in Work: granted, then off again in Work as before. Accepted from the Disabled
-    // section: it's turned on in the workspace, as a click on a Disabled tile does.
-    model.move(ubol, to: .workspace(home), from: home)
-    await model.syncChromeEnabledState(for: work)
+  func testAcceptedNewPermissionsFollowTheProfiles() async throws {
+    // Off in Personal and accepted: granted, then off again in Chrome's own profile. Accepted from the Off section of
+    // Work: it's turned on there, as a click on an Off tile does.
+    model.setOn(ubol, false, inProfiles: [personal])
+    await model.syncChromeEnabledState()
     controller.simulatePermissionsIncrease(ubol, newPermissions: ["Read your browsing history"])
     model.reloadInstalled()
-    try await model.acceptNewPermissions(ubol, in: work, activate: false)
-    XCTAssertFalse(controller.installed.first { $0.id == ubol }!.isEnabled, "Home only: off while in Work")
+    try await model.acceptNewPermissions(ubol, inProfile: personal, activate: false)
+    XCTAssertFalse(enabledInChrome(ubol), "off in Personal: off in Chrome")
     XCTAssertFalse(model.info(ubol)!.needsPermissionApproval)
 
     controller.simulatePermissionsIncrease(grammar, newPermissions: ["Read your browsing history"])
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: grammar, in: work), .disabled)
-    try await model.acceptNewPermissions(grammar, in: work, activate: true)
-    XCTAssertEqual(model.scope(of: grammar, in: work), .workspace(work))
-    XCTAssertTrue(controller.installed.first { $0.id == grammar }!.isEnabled)
+    XCTAssertFalse(model.isOn(grammar, inProfile: workProfile))
+    try await model.acceptNewPermissions(grammar, inProfile: workProfile, activate: true)
+    XCTAssertTrue(model.isOn(grammar, inProfile: workProfile))
+    XCTAssertFalse(model.isOn(grammar, inProfile: personal))
   }
 
   /// Setup's ad blocker switch: off then on brings back the blocker that was on (an extension stays the extension).
@@ -475,13 +636,12 @@ final class ExtensionsModelTests: XCTestCase {
   func testUninstallingTheDefaultsHandsBackToDewsOwn() async throws {
     model.setDefaultPasswordManager(onePassword)
     model.setDefaultAdBlocker(ubol)
-    model.setPinned(onePassword, in: nil, pinned: true)
+    model.pinEverywhere(onePassword)
     try await model.uninstall(onePassword)
     try await model.uninstall(ubol)
     XCTAssertNil(model.info(onePassword))
     XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain takes over")
     XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off, "Dew's own blocker removed: ads show, not a reinstall")
-    XCTAssertFalse(model.settings.globalPinnedIDs.contains(onePassword))
     XCTAssertFalse(model.settings.knownIDs.contains(onePassword), "forgotten: installed again it's a new install")
   }
 
@@ -498,16 +658,16 @@ final class ExtensionsModelTests: XCTestCase {
 
     // Its install didn't finish before a quit: the pick is kept, and the next launch's install makes it the default.
     let persistence = InMemoryExtensionSettingsPersistence()
-    model = ExtensionsModel(controller: controller, persistence: persistence)
+    model = ExtensionsModel(controller: controller, persistence: persistence, host: host)
     model.pickDefault(bitwarden, kind: .passwordManager)
-    model = ExtensionsModel(controller: controller, persistence: persistence)
+    model = ExtensionsModel(controller: controller, persistence: persistence, host: host)
     XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden, "still waiting at the next launch")
     XCTAssertEqual(model.settings.defaultPasswordManager, ExtensionDefaults.builtIn)
     controller.installed.append(ExtensionInfo(id: bitwarden, name: "Bitwarden", version: "1", description: "", isEnabled: true, iconPNG: nil,
                                               hasPopup: true, optionsURL: nil, homepageURL: nil, isUnpacked: false, permissions: []))
     model.reloadInstalled()
     XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "installed: it takes over")
-    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertTrue(onEverywhere(bitwarden))
     XCTAssertNil(model.pendingDefaults[.passwordManager])
 
     // An installed pick, or Dew's own, is the default at once; a later pick replaces one still waiting.
@@ -530,7 +690,7 @@ final class ExtensionsModelTests: XCTestCase {
     model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
     controller.installed.append(ubolInfo)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: ubol, in: work), .disabled, "landed off")
+    XCTAssertTrue(offEverywhere(ubol), "landed off")
     XCTAssertEqual(model.settings.defaultAdBlocker, ExtensionDefaults.off)
     await model.withdrawnUninstall?.value
     XCTAssertFalse(controller.installed.contains { $0.id == ubol }, "and uninstalled")
@@ -544,7 +704,7 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertTrue(model.pickDefault(onePassword, kind: .passwordManager))
     controller.installed.append(bitwardenInfo)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: bitwarden, in: work), .disabled)
+    XCTAssertTrue(offEverywhere(bitwarden))
     XCTAssertEqual(model.settings.defaultPasswordManager, onePassword)
     await model.withdrawnUninstall?.value
     XCTAssertFalse(controller.installed.contains { $0.id == bitwarden })
@@ -556,7 +716,7 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager))
     controller.installed.append(bitwardenInfo)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertTrue(onEverywhere(bitwarden))
     XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden)
     XCTAssertTrue(controller.installed.contains { $0.id == bitwarden })
 
@@ -568,11 +728,11 @@ final class ExtensionsModelTests: XCTestCase {
     model.beginSilentInstall(bitwarden, kind: .passwordManager, forPick: bitwarden)
     XCTAssertTrue(model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager))
     XCTAssertTrue(model.isWithdrawn(bitwarden))
-    model.expectInstall(bitwarden, scope: .global, announce: false)  // the import's
+    model.expectInstall(bitwarden, target: .everywhere, announce: false)  // the import's
     controller.installed.append(bitwardenInfo)
     model.reloadInstalled()
     await model.withdrawnUninstall?.value
-    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global, "the import's: on everywhere")
+    XCTAssertTrue(onEverywhere(bitwarden), "the import's: on everywhere")
     XCTAssertTrue(controller.installed.contains { $0.id == bitwarden }, "and kept")
 
     // A silent install that reported a failure and then landed late still follows the pick: None picked meanwhile, it
@@ -584,7 +744,7 @@ final class ExtensionsModelTests: XCTestCase {
     model.pickDefault(ExtensionDefaults.off, kind: .adBlocker)
     controller.installed.append(ubolInfo)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: ubol, in: work), .disabled)
+    XCTAssertTrue(offEverywhere(ubol))
     await model.withdrawnUninstall?.value
     XCTAssertFalse(controller.installed.contains { $0.id == ubol })
 
@@ -599,7 +759,7 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertTrue(model.pickDefault(ExtensionDefaults.builtIn, kind: .passwordManager))
     controller.installed.append(bitwardenInfo)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: bitwarden, in: work), .disabled, "landed off")
+    XCTAssertTrue(offEverywhere(bitwarden), "landed off")
     let removal = try XCTUnwrap(model.withdrawnRemoval(bitwarden), "on its way out")
     XCTAssertFalse(model.pickDefault(bitwarden, kind: .passwordManager), "picked back: it waits for its install again")
     XCTAssertEqual(model.pendingDefaults[.passwordManager], bitwarden)
@@ -613,7 +773,7 @@ final class ExtensionsModelTests: XCTestCase {
     controller.installed.append(bitwardenInfo)
     model.reloadInstalled()
     XCTAssertEqual(model.settings.defaultPasswordManager, bitwarden, "installed again: the default")
-    XCTAssertEqual(model.scope(of: bitwarden, in: work), .global)
+    XCTAssertTrue(onEverywhere(bitwarden))
   }
 
   /// None uninstalls uBlock Origin Lite, whoever installed it, rather than keeping it off for "on again".
@@ -630,7 +790,7 @@ final class ExtensionsModelTests: XCTestCase {
       }
       XCTAssertTrue(model.pickDefault(row.pickBefore, kind: .adBlocker), row.name)
       XCTAssertTrue(model.pickDefault(ExtensionDefaults.off, kind: .adBlocker), row.name)
-      XCTAssertEqual(model.scope(of: ubol, in: work), .disabled, "\(row.name): off at once")
+      XCTAssertTrue(offEverywhere(ubol), "\(row.name): off at once")
       let removal = try XCTUnwrap(model.adBlockerRemoval, "\(row.name): uninstalling")
       await removal.value
       XCTAssertFalse(controller.installed.contains { $0.id == ubol }, "\(row.name): uninstalled")
@@ -666,12 +826,12 @@ final class ExtensionsModelTests: XCTestCase {
         XCTAssertEqual(model.adBlockerComesWithImport, on, "\(landing.name): Dew's own waits for it")
       }
       if landing.noneMeanwhile { model.pickDefault(ExtensionDefaults.off, kind: .adBlocker) }
-      model.expectInstall(ubol, scope: landing.brings == false ? .disabled : .global, announce: landing.announce)
+      model.expectInstall(ubol, target: landing.brings == false ? .off : .everywhere, announce: landing.announce)
       controller.installed.append(ubolInfo)
       model.reloadInstalled()
       await model.withdrawnUninstall?.value
       XCTAssertEqual(controller.installed.contains { $0.id == ubol }, landing.stays, landing.name)
-      XCTAssertEqual(model.scope(of: ubol, in: work), landing.stays ? .global : .disabled, landing.name)
+      XCTAssertTrue(landing.stays ? onEverywhere(ubol) : offEverywhere(ubol), landing.name)
       XCTAssertEqual(model.settings.defaultAdBlocker, landing.setting, "\(landing.name): the setting")
       XCTAssertFalse(model.adBlockerComesWithImport, "\(landing.name): in, nothing waits")
     }
@@ -711,14 +871,13 @@ final class ExtensionsModelTests: XCTestCase {
 
   func testReinstalledAfterAnUninstallItIsANewInstallAgain() async throws {
     // Uninstalled, then chosen again as the default password manager (Settings › Passwords): the install that follows
-    // gets the prompt's scope and is reported new (the default's pin). A remembered id made it come back unpinned and
-    // switched off.
+    // gets the prompt's choice and is reported new (the default's pin).
     let info = try XCTUnwrap(controller.installed.first { $0.id == onePassword })
     try await model.uninstall(onePassword)
-    model.expectInstall(onePassword, scope: .global)
+    model.expectInstall(onePassword, target: .everywhere)
     controller.installed.append(info)
     model.reloadInstalled()
-    XCTAssertEqual(model.scope(of: onePassword, in: work), .global)
+    XCTAssertEqual(model.onProfiles(onePassword), [personal, workProfile])
     XCTAssertEqual(model.newlyInstalledID, onePassword)
   }
 
@@ -772,62 +931,52 @@ final class ExtensionsModelTests: XCTestCase {
   func testARefusedUninstallChangesNothing() async {
     struct Refused: Error {}
     model.setDefaultPasswordManager(onePassword)
-    model.setPinned(onePassword, in: nil, pinned: true)
+    model.setPinned(onePassword, in: work, pinned: true)
     controller.uninstallError = Refused()
     do {
       try await model.uninstall(onePassword)
       XCTFail("Chrome refused: it throws")
     } catch {}
     XCTAssertNotNil(model.info(onePassword))
-    XCTAssertEqual(model.scope(of: onePassword, in: work), .global, "still active")
+    XCTAssertTrue(model.isActive(onePassword, in: work), "still on")
     XCTAssertTrue(model.isPinned(onePassword, in: work), "still pinned")
     XCTAssertEqual(model.settings.defaultPasswordManager, onePassword, "still the default")
   }
 
-  func testDefaultPasswordManagerAndAdBlockerAreActiveEverywhere() async {
-    // The default password manager scoped to one workspace (installed as the default through "Only add to
-    // <workspace>") stays on in Chrome in every other workspace too.
+  func testDefaultPasswordManagerAndAdBlockerAreOnInEveryProfile() async {
+    // A default password manager off in a profile would lose its content scripts in pages kept open there.
     model.setDefaultPasswordManager(onePassword)
     model.setDefaultAdBlocker(ubol)
-    model.setPinned(onePassword, in: nil, pinned: true)
-    model.move(onePassword, to: .workspace(home), from: home)
-    model.move(ubol, to: .disabled, from: work)
-    model.move(grammar, to: .workspace(home), from: home)
-    XCTAssertTrue(model.isPinned(onePassword, in: home))
-    await model.syncChromeEnabledState(for: work)
-    XCTAssertFalse(controller.installed.first { $0.id == onePassword }!.isEnabled)
-    XCTAssertEqual(Set(model.activateDefaultsEverywhere()), [onePassword, ubol])
-    for workspace in [work, home, UUID()] {
-      XCTAssertEqual(model.scope(of: onePassword, in: workspace), .global)
-      XCTAssertEqual(model.scope(of: ubol, in: workspace), .global)
+    model.setOn(onePassword, false, inProfiles: [personal, workProfile])
+    model.setOn(ubol, false, inProfiles: [workProfile])
+    for profile in [personal, workProfile, UUID()] {
+      XCTAssertTrue(model.isOn(onePassword, inProfile: profile))
+      XCTAssertTrue(model.isOn(ubol, inProfile: profile))
     }
-    XCTAssertTrue(model.isPinned(onePassword, in: work), "pin kept")
-    XCTAssertEqual(model.scope(of: grammar, in: work), .disabled, "other extensions keep their scope")
-    await model.syncChromeEnabledState(for: work)
-    XCTAssertTrue(controller.installed.first { $0.id == onePassword }!.isEnabled)
-    XCTAssertEqual(model.activateDefaultsEverywhere(), [], "nothing left to move")
-    // Built-in defaults / defaults not installed: nothing to do.
+    await model.syncChromeEnabledState()
+    XCTAssertTrue(enabledInChrome(onePassword))
+    // No longer the default: its own state again.
     model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
-    model.setDefaultAdBlocker("not.installed")
-    model.move(onePassword, to: .workspace(home), from: home)
-    XCTAssertEqual(model.activateDefaultsEverywhere(), [])
-    XCTAssertEqual(model.scope(of: onePassword, in: work), .disabled)
+    XCTAssertFalse(model.isOn(onePassword, inProfile: personal))
   }
 
   func testSettingsPersistAndDecodeLegacyGaps() throws {
     let persistence = InMemoryExtensionSettingsPersistence()
-    let first = ExtensionsModel(controller: controller, persistence: persistence)
-    first.setPinned(onePassword, in: work, pinned: true)
-    let second = ExtensionsModel(controller: controller, persistence: persistence)
-    XCTAssertTrue(second.isPinned(onePassword, in: work))
+    let first = ExtensionsModel(controller: controller, persistence: persistence, host: host)
+    first.setDefaultAdBlocker(ubol)
+    let second = ExtensionsModel(controller: controller, persistence: persistence, host: host)
+    XCTAssertEqual(second.settings.defaultAdBlocker, ubol)
     let decoded = try JSONDecoder().decode(ExtensionSettings.self, from: Data(#"{"globalActiveIDs":["x"]}"#.utf8))
     XCTAssertEqual(decoded.globalActiveIDs, ["x"])
+    XCTAssertFalse(decoded.profilesMigrated, "an earlier build's file: migrated at the next launch")
     XCTAssertEqual(decoded.defaultAdBlocker, ExtensionDefaults.builtIn)
     // Earlier builds stored the built-in choice under its name then: it reads as Dew's.
     let old = standIn("earlierBuiltIn", for: EarlierNames.builtInExtensionChoice)
     let earlier = try JSONDecoder().decode(ExtensionSettings.self, from: Data(#"{"defaultPasswordManager":"\#(old)","defaultAdBlocker":"\#(old)"}"#.utf8))
     XCTAssertEqual(earlier.defaultPasswordManager, ExtensionDefaults.builtIn)
     XCTAssertEqual(earlier.defaultAdBlocker, ExtensionDefaults.builtIn)
+    let states = ExtensionProfileStates([onePassword: [personal.uuidString: .pinned]])
+    XCTAssertEqual(try JSONDecoder().decode(ExtensionProfileStates.self, from: JSONEncoder().encode(states)), states)
   }
 
   /// Pins were gone after every restart. The model starts at launch before the engine has listed Chrome's
@@ -836,15 +985,14 @@ final class ExtensionsModelTests: XCTestCase {
   func testPinsSurviveARelaunchBeforeTheEngineListsExtensions() {
     let persistence = InMemoryExtensionSettingsPersistence()
     let memory = InMemoryExtensionsBarMemoryStore()
-    let first = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory)
+    let first = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory, host: host)
     first.setPinned(onePassword, in: work, pinned: true)
-    first.move(grammar, to: .workspace(work), from: work)
     first.setPinned(grammar, in: work, pinned: true)
 
     let installed = controller.installed
     controller.installed = []
     controller.isInstalledListCurrent = false
-    let relaunched = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory)
+    let relaunched = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory, host: host)
     XCTAssertFalse(relaunched.isInstalledListCurrent, "not listed yet: views say nothing about what's installed")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "not listed yet: nothing pruned")
     XCTAssertTrue(relaunched.isPinned(grammar, in: work))
@@ -860,19 +1008,19 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(relaunched.shownPinnedExtensions(in: work).map(\.id), pinsBefore, "listed unchanged: nothing moves")
     XCTAssertTrue(relaunched.remembered.isEmpty, "the engine's list is the bar's from now on")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work), "listed: pins kept")
-    XCTAssertEqual(relaunched.scope(of: grammar, in: work), .workspace(work))
     XCTAssertTrue(relaunched.isPinned(grammar, in: work))
 
     controller.installed = installed.filter { $0.id != grammar }
     relaunched.reloadInstalled()
-    XCTAssertFalse(relaunched.settings.workspacePinnedIDs.values.contains { $0.contains(grammar) }, "uninstalled: leaves the lists")
+    XCTAssertFalse(relaunched.pinnedExtensions(in: work).map(\.id).contains(grammar), "uninstalled: leaves the pins")
+    XCTAssertFalse(relaunched.isOn(grammar, inProfile: personal), "and Personal still has it off")
     XCTAssertTrue(relaunched.isPinned(onePassword, in: work))
     XCTAssertEqual(memory.saved?.extensions.map(\.id), controller.installed.map(\.id), "kept for the next launch")
 
     // Removed while Dew wasn't running: drawn from the first frame, gone once the engine's list comes without it.
     controller.installed = []
     controller.isInstalledListCurrent = false
-    let third = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory)
+    let third = ExtensionsModel(controller: controller, persistence: persistence, barMemory: memory, host: host)
     XCTAssertEqual(third.shownPinnedExtensions(in: work).map(\.id), [onePassword])
     controller.installed = installed.filter { $0.id != grammar && $0.id != onePassword }
     controller.isInstalledListCurrent = true
@@ -887,7 +1035,7 @@ final class ExtensionsModelTests: XCTestCase {
 
     // Nothing kept (a first launch, or a profile with no extensions): nothing drawn until the engine lists them.
     let fresh = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(),
-                                barMemory: InMemoryExtensionsBarMemoryStore())
+                                barMemory: InMemoryExtensionsBarMemoryStore(), host: InMemoryExtensionProfilesHost())
     XCTAssertTrue(fresh.shown.isEmpty)
   }
 
@@ -942,85 +1090,60 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(ExtensionsBarMemory.load(from: uncopied)?.icons["a"], first, "an entry without a copy: the engine's icon")
   }
 
-  func testOverlappingChromeSyncsEndOnTheLastWorkspace() async {
-    // Two quick workspace switches each start a sync. Run together, the second worked from the list before the first's
-    // changes (nothing to do), and the first, finishing last, left Chrome matching the workspace before.
+  func testOverlappingChromeSyncsEndOnTheLastStates() async {
+    // Two quick edits each start a sync. Run together, the second worked from the list before the first's changes
+    // (nothing to do), and the first, finishing last, left Chrome matching the states before.
     let slow = SlowExtensionsController()
-    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
-    model.move(grammar, to: .workspace(work), from: work)
-    model.move(ubol, to: .workspace(home), from: home)
-    let first = Task { await model.syncChromeEnabledState(for: work) }
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence(), host: InMemoryExtensionProfilesHost())
+    model.setOn(grammar, true, inProfiles: [personal])
+    model.setOn(ubol, false, inProfiles: [personal])
+    let first = Task { await model.syncChromeEnabledState() }
     try? await Task.sleep(nanoseconds: 20_000_000)  // the first is in its first setEnabled
-    await model.syncChromeEnabledState(for: home)
+    model.setOn(grammar, false, inProfiles: [personal])
+    model.setOn(ubol, true, inProfiles: [personal])
+    await model.syncChromeEnabledState()
     await first.value
     let enabled = Set(slow.installed.filter(\.isEnabled).map(\.id))
-    XCTAssertEqual(enabled, [onePassword, ubol], "Chrome matches the workspace switched to last")
+    XCTAssertEqual(enabled, [onePassword, ubol], "Chrome matches the last states")
     XCTAssertEqual(Set(model.installed.filter(\.isEnabled).map(\.id)), [onePassword, ubol])
-  }
-
-  /// A switch tells an extension is going before Chrome hears it (its pages are freed first), and its pages in the
-  /// workspace left wait until Chrome matches that workspace again, also when the switch back comes while the extension
-  /// is still being turned off. One off in the page's own workspace is never waited for, nor one Chrome can't turn on.
-  func testPagesWaitForAnExtensionAWorkspaceSwitchTurnedOff() async {
-    let slow = SlowExtensionsController()
-    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
-    model.move(ubol, to: .workspace(home), from: home)
-    var log: [String] = []
-    model.onTurningOff = { [home, work] id in
-      log.append("off \(id == self.ubol), still on in Chrome \(slow.installed.first { $0.id == id }!.isEnabled)")
-      XCTAssertTrue(model.waitsForChrome(id, in: home), "going: its page doesn't load")
-      XCTAssertFalse(model.waitsForChrome(id, in: work), "off in Work itself: nothing to wait for")
-    }
-    model.onChromeSynced = { log.append("synced, waits \(model.waitsForChrome(self.ubol, in: self.home))") }
-    XCTAssertFalse(model.waitsForChrome(ubol, in: home), "on: its page loads")
-
-    let away = Task { await model.syncChromeEnabledState(for: work) }
-    for _ in 0..<1000 where log.isEmpty { await Task.yield() }  // in the call turning it off
-    await model.syncChromeEnabledState(for: home)
-    await away.value
-    XCTAssertEqual(log, ["off true, still on in Chrome true", "synced, waits true", "synced, waits false"])
-
-    await model.syncChromeEnabledState(for: work)
-    XCTAssertTrue(model.waitsForChrome(ubol, in: home), "until the switch back")
-    XCTAssertFalse(model.waitsForChrome(onePassword, in: home), "on everywhere: never turned off")
-    slow.refusesEnabling = true
-    await model.syncChromeEnabledState(for: home)
-    XCTAssertFalse(model.waitsForChrome(ubol, in: home), "Chrome couldn't turn it on: its page loads, and says so")
   }
 
   /// A Chrome call that never returns holds the next sync only for the timeout, not until a relaunch.
   func testAStuckChromeSyncLetsTheNextRunAfterTheTimeout() async {
     let slow = SlowExtensionsController()
     slow.firstCallDelay = 30_000_000_000
-    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence(), host: InMemoryExtensionProfilesHost())
     model.chromeSyncTimeout = .milliseconds(200)
-    model.move(grammar, to: .workspace(work), from: work)
-    model.move(ubol, to: .workspace(home), from: home)
-    let stuck = Task { await model.syncChromeEnabledState(for: work) }
+    model.setOn(grammar, true, inProfiles: [personal])
+    model.setOn(ubol, false, inProfiles: [personal])
+    let stuck = Task { await model.syncChromeEnabledState() }
     defer { stuck.cancel() }
     try? await Task.sleep(nanoseconds: 20_000_000)  // the first is in its stuck setEnabled
+    model.setOn(grammar, false, inProfiles: [personal])
+    model.setOn(ubol, true, inProfiles: [personal])
     let start = ContinuousClock.now
-    await model.syncChromeEnabledState(for: home)
+    await model.syncChromeEnabledState()
     XCTAssertLessThan(ContinuousClock.now - start, .seconds(2), "the next sync ran after the timeout")
-    XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword, ubol], "Chrome matches home meanwhile")
+    XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword, ubol], "Chrome matches the last states meanwhile")
   }
 
   /// A slow Chrome call that returns after the next sync took over: the slow sync stops there, so it doesn't carry on
-  /// with the old workspace's plan and leave Chrome matching that workspace.
+  /// with the old plan and leave Chrome matching the states before.
   func testASlowChromeSyncStopsOnceTheNextTookOver() async {
     let slow = SlowExtensionsController()
     slow.firstCallDelay = 400_000_000
-    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence(), host: InMemoryExtensionProfilesHost())
     model.chromeSyncTimeout = .milliseconds(200)
-    model.move(grammar, to: .workspace(work), from: work)
-    model.move(ubol, to: .workspace(home), from: home)
-    let other = UUID()  // neither's own extension: its plan agrees with the slow call's, so only what follows it counts
-    // Work's plan: uBlock off (the slow call), then Grammar Helper on.
-    let first = Task { await model.syncChromeEnabledState(for: work) }
+    // The first plan: uBlock off (the slow call), then Grammar Helper on.
+    model.setOn(grammar, true, inProfiles: [personal])
+    model.setOn(ubol, false, inProfiles: [personal])
+    let first = Task { await model.syncChromeEnabledState() }
     try? await Task.sleep(nanoseconds: 20_000_000)
-    await model.syncChromeEnabledState(for: other)
+    // The next: both off (agrees with the slow call, so only what follows it counts).
+    model.setOn(grammar, false, inProfiles: [personal])
+    await model.syncChromeEnabledState()
     await first.value  // the slow call returned
-    XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword], "Chrome matches the workspace switched to last")
+    XCTAssertEqual(Set(slow.installed.filter(\.isEnabled).map(\.id)), [onePassword], "Chrome matches the last states")
     XCTAssertEqual(Set(model.installed.filter(\.isEnabled).map(\.id)), [onePassword], "and so does Dew's list")
   }
 
@@ -1038,7 +1161,7 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertFalse(allows(popupShowing: true), "another extension's popup (or its own) is open")
     XCTAssertFalse(allows(popupOpening: true), "a click's popup is being opened")
     XCTAssertFalse(allows(somethingAsked: true), "a modal or a page's question is up")
-    XCTAssertFalse(allows(grammar), "not active in the workspace")
+    XCTAssertFalse(allows(grammar), "off in the workspace's profile")
   }
 
   // MARK: Let agents debug (`AgentDebugExtensions`)

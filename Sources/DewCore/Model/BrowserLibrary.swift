@@ -33,6 +33,11 @@ public final class BrowserLibrary {
       changeLog.touch(defaultPagePreference)
     }
   }
+  /// Each extension's state per profile: on, off or pinned (`ExtensionProfileStates`; `ExtensionsModel` reads and
+  /// changes it, live sync carries it).
+  public var extensionStates = ExtensionProfileStates() {
+    didSet { if oldValue != extensionStates { changeLog.touchSetting(SettingKey.extensionStates) } }
+  }
 
   /// The profiles (`BrowserProfile`): Personal first, then the others in the order they were made. Workspaces refer to
   /// them by id (`Workspace.profileID`), in `sortKey` order.
@@ -553,7 +558,7 @@ public final class BrowserLibrary {
   }
 
   /// `workspaces(onProfile:)` and, after them, the workspaces holding a page on that profile of its own
-  /// (`ownProfileID(of:)`): the workspaces whose extensions run in the profile (`ExtensionsSystem.workspacesOnProfile`).
+  /// (`ownProfileID(of:)`): the workspaces with pages that run in the profile.
   public func workspacesUsing(profile id: UUID) -> [Workspace] {
     let on = workspaces(onProfile: id)
     let holding = (workspaces + archivedWorkspaces).filter { ws in
@@ -598,12 +603,15 @@ public final class BrowserLibrary {
     return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }
   }
 
-  public func addProfile(_ profile: BrowserProfile) {
+  /// `copyingExtensionStates`: a profile made here starts with Personal's extensions on, off and pinned. One from another Mac doesn't: its states come with it (`webext` records), and copies made here would
+  /// be newer than them.
+  public func addProfile(_ profile: BrowserProfile, copyingExtensionStates: Bool = true) {
     guard !profiles.contains(where: { $0.id == profile.id }) else { return }
     var profile = profile
     profile.sortKey = (profiles.map(\.sortKey).max() ?? 0) + 1
     profiles.append(profile)
     changeLog.touchProfile(profile.id)
+    if copyingExtensionStates, !profile.isPersonal { extensionStates.copy(from: BrowserProfile.personalID, to: profile.id) }
   }
 
   /// Saves a renamed or recoloured profile.
@@ -625,6 +633,7 @@ public final class BrowserLibrary {
     profiles.remove(at: i)
     if defaultProfileID == id { defaultProfileID = BrowserProfile.personalID }
     changeLog.touchProfile(id)
+    extensionStates.removeProfile(id)
   }
 
   /// Every workspace's profile is in the list: one the list doesn't have (a workspace that had cookies of its own, one

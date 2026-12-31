@@ -684,8 +684,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// Profile / Incognito changed: the workspace's pages move to the new profile (shown ones reload there now,
-  /// mini-windows stay open), then visibility and activation are re-applied to the new browsers. The extensions its
-  /// workspace scope adds follow it to its new Chromium profile.
+  /// mini-windows stay open), then visibility and activation are re-applied to the new browsers. Its extensions are the
+  /// new profile's (they're per profile); its copies are checked again, as a profile's first workspace loads it.
   func workspaceProfileDidChange(_ workspace: Workspace) {
     app.engine.extensions.isolatedProfileExtensionsDidChange()
     guard !app.runtime.workspaceProfileDidChange(workspace).isEmpty else { return }

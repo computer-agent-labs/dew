@@ -648,8 +648,9 @@ public enum LiveSyncRecords {
   }
 
   /// The library settings `library`'s record holds (`tweaksOff` has a collection of its own, `tweakSettings`; the retired
-  /// agents' threads theirs, `agentRetired`).
-  nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff, SettingKey.retiredAgentThreads])
+  /// agents' threads theirs, `agentRetired`; the extensions' states go in their `webext` records).
+  nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff, SettingKey.retiredAgentThreads,
+                                                                             SettingKey.extensionStates])
 
   static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
     ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue)]

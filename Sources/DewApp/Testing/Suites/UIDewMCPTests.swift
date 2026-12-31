@@ -254,7 +254,7 @@ extension UISuites {
         ctx.expect(install.answers.isEmpty, "dew dialog accept doesn't install it", MCPTestClient.text(dialogAccept))
         // Its Add button or Return (`answerInstall`) under an outside agent's input installs nothing.
         AgentInput.refused = nil
-        await AgentInput.during(outsideAgent: true) { extensions.answerInstall(.global) }
+        await AgentInput.during(outsideAgent: true) { extensions.answerInstall(.everywhere) }
         let installRefusal = AgentInput.refused
         AgentInput.refused = nil
         ctx.expect(install.answers.isEmpty && installRefusal?.contains("only the person adds an extension") == true,

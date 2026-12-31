@@ -256,14 +256,16 @@ public enum SettingKey {
   public static let defaultProfileId = "defaultProfileId"
   public static let linkPreviewMode = "linkPreviewMode"
   /// Pinned extensions as earlier builds kept them: written by the storage move ("v5-dew-storage"), read by no
-  /// build (Dew's pins are in `ExtensionSettings`), so not among `all`.
+  /// build (pins are per profile in `extensionStates`), so not among `all`.
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
+  /// `BrowserLibrary.extensionStates` (JSON).
+  public static let extensionStates = "extensionStates"
   /// `BrowserLibrary.tweaksOff`.
   public static let tweaksOff = "tweaksOff"
   /// `BrowserLibrary.retiredAgentThreads`: agents' threads deleted or turned private, by id, with when (seconds), and
   /// which were turned private (`privatelyRetiredAgentThreads`): `RetiredAgentThreadsSetting`.
   public static let retiredAgentThreads = "retiredAgentThreads"
-  public static let all = [defaultProfileId, linkPreviewMode, tweaksOff, retiredAgentThreads]
+  public static let all = [defaultProfileId, linkPreviewMode, extensionStates, tweaksOff, retiredAgentThreads]
 }
 
 /// The setting `SettingKey.retiredAgentThreads` holds.

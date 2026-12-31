@@ -75,6 +75,13 @@ public enum DataFormat {
     "app:v40-history-indexes",
     // Marks workspace records with an icon picture to be applied again: an older build applies what it knows of them.
     "app:v41-workspace-icon-pictures",
+    // Applies the account's extension records again, now as profiles' states. An older build reads the records' fields
+    // it knows and the per-workspace lists as they were moved; it can drop the states' setting row (a whole-library save)
+    // and each account entry's states in extensions.json, so that file keeps copies at keys it leaves alone, read back
+    // by this build (`ExtensionSettings.statesCopy`). The account's records it took in come back unapplied
+    // (`LiveSyncLedger.applyLearnedAgain`: this migration's set), so their states are taken again, not sent over. What an
+    // older build changes here meanwhile stays in its own lists.
+    "app:v42-extension-profiles",
     "hindsight:v1",
   ]
 

@@ -1246,6 +1246,14 @@ final class ImportSystem {
   private func startExtensions(_ flow: ImportFlow, summary: BrowserImportSummary) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
+    // Installed already: on in the profiles they came for, where they were on (nothing is turned off).
+    if let model = commands.extensions?.model {
+      for ext in summary.extensions where installed.contains(ext.id) && !ext.onProfiles.isEmpty {
+        model.setOn(ext.id, true, inProfiles: model.profileIDs.filter(ext.onProfiles.contains))
+      }
+    }
+    // Ones from folders wait for the person on `dew://unpacked-extensions` (recorded for it); the store's install by
+    // themselves.
     flow.extensions = offered.filter { !$0.isFromFolder }
     if !flow.extensions.isEmpty { installExtensions(flow) }
     let folders = summary.extensions.filter(\.isFromFolder)

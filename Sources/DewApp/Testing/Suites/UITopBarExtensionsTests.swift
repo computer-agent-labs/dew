@@ -3,6 +3,7 @@
 #endif
 import AppKit
 import DewCore
+import DewEngine
 
 /// The workspace's pinned extensions in the main page's title pill, between reload and Copy link, and
 /// Ask Dew just left of Lazy Search. Every pin the row has room for is an icon, newest leftmost; a row too narrow folds
@@ -501,7 +502,8 @@ extension UISuites {
     }
 
     // A switch between two workspaces that pin the same extensions: the icons, the puzzle and its dropdown are the front
-    // workspace's (their popups hang from them, their badges unpin there), never the one switched away from.
+    // workspace's (their popups hang from them, their badges unpin there), never the one switched away from. Pins are per
+    // profile (one pin list for all the workspaces on a profile), so B is on a profile of its own.
     s.test("topbar extensions: two workspaces pinning the same ones; after a switch the icons and the puzzle act on the one in front",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -515,12 +517,21 @@ extension UISuites {
       let b = try await ctx.workspace(d, "Pins B", tree: [("b", [])], urls: [try ctx.fixture("/nav/a.html")])
       let wsA = try ctx.unwrap(UUID(uuidString: a.ws), "A's id")
       let wsB = try ctx.unwrap(UUID(uuidString: b.ws), "B's id")
+      let profileB = app.actions.createProfile(name: "E2E Pins B \(Int.random(in: 1000...9999))")
+      let workspaceB = try ctx.unwrap(app.library.workspace(withID: wsB), "B's workspace")
+      app.actions.setProfile(profileB.id, for: workspaceB)
+      ctx.onCleanup {
+        app.actions.setProfile(BrowserProfile.personalID, for: workspaceB)
+        app.actions.deleteProfile(profileB.id)
+      }
+      let profiles = [BrowserProfile.personalID, profileB.id]
       let made = [try await ctx.probeExtension(),
                   try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
                   try await Self.madeExtension(ctx, name: "Password Keeper", symbol: "key.fill", color: .systemBlue),
                   try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple)]
       for info in made {
         try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+        model.setOn(info.id, true, inProfiles: profiles)
         for ws in [wsA, wsB] { model.setPinned(info.id, in: ws, pinned: false) }
       }
       ctx.onCleanup {
@@ -540,6 +551,13 @@ extension UISuites {
         // The pointer off the bars: no hover, no tooltip.
         await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
       }
+      /// B's profile is its own Chromium profile: its popups open once the engine has `ids` there.
+      @MainActor func inB(_ ids: [String], _ what: String) async throws {
+        try await ctx.waitUntil("B's profile has \(what)", timeout: 60, poll: 0.25) {
+          let there = await DewEngineBootstrap.isolatedProfileExtensions(app.engine, profileID: profileB.id.uuidString)?.map(\.id) ?? []
+          return ids.allSatisfy(there.contains)
+        }
+      }
       /// `id`'s popup is open for B and hangs from `anchor`; then it closes.
       @MainActor func popupHangs(from anchor: NSRect, _ id: String, _ what: String) async throws {
         try await ctx.waitUntil("\(id)'s popup is B's and hangs from \(what)", timeout: 10) {
@@ -553,6 +571,7 @@ extension UISuites {
       // The same one pinned in both: after the switch the icon is B's, and its popup is B's, hanging from it.
       let shared = made[0].id
       for ws in [wsA, wsB] { model.setPinned(shared, in: ws, pinned: true) }
+      try await inB([shared], "the shared one")
       try await front(a, "a")
       try await ctx.waitUntil("A's icon", timeout: 5) { icon(a.ws, shared) != nil }
       try await front(b, "b")
@@ -561,29 +580,27 @@ extension UISuites {
       await E2EInput.click(at: middle(sharedIcon), in: w)
       try await popupHangs(from: sharedIcon, shared, "B's icon")
 
-      // Four pinned in each: the three on everywhere (one pin list for all workspaces), then one on in that workspace only
-      // (A's Night Owl, B's Clip Notes), so each puzzle holds the third and its own. After the switch the puzzle and the
-      // icons are B's.
+      // Four pinned in each: the three pinned in both profiles, then one on in that profile only (A's Night Owl, B's Clip
+      // Notes), so each puzzle holds the third and its own. After the switch the puzzle and the icons are B's.
       let ownA = made[3].id
       let ownB = try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen).id
       try await ctx.waitUntil("Dew lists Clip Notes", timeout: 10) { model.installed.contains { $0.id == ownB } }
       model.setPinned(ownA, in: wsA, pinned: false)
       model.setPinned(ownB, in: wsB, pinned: false)
-      model.enableInWorkspace(ownA, workspace: wsA)
-      model.enableInWorkspace(ownB, workspace: wsB)
+      model.setOn(ownA, false, inProfiles: [profileB.id])
+      model.setOn(ownB, false, inProfiles: [BrowserProfile.personalID])
       ctx.onCleanup {
-        for (id, ws) in [(ownA, wsA), (ownB, wsB)] {
-          model.setPinned(id, in: ws, pinned: false)
-          model.move(id, to: .global, from: ws)
-        }
+        for (id, ws) in [(ownA, wsA), (ownB, wsB)] { model.setPinned(id, in: ws, pinned: false) }
+        for id in [ownA, ownB] { model.setOn(id, true, inProfiles: profiles) }
       }
-      for info in made[1...2] { model.setPinned(info.id, in: wsB, pinned: true) }
+      for info in made[1...2] { for ws in [wsA, wsB] { model.setPinned(info.id, in: ws, pinned: true) } }
       model.setPinned(ownA, in: wsA, pinned: true)
       model.setPinned(ownB, in: wsB, pinned: true)
       let everywhere = made.prefix(3).map(\.id)
       let fourA = model.pinnedExtensions(in: wsA).map(\.id), four = model.pinnedExtensions(in: wsB).map(\.id)
       try ctx.require(fourA == everywhere + [ownA] && four == everywhere + [ownB], "the same three, then each its own",
                       "A \(fourA) / B \(four)")
+      try await inB(four, "its four")
       try await front(a, "a")
       try await ctx.waitUntil("A's puzzle", timeout: 5) { puzzle(a.ws) != nil }
       try await front(b, "b")
@@ -621,6 +638,17 @@ extension UISuites {
       try await front(a, "a")
       try await ctx.waitUntil("A's puzzle back, none of B's", timeout: 5) {
         puzzle(a.ws) != nil && icon(a.ws, fourA[2]) != nil && icon(b.ws, fourA[0]) == nil
+      }
+
+      // Off in Personal (Chrome's own copy goes off) and still pinned in B's profile: on B's page its button reads
+      // active, as B's copy runs (VoiceOver and the speed runner go by the workspace's profile, not Chrome's own copy).
+      let offInPersonal = four[1]
+      model.setOn(offInPersonal, false, inProfiles: [BrowserProfile.personalID])
+      ctx.onCleanup { model.setOn(offInPersonal, true, inProfiles: [BrowserProfile.personalID]) }
+      try await ctx.waitUntil("Chrome's own copy off", timeout: 10) { model.info(offInPersonal)?.isEnabled == false }
+      try await front(b, "b")
+      try await ctx.waitUntil("its button on B's page reads active", timeout: 5) {
+        (UIAnchors.tagged("extension.pinned.\(b.ws).\(offInPersonal)", in: w)?.view.superview?.accessibilityValue() as? String) == "active"
       }
     }
 

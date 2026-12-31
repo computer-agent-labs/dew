@@ -81,7 +81,7 @@ final class AdBlockerSuites: E2ESuiteProvider {
           ctx.expect(env.context.webStoreTabID(for: id) == nil, "no store page opened")
           ctx.expectEqual(env.context.tabs.count, tabsBefore, "no page opened")
           ctx.expect(env.modals.modal == nil, "nothing asked")
-          ctx.expectEqual(model.scope(of: id, in: env.context.currentWorkspaceID), .global, "on in every workspace")
+          ctx.expect(model.profileIDs.allSatisfy { model.isOn(id, inProfile: $0) }, "on in every profile")
           ctx.expect(model.isPinned(id, in: env.context.currentWorkspaceID), "pinned")
           ctx.expect(model.info(id)?.isUnpacked == false, "a store install (it updates from the store)")
           ctx.expect(extensions.defaultInstall(.adBlocker) == nil, "Settings has nothing to say")

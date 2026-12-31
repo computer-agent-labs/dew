@@ -209,8 +209,8 @@ private final class ChromeOnlySignInRig {
     try await ctx.waitUntil("Dew lists \(name) and read its manifest", timeout: 10) {
       self.extensions.model.info(id) != nil && self.extensions.chromeSignInUsers[id].map { $0.uses == client } == true
     }
-    extensions.model.move(id, to: .global, from: workspace)
-    await extensions.model.syncChromeEnabledState(for: workspace)
+    extensions.model.setOnEverywhere(id, true)
+    await extensions.model.syncChromeEnabledState()
     extensions.model.dismissNewExtension()
     let tab = spare.removeFirst()
     try await front(tab)

@@ -752,21 +752,6 @@ final class LiveSyncUnreadTests: XCTestCase {
     XCTAssertEqual(b.library.tweaks.first { $0.id == syncedTweak.id }?.recipe.scope.workspaceID, seeded.work.id, "synced tweak must keep its workspace scope on Mac B")
   }
 
-  /// A private workspace whose row has a garbage id must keep its extension placements local (`keepsExtensions`).
-  func testGarbageIDOnPrivateWorkspaceKeepsExtensionsLocal() async throws {
-    _ = try await furnishAndConverge()
-    let priv = Workspace(title: "Secret")
-    priv.isPrivate = true
-    a.library.insertIntoWorkspaces(priv, at: a.library.workspaces.count)
-    try await a.round()
-
-    try await spoil(a, sql: "UPDATE workspace SET id = 'garbage-priv-ext' WHERE id = ?", arguments: [priv.id.uuidString])
-    try await a.relaunch()
-
-    XCTAssertTrue(LiveSyncRecords.keepsExtensions(ofWorkspace: priv.id.uuidString, in: a.library),
-                  "unknown workspace id must be kept local for extensions while workspace has an unreadable id")
-  }
-
   /// Corrupt immutable fields on an agent thread (`agentKind`) or event (`requestId`) must be skipped and repaired from
   /// the server instead of overwriting the account with fallback defaults.
   func testCorruptImmutableAgentFieldsRepairFromServerInsteadOfPushingDefaults() async throws {

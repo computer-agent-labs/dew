@@ -373,12 +373,12 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
         // Every other extension WebKit runs goes off too (a page with any extension has a stand-in), and comes back after.
         let others = host.statuses.map(\.id).filter { $0 != id }
-        for other in [id] + others { system.model.move(other, to: .disabled, from: app.currentWorkspaceID) }
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        for other in [id] + others { system.model.setOnEverywhere(other, false) }
+        await system.model.syncChromeEnabledState()
         // On again for the rows after this one, should a step before the row's own turning on fail.
         ctx.onCleanup {
-          for other in others { system.model.move(other, to: .global, from: app.currentWorkspaceID) }
-          await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+          for other in others { system.model.setOnEverywhere(other, true) }
+          await system.model.syncChromeEnabledState()
         }
         try await ctx.waitUntil("no extension in WebKit", timeout: 60) { host.statuses.isEmpty }
         ahead.queryItems = [URLQueryItem(name: "n", value: "current-tab-on")]
@@ -388,8 +388,8 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("that page loaded", timeout: 20) { offPage.webView.url != nil && !offPage.webView.isLoading }
         _ = await ctx.poll(timeout: 1) { WebKitExtensionBridge.shared.standIn(for: offPage) != nil }
         ctx.expect(WebKitExtensionBridge.shared.standIn(for: offPage) == nil, "a page opened while no extension is on has no stand-in", "")
-        system.model.move(id, to: .global, from: app.currentWorkspaceID)
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        system.model.setOnEverywhere(id, true)
+        await system.model.syncChromeEnabledState()
         try await ctx.waitUntil("the probe back in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
         try await ctx.waitUntil("the page's stand-in ready, made as the extension came on", timeout: 20) { WebKitExtensionBridge.shared.isStandInReady(for: offPage) }
         ctx.expect(offPage.webView.window == nil, "that page isn't shown", "")
@@ -407,8 +407,8 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         for (kind, key) in zip(["tabs.query current window", "tabs.query last-focused window", "windows.getLastFocused"], ["current", "lastFocused", "window"]) {
           ctx.expect(turnedOn[key]["url"].string == chromiumAddress, "the extension turned on: \(kind) still gives the Chromium page in front", "\(turnedOn[key]["id"].double.map { "\($0)" } ?? "-") \(turnedOn[key]["url"].string ?? "-")")
         }
-        for other in others { system.model.move(other, to: .global, from: app.currentWorkspaceID) }
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        for other in others { system.model.setOnEverywhere(other, true) }
+        await system.model.syncChromeEnabledState()
         try await ctx.waitUntil("the other extensions back in WebKit", timeout: 60) { others.allSatisfy { other in host.statuses.contains { $0.id == other && $0.loaded } } }
         // Back to the WebKit page.
         app.goToTab(webTab.id)
@@ -436,8 +436,8 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         // On in the WebKit page's workspace only: a switch to the Chromium page's workspace turns it off, the switch back on
         // again (Chrome's enabled state follows the workspace), and the page left open there still reaches its worker.
         let home = try ctx.unwrap(webTab.workspace?.id, "the WebKit page's workspace")
-        system.model.move(id, to: .workspace(home), from: home)
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        system.model.setOnOnly(id, inProfileOf: home)
+        await system.model.syncChromeEnabledState()
         app.goToTab(chromiumTab.id)
         try await ctx.waitUntil("the probe off in WebKit in the other workspace", timeout: 60) { host.statuses.first { $0.id == id } == nil }
         app.goToTab(webTab.id)
@@ -458,8 +458,8 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let reloaded = try await Self.ask(ctx, page, "ping", "3", key: "bppPong")
         ctx.expectEqual(reloaded["tabId"].double, standInTab, "after a workspace switch and back, then a reload: the page's message reaches its worker, from its stand-in")
         try await expectStandIn("after a workspace switch and back")
-        system.model.move(id, to: .global, from: home)
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        system.model.setOnEverywhere(id, true)
+        await system.model.syncChromeEnabledState()
       }
 
       s.test("an extension's own frame on a WebKit page (a web-accessible page, as an inline menu) is the extension's Chromium copy's frame: messages with its own address as the sender, storage an extension page's, a port, its tab, no native messaging; the page and another site's frame claiming to be it get nothing",
@@ -844,11 +844,11 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         // enabled state made to match.
         let system = try ctx.unwrap(app.extensions, "the extensions system")
         try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
-        system.model.move(id, to: .disabled, from: app.currentWorkspaceID)
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        system.model.setOnEverywhere(id, false)
+        await system.model.syncChromeEnabledState()
         try await ctx.waitUntil("off in WebKit", timeout: 30) { host.statuses.first { $0.id == id }?.loaded != true }
-        system.model.move(id, to: .global, from: app.currentWorkspaceID)
-        await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+        system.model.setOnEverywhere(id, true)
+        await system.model.syncChromeEnabledState()
         try await ctx.waitUntil("on in WebKit", timeout: 30) { host.statuses.first { $0.id == id }?.loaded == true }
         try await check("turned off and on")
       }
@@ -1596,7 +1596,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let system = try ctx.unwrap(app.extensions, "the extensions system")
         try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
         let workspace = system.currentWorkspaceID
-        if system.model.scope(of: id, in: workspace) != .global { system.model.move(id, to: .global, from: workspace) }
+        if system.model.isOnEverywhere(id) == false { system.model.setOnEverywhere(id, true) }
         let separate = try await page(.isolated(id: UUID().uuidString), "profiles-separate")
         try await ctx.waitForJS(separate, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 15)
 
@@ -2691,7 +2691,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let system = try ctx.unwrap(app.extensions, "the extensions system")
         try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
         let workspace = system.currentWorkspaceID
-        if system.model.scope(of: id, in: workspace) != .global { system.model.move(id, to: .global, from: workspace) }
+        if system.model.isOnEverywhere(id) == false { system.model.setOnEverywhere(id, true) }
         let separate = try await page(.isolated(id: UUID().uuidString), "apart-separate")
         try await ctx.waitForJS(separate, "document.documentElement.dataset.dewStateProbe === 'yes'", timeout: 20)
         ctx.log("separate page runs the probe")

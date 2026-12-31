@@ -90,8 +90,8 @@ public struct LiveSyncApplier {
     run.tweaks()
     run.drawnSymbols()
     run.bookmarks()
-    run.settings()
     run.extensions()
+    run.settings()
     run.tips()
     // Retirements first: a thread taken back is never made, nor are its events.
     run.agentRetired()
@@ -192,7 +192,9 @@ public struct LiveSyncApplier {
           summary.changed += 1
         } else {
           let name = f["name"]?.string ?? "Profile"
-          library.addProfile(BrowserProfile(id: id, name: name, color: color ?? ProfileColor.next(after: library.profiles.map(\.color))))
+          // Its extension states come with the account's `webext` records, not as a copy of Personal's here.
+          library.addProfile(BrowserProfile(id: id, name: name, color: color ?? ProfileColor.next(after: library.profiles.map(\.color))),
+                             copyingExtensionStates: false)
           summary.created += 1
         }
         if let order = f["order"]?.number { library.setProfileOrder(id, sortKey: order) }

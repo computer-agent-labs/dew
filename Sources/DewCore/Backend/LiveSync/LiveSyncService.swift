@@ -1183,7 +1183,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// A record as it's sent: a `webext` one against `shown` (`LiveSyncRecords.outgoingWebext`), any other as it is.
   private func outgoingExtension(_ key: LiveRecordKey, _ fields: LiveFields, against shown: LiveFields?) -> LiveFields {
     guard key.collection == LiveSyncRecords.webext else { return fields }
-    return LiveSyncRecords.outgoingWebext(fields, shown: shown) { [library] in LiveSyncRecords.keepsExtensions(ofWorkspace: $0, in: library) }
+    return LiveSyncRecords.outgoingWebext(fields, shown: shown)
   }
 
   /// The collections a whole library's records cover here.

@@ -51,9 +51,26 @@ extension ExtensionsSystem {
     return offer
   }
 
-  /// On in every workspace, or off (as it was in the other browser): where the import's other extensions land.
+  /// On in the profiles `ext` came for (off in the others), or in every profile when it names none.
   private func land(_ id: String, as ext: ImportedExtension) {
-    model.move(id, to: ext.isEnabled ? .global : .disabled, from: nil)
+    let all = model.profileIDs
+    let on = ext.profiles.isEmpty ? (ext.isEnabled ? all : []) : all.filter(ext.onProfiles.contains)
+    model.setOn(id, true, inProfiles: on)
+    model.setOn(id, false, inProfiles: all.filter { !on.contains($0) })
+  }
+
+  /// The profile they're added to: rows not added yet land there; ones Dew added move there.
+  func setUnpackedProfile(_ profile: UUID, for ids: Set<String>) {
+    let offer = unpackedOfferForPage()
+    offer.setProfile(profile, for: ids)
+    for item in offer.items where ids.contains(item.id) {
+      if let i = unpackedRecord.entries.firstIndex(where: { $0.id == item.id }) {
+        unpackedRecord.entries[i].profiles = Array(item.ext.profiles)
+        unpackedRecord.entries[i].onProfiles = Array(item.ext.onProfiles)
+      }
+      if item.state == .added, offer.canTurnOff(item.id) { land(offer.installedID(of: item.id), as: item.ext) }
+    }
+    unpackedStore.save(unpackedRecord)
   }
 
   /// Opens the page (the one open in this workspace, if there is one).

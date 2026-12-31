@@ -318,11 +318,18 @@ final class ExtensionSidePanels {
     refresh()
   }
 
-  /// Installed or enabled extensions changed: panels of extensions no longer there go.
+  /// Installed or enabled extensions changed: panels of extensions no longer there go, or no longer on in their page's
+  /// profile (Chrome's own copy is Personal's: another profile's runs its own), or turned off by Chrome for new
+  /// permissions. Their page's, not the current one's: a New Page's search open in Side on another profile isn't theirs.
   func extensionsDidChange() {
     guard let system else { return }
     let sessions = Array(pagePanels.values) + [windowPanel].compactMap { $0 }
-    for session in sessions where system.model.info(session.extensionID)?.isEnabled != true { close(session) }
+    for session in sessions {
+      let id = session.extensionID
+      let profile = session.page.flatMap { system.runtime?.tab(for: $0) }.flatMap { system.profile(forPage: $0.id) }
+      guard let info = system.model.info(id), !(info.needsPermissionApproval && !info.isEnabled),
+            system.model.isOn(id, inProfile: profile ?? system.currentProfileID) else { close(session); continue }
+    }
     refresh()
   }
 

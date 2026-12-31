@@ -276,6 +276,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// The workspace's extensions after Incognito (`ExtensionsSettingsSlot`), 12 pt below it.
   private lazy var extensionsSection: PinnedExtensionsSection? = ExtensionShellSlots.settingsSection(app: app, workspace: workspace).map { section in
     addSubview(section)
+    // Its line or tiles changing while the popover is open (none on any more, the "Pins show" line for a new profile) size it.
+    section.changed = { [weak self] in self?.fittingSizeChanged?() }
     return section
   }
   private var extensionsHeight: CGFloat {

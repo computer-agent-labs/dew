@@ -13,6 +13,8 @@ public struct UnpackedExtensionsRecord: Codable, Equatable, Sendable {
     public var browser: String
     public var manifest: String?
     public var isEnabled: Bool
+    public var profiles: [UUID]
+    public var onProfiles: [UUID]
     /// Its icon's copy, a file name in the record's folder.
     public var icon: String?
     /// Dew loaded it from the page: only these are taken out of Dew when turned off there (one the person had already,
@@ -23,13 +25,15 @@ public struct UnpackedExtensionsRecord: Codable, Equatable, Sendable {
     public var installedID: String?
 
     public init(id: String, name: String, folder: String, browser: String, manifest: String?, isEnabled: Bool,
-                icon: String?, addedByDew: Bool = false, installedID: String? = nil) {
+                profiles: [UUID] = [], onProfiles: [UUID] = [], icon: String?, addedByDew: Bool = false, installedID: String? = nil) {
       self.id = id
       self.name = name
       self.folder = folder
       self.browser = browser
       self.manifest = manifest
       self.isEnabled = isEnabled
+      self.profiles = profiles
+      self.onProfiles = onProfiles
       self.icon = icon
       self.addedByDew = addedByDew
       self.installedID = installedID
@@ -37,6 +41,27 @@ public struct UnpackedExtensionsRecord: Codable, Equatable, Sendable {
 
     /// The id it has (or would have) in Dew.
     public var dewID: String { installedID ?? id }
+
+    private enum CodingKeys: String, CodingKey {
+      case id, name, folder, browser, manifest, isEnabled, profiles, onProfiles, icon, addedByDew, installedID
+    }
+
+    /// A record written before extensions were per profile has no profiles: it lands as it was in the other browser,
+    /// on in every profile or off (`ExtensionsSystem.expectImportedInstall`).
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      id = try c.decode(String.self, forKey: .id)
+      name = try c.decode(String.self, forKey: .name)
+      folder = try c.decode(String.self, forKey: .folder)
+      browser = try c.decode(String.self, forKey: .browser)
+      manifest = try c.decodeIfPresent(String.self, forKey: .manifest)
+      isEnabled = try c.decode(Bool.self, forKey: .isEnabled)
+      profiles = try c.decodeIfPresent([UUID].self, forKey: .profiles) ?? []
+      onProfiles = try c.decodeIfPresent([UUID].self, forKey: .onProfiles) ?? []
+      icon = try c.decodeIfPresent(String.self, forKey: .icon)
+      addedByDew = try c.decodeIfPresent(Bool.self, forKey: .addedByDew) ?? false
+      installedID = try c.decodeIfPresent(String.self, forKey: .installedID)
+    }
   }
 
   public var entries: [Entry] = []
@@ -48,8 +73,8 @@ public struct UnpackedExtensionsRecord: Codable, Equatable, Sendable {
     self.openedAfterSetup = openedAfterSetup
   }
 
-  /// Ones an import found, merged in: an entry already here takes the new name, folder, manifest and on/off, and keeps
-  /// whether Dew added it (and under which id). Sorted by name.
+  /// Ones an import found, merged in: an entry already here takes the new name, folder, manifest and where it lands, and
+  /// keeps whether Dew added it (and under which id). Sorted by name.
   public mutating func merge(_ found: [Entry]) {
     for entry in found {
       if let i = entries.firstIndex(where: { $0.id == entry.id }) {
@@ -101,7 +126,8 @@ public struct UnpackedExtensionsStore: Sendable {
         if (try? FileManager.default.copyItem(at: source, to: copy)) != nil { icon = name }
       }
       return UnpackedExtensionsRecord.Entry(id: ext.id, name: ext.name, folder: folder.path, browser: browser, manifest: ext.manifest,
-                                            isEnabled: ext.isEnabled, icon: icon)
+                                            isEnabled: ext.isEnabled, profiles: Array(ext.profiles), onProfiles: Array(ext.onProfiles),
+                                            icon: icon)
     }
   }
 }
@@ -142,6 +168,6 @@ public extension UnpackedExtensionsRecord.Entry {
   /// As the import read it: what `ImportFolderExtensions` and the install's landing take.
   func imported(iconFile: URL?) -> ImportedExtension {
     ImportedExtension(id: id, name: name, iconFile: iconFile, manifest: manifest, isEnabled: isEnabled,
-                      folder: URL(fileURLWithPath: folder, isDirectory: true))
+                      profiles: Set(profiles), onProfiles: Set(onProfiles), folder: URL(fileURLWithPath: folder, isDirectory: true))
   }
 }

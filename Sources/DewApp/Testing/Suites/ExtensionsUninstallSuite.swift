@@ -64,7 +64,7 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
         @MainActor func describe(_ ws: UUID) -> String {
           guard let info = model.info(id) else { return "not installed" }
           return "\(info.version) icon=\(info.iconPNG?.count ?? 0) B popup=\(info.hasPopup) enabled=\(info.isEnabled) "
-            + "scope=\(model.scope(of: id, in: ws)) pinned=\(model.isPinned(id, in: ws)) default=\(extensions.currentPasswordManager == id)"
+            + "on=\(model.isActive(id, in: ws)) pinned=\(model.isPinned(id, in: ws)) default=\(extensions.currentPasswordManager == id)"
         }
 
         /// What Settings › Passwords does: Dashlane picked there installs in the background, with no store page and no
@@ -108,7 +108,7 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
           }
           let info = try ctx.unwrap(model.info(id), "\(label): installed")
           ctx.expectEqual(extensions.currentPasswordManager, id, "\(label): the default password manager")
-          ctx.expectEqual(model.scope(of: id, in: ws), .global, "\(label): active everywhere")
+          ctx.expectEqual(model.onProfiles(id).count, model.profileIDs.count, "\(label): on in every profile")
           ctx.expect(model.isPinned(id, in: ws), "\(label): pinned to the top bar")
           ctx.expect(extensions.icon(id) != nil, "\(label): its own icon (not the puzzle piece)", "iconPNG=\(info.iconPNG?.count ?? 0) B")
           ctx.expect(info.hasPopup && info.isEnabled, "\(label): enabled, with its popup", describe(ws))
@@ -179,8 +179,7 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
             try ctx.require(done, "gone from Dew", "installed=\(model.info(id) != nil) default=\(extensions.currentPasswordManager == id ? "it" : "other")")
             ctx.expect(await !inChrome(), "gone from Chrome")
             ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain is the password manager")
-            ctx.expect(!model.settings.knownIDs.contains(id) && !model.settings.globalPinnedIDs.contains(id)
-                       && !model.settings.globalActiveIDs.contains(id), "Dew forgot it", "\(model.settings)")
+            ctx.expect(!model.settings.knownIDs.contains(id), "Dew forgot it", "\(model.settings)")
             ctx.expect(extensions.iconFileURL(id) == nil, "its saved icon is deleted")
             // Workspaces on other profiles: the engine's sync removes their copies (loaded ones; the others when they load).
             let profiles = Array(DewEngineBootstrap.isolatedExtensionSyncState(ctx.engine).reports.keys)

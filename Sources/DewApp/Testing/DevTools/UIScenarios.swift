@@ -59,7 +59,7 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The mock engine's extensions and their settings before `wssettingsunlisted` / `wssettingsnoneon` (their reset puts
   /// them back).
-  static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
+  static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings, states: ExtensionProfileStates)?
   /// The side panel's width before `extensions` / `extensionsempty` / `extensionsscroll` set it to the usual 400 pt (600 pt
   /// for `extensionswide` / `extensionsnopm`).
   static var panelWidthBeforeScenario: CGFloat?
@@ -470,6 +470,7 @@ enum UIScenarios {
       screenpickerscreen, screenpickerscreendark, screensharing, screensharingdark, screensharingstop, screensharingstopdark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extsyncadded, extsyncaddedone, extuninstalled, extuninstalledsynced,
+      extmanager, extinstall, extwssettings, extunpacked,
       extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
@@ -1578,12 +1579,12 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(600))
       case .extensions, .extensionsdark, .extensionsempty, .extensionsscroll, .extensionswide, .extensionsnopm:
         // The Extensions panel at its usual width: with five installed (the password manager and the ad blocker, two
-        // active everywhere, one in this workspace, the unpacked one off), or with none, or (`extensionsscroll`) with nine
+        // on in every profile, one in this workspace's profile only, the unpacked one off), or with none, or (`extensionsscroll`) with nine
         // more active everywhere, so the panel scrolls (with `-AppleShowScrollBars Always`, beside a scroll bar).
         // `extensionswide`: the five at 600 pt (five columns, "Ad blocker" about its column's width), light;
         // `extensionsnopm`: the same with Dew's own passwords, so the ad blocker is the row's only default.
         if let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions, let model = app.extensions?.model {
-          UIScenarios.extensionsBeforeScenario = (mock.installed, model.settings)
+          UIScenarios.extensionsBeforeScenario = (mock.installed, model.settings, model.profileStates)
           if self == .extensionsempty {
             mock.installed = []
           } else {
@@ -1609,7 +1610,9 @@ enum UIScenarios {
           if self != .extensionsempty {
             model.setDefaultPasswordManager(self == .extensionsnopm ? ExtensionDefaults.builtIn : "aeblfdkhhhdcdjpifhhbdiojplfjncoa")
             model.setDefaultAdBlocker(ExtensionDefaults.recommendedAdBlockerID)
-            if let ws { model.move("bmnlcjabgnpnenekpadlanbbkooimhnj", to: .workspace(ws.id), from: ws.id) }
+            // Honey on only in this workspace's profile.
+            let here = model.profile(of: ws?.id)
+            model.setOn("bmnlcjabgnpnenekpadlanbbkooimhnj", false, inProfiles: model.profileIDs.filter { $0 != here })
             model.setPinned("eimadpbcbfnmbkopoojfekhnkhdbieeh", in: ws?.id, pinned: true)
           }
         }
@@ -1622,6 +1625,8 @@ enum UIScenarios {
         app.rightPanel.width = wide ? 600 : RightPanelState.initialWidth
         app.rightPanel.sideViewType = .extensions
         app.rightPanel.showing = true
+      case .extmanager, .extinstall, .extwssettings, .extunpacked:
+        await UIScenarios.setUpExtensionScenario(self, app: app, ws: ws)
       case .miniwindow:
         if let t = ws?.primaryTabs.first { app.effects.openMiniWindows(for: [t]) }
       case .minilinktip:
@@ -1655,13 +1660,14 @@ enum UIScenarios {
         // Workspace Settings before the engine's first listing after launch (nothing to say about extensions yet), and
         // once listed with none on in the workspace (the line shows).
         if let mock = (app.engine.underlying as? MockBrowserEngine)?.mockExtensions, let model = app.extensions?.model, let ws {
-          UIScenarios.extensionsBeforeScenario = (mock.installed, model.settings)
+          UIScenarios.extensionsBeforeScenario = (mock.installed, model.settings, model.profileStates)
           if self == .wssettingsunlisted {
             mock.installed = []
             mock.isInstalledListCurrent = false
             model.reloadInstalled()
           } else {
-            for info in model.activeExtensions(in: ws.id) { model.move(info.id, to: .disabled, from: ws.id) }
+            let profile = model.profile(of: ws.id)
+            for info in model.activeExtensions(in: ws.id) { model.setOn(info.id, false, inProfiles: [profile]) }
           }
         }
         ws?.liveState.editingAttribute = .settings
@@ -2637,6 +2643,8 @@ enum UIScenarios {
       case .quitdownloads:
         if app.commandSystem?.env.modals.modal == .quitting { app.commandSystem?.env.modals.dismiss() }
         for entry in app.downloads.activeEntries { entry.item?.cancel() }
+      case .extmanager, .extinstall, .extwssettings, .extunpacked:
+        await UIScenarios.resetExtensionScenario(self, app: app)
       case .extasksformore, .extasksremoval:
         app.extensions?.answerExtensionPrompt(allow: false)
         app.cards.dismissAllInWindow()
@@ -3021,7 +3029,7 @@ enum UIScenarios {
           mock.installed = before.installed
           mock.isInstalledListCurrent = true
           model.reloadInstalled()
-          model.replaceSettings(before.settings)
+          model.replaceSettings(before.settings, states: before.states)
         }
         UIScenarios.extensionsBeforeScenario = nil
       case .rename:

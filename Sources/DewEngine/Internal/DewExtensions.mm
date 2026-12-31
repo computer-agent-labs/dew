@@ -1348,6 +1348,7 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
   __weak DewEngineCore* weakSelf = self;
   NSString* privateParent =
       tab.profileKind == DewProfileKindIncognito && OffTheRecordOfProfileSupported() ? OffTheRecordParentID(tab.profileIdentifier) : nil;
+  const BOOL isolatedTab = tab.profileKind == DewProfileKindIsolated || privateParent != nil;
   void (^open)(void) = ^{
     DewEngineCore* s = weakSelf;
     DewExtensionInfo* e = [s extensionWithIdentifier:identifier];
@@ -1355,7 +1356,9 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
       completion(nil, @"extension not installed");
       return;
     }
-    if (!e.enabled) {
+    // Chrome's own copy is the shared profile's (Personal's) to turn off; a page on an isolated profile (or its private
+    // child) runs that profile's copy, which the profile's sync enables where the extension is on there.
+    if (!e.enabled && !isolatedTab) {
       completion(nil, @"extension disabled");
       return;
     }
@@ -1712,6 +1715,7 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
   // A private page of a workspace on an isolated profile is an off-the-record child of that profile (patch 0010).
   NSString* privateParent =
       tab.profileKind == DewProfileKindIncognito && OffTheRecordOfProfileSupported() ? OffTheRecordParentID(tab.profileIdentifier) : nil;
+  const BOOL isolatedTab = tab.profileKind == DewProfileKindIsolated || privateParent != nil;
   void (^open)(void) = ^{
     DewEngineCore* s = weakSelf;
     DewExtensionInfo* e = [s extensionWithIdentifier:identifier];
@@ -1719,7 +1723,9 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
       completion(nil, @"extension not installed");
       return;
     }
-    if (!e.enabled) {
+    // Chrome's own copy is the shared profile's (Personal's) to turn off; a page on an isolated profile (or its private
+    // child) runs that profile's copy, which the profile's sync enables where the extension is on there.
+    if (!e.enabled && !isolatedTab) {
       completion(nil, @"extension disabled");
       return;
     }

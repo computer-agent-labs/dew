@@ -155,6 +155,37 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertFalse(library.profiles.contains { $0.name == "School" })
   }
 
+  /// Extensions are per profile: a source profile's extensions land in its Dew profile, on there if
+  /// they were on; the same one from two profiles is on in both.
+  func testExtensionsLandInTheirSourceProfilesDewProfile() async throws {
+    try fixture.makeChrome()
+    var payload = read(.chrome, [.session, .cookies])
+    payload.extensions = [ImportedExtension(id: "a", name: "A"), ImportedExtension(id: "b", name: "B", isEnabled: false)]
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    let personal = try await applier.apply(payload, into: .personal)
+    payload.extensions = [ImportedExtension(id: "a", name: "A", isEnabled: false), ImportedExtension(id: "c", name: "C")]
+    let work = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    let workID = try XCTUnwrap(library.profiles.first { $0.name == "Work" }).id
+    let personalID = BrowserProfile.personalID
+    XCTAssertEqual(personal.extensions.map(\.onProfiles), [[personalID], []])
+    XCTAssertEqual(personal.extensions.map(\.profiles), [[personalID], [personalID]])
+    XCTAssertEqual(work.extensions.map(\.onProfiles), [[], [workID]])
+
+    let merged = ImportedExtension.merging(personal.extensions, work.extensions)
+    XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
+    XCTAssertEqual(merged[0].onProfiles, [personalID], "on in Personal, off in Work")
+    XCTAssertEqual(merged[0].profiles, [personalID, workID])
+    XCTAssertTrue(merged[0].isEnabled)
+
+    // A profile with nothing of its own makes no Dew profile: its extensions land in Personal.
+    var extensionsOnly = read(.chrome, [.history])
+    extensionsOnly.session = []
+    extensionsOnly.extensions = [ImportedExtension(id: "d", name: "D")]
+    let school = try await applier.apply(extensionsOnly, into: BrowserImportTarget(profileName: "School"))
+    XCTAssertEqual(school.extensions.first?.onProfiles, [personalID])
+  }
+
   /// Several profiles' results: one profile's cookies coming in doesn't hide another's declined Keychain or cancel; a
   /// kind one profile just doesn't have isn't a failure when another brought it.
   func testOneProfilesSuccessDoesntHideAnothersFailure() {

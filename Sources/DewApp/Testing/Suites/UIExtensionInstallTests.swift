@@ -36,6 +36,10 @@ extension UISuites {
         env.modals.dismiss()
       }
 
+      // A second profile: the prompt offers this page's profile only, or every one (with Personal alone, Add).
+      let work = app.actions.createProfile(name: "E2E Install Work \(Int.random(in: 1000...9999))")
+      ctx.onCleanup { app.actions.deleteProfile(work.id) }
+
       // A second request replacing the first: the first is no, the second stays asked, and its own button answers it.
       let first = FakeExtensionInstallRequest(name: "E2E Install first"), second = FakeExtensionInstallRequest(name: "E2E Install second")
       deliver(first)
@@ -44,23 +48,23 @@ extension UISuites {
       try await ctx.waitUntil("the second prompt", timeout: 3) { prompted(second) }
       ctx.expectEqual(first.answers, [false], "the replaced one: no")
       ctx.expect(second.answers.isEmpty && extensions.pendingInstall === second, "the second waits for its answer")
-      // Its three buttons sit in one row, never stacked (design rule K3): they were stacked whenever "Only add to
-      // <workspace>" and "Add to all workspaces" with their key caps didn't fit the card's widest 460 pt.
-      let only = extensions.workspaceLabel(extensions.currentWorkspaceID).map { "Only \($0)" }
+      // Its three buttons sit in one row, never stacked (design rule K3): "Only <profile>" while it fits, else "This
+      // profile", then "All profiles" and Cancel.
+      let only: String? = "Only \(extensions.profileName(extensions.currentProfileID))"
       try await ctx.waitUntil("the second prompt's buttons", timeout: 3) {
         E2EViewFrames.frame("promptModal.button.Cancel", in: w) != nil
       }
       await ctx.sleep(0.3)
-      let main = [only, "This workspace"].compactMap { $0 }.lazy
+      let main = [only, "This profile"].compactMap { $0 }.lazy
         .compactMap { E2EViewFrames.frame("promptModal.button.\($0)", in: w) }.first
-      let row = [main, E2EViewFrames.frame("promptModal.button.All workspaces", in: w),
+      let row = [main, E2EViewFrames.frame("promptModal.button.All profiles", in: w),
                  E2EViewFrames.frame("promptModal.button.Cancel", in: w)]
-      ctx.expect(row.allSatisfy { $0 != nil }, "the main, All workspaces and Cancel buttons show", "\(row)")
+      ctx.expect(row.allSatisfy { $0 != nil }, "the main, All profiles and Cancel buttons show", "\(row)")
       let tops = row.compactMap { $0?.minY }
       ctx.expect(tops.count == 3 && (tops.max()! - tops.min()!) <= 1, "the three buttons share one row", "\(row)")
       // Cancel on the leading edge, the main action rightmost.
       let xs = row.compactMap { $0?.minX }
-      ctx.expect(xs.count == 3 && xs[2] < xs[1] && xs[1] < xs[0], "Cancel | All workspaces | the main, left to right", "\(row)")
+      ctx.expect(xs.count == 3 && xs[2] < xs[1] && xs[1] < xs[0], "Cancel | All profiles | the main, left to right", "\(row)")
       ctx.capture(w, "extension-install-prompt")
       extensions.answerInstall(nil)  // its Cancel
       ctx.expectEqual(second.answers, [false], "Cancel: no, once")

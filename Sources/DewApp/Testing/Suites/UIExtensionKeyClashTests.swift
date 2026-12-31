@@ -42,8 +42,8 @@ extension UISuites {
         info = try ctx.unwrap(ctx.engine.extensions.installed.first { $0.id == id }, "the fixture loaded (\(id))")
       }
       try await ctx.waitUntil("Dew lists it", timeout: 10) { model.info(info.id) != nil }
-      model.move(info.id, to: .global, from: workspace)
-      await model.syncChromeEnabledState(for: workspace)
+      model.setOnEverywhere(info.id, true)
+      await model.syncChromeEnabledState()
       ctx.onCleanup {
         env.modals.dismiss()
         env.settings.settings = savedSettings

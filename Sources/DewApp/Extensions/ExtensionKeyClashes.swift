@@ -35,7 +35,8 @@ extension ExtensionsSystem {
     let env = commands.env
     dewKeysObservation = StateObservation(value: { [weak self, env] in
       let settings = env.settings.settings
-      let scopes = self.map { "\($0.model.settings.globalActiveIDs)\($0.model.settings.workspaceActiveIDs.sorted { $0.key < $1.key })" } ?? ""
+      // Where each is on: every profile's states.
+      let scopes = self.map { "\($0.model.profileStates)" } ?? ""
       return "\(env.shortcuts.revision)|\(settings.shortcutPreference.rawValue)|\(settings.enableSingleKeyShortcuts)|"
         + "\(settings.overrideModifier)|\(env.context.chrome.focusMode)|\(scopes)"
     }, changed: { [weak self] _ in self?.keyClashesMayChange(announce: false) })

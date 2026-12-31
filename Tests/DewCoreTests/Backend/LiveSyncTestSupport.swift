@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import XCTest
 @testable import DewCore
 
@@ -936,6 +937,8 @@ final class LiveMac {
   let extensionsFile = InMemoryExtensionSettingsPersistence()
   /// A build from before the extensions synced: live sync has no model for them (`relaunch` to switch).
   var extensionsOlderBuild = false
+  /// How many of `AppDatabase.learnedRecordSets` its build knows, when not all (`relaunch` to switch).
+  var learnedRecords: Int?
 
   /// `newHere`: the account hasn't been used on this Mac before (its tips note when it arrived: `Tips`).
   init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary(),
@@ -1004,6 +1007,7 @@ final class LiveMac {
     }
     live.usesDoorbell = false
     if olderBuild { live.learnedRecords = AppDatabase.learnedRecordSets.firstIndex(of: AppDatabase.commandRecordKeys)! }
+    if let learnedRecords { live.learnedRecords = learnedRecords }
     // Only the test's own rounds sync.
     live.pollInterval = .seconds(3600)
     live.urgentDelay = .seconds(3600)
@@ -1020,11 +1024,29 @@ final class LiveMac {
     let controller = MockExtensionsController(sample: false)
     controller.installed = installed
     extensionsController = controller
-    let model = ExtensionsModel(controller: controller, persistence: extensionsFile)
+    // Its profiles' states are the library's: the one this Mac has now, a relaunch's too.
+    let model = ExtensionsModel(controller: controller, persistence: extensionsFile, host: CurrentLibraryHost { [unowned self] in self.library })
     model.uninstallPollDelay = .zero
     extensions = model
+    observeExtensionStates(model)
     if !extensionsOlderBuild { live.attachExtensions(model) }
   }
+
+  /// As the app's `ExtensionsSystem.observeStates`: states changed outside the model (a profile made or deleted) reach
+  /// the account's records. The library's of this launch; a relaunch watches its own.
+  private func observeExtensionStates(_ model: ExtensionsModel) {
+    let launch = library
+    withObservationTracking { _ = launch.extensionStates } onChange: { [weak self, weak model] in
+      Task { @MainActor in
+        guard let self, let model, self.extensions === model, self.library === launch else { return }
+        if self.followsExtensionStates { model.statesDidChange() }
+        self.observeExtensionStates(model)
+      }
+    }
+  }
+
+  /// False: states changed from now until the next relaunch are as an earlier build left them (nothing follows them).
+  var followsExtensionStates = true
 
   /// A Web Store extension as the engine lists it.
   static func storeExtension(_ id: String, _ name: String, unpacked: Bool = false) -> ExtensionInfo {
@@ -1078,6 +1100,8 @@ final class LiveMac {
     useIconPictures()
     session = SessionStore(database: database, library: library)
     session.startAutosave()
+    followsExtensionStates = true
+    if let extensions { observeExtensionStates(extensions) }
     live = makeLive()
     sync.setAutoSync(autoSync, showNotification: false)
     try await settle()
@@ -1210,4 +1234,18 @@ func ends(_ task: Task<Void, Never>, turns: Int = 100_000) async -> Bool {
     left -= 1
   }
   return done
+}
+
+/// The extensions' host (`ExtensionProfilesHost`) of a `LiveMac`: whichever library it has now (a relaunch loads another).
+@MainActor
+final class CurrentLibraryHost: ExtensionProfilesHost {
+  private let library: () -> BrowserLibrary
+  init(_ library: @escaping () -> BrowserLibrary) { self.library = library }
+  var extensionStates: ExtensionProfileStates {
+    get { library().extensionStates }
+    set { library().extensionStates = newValue }
+  }
+  var extensionProfileIDs: [UUID] { library().extensionProfileIDs }
+  var extensionDeletedProfileIDs: Set<UUID> { library().extensionDeletedProfileIDs }
+  func extensionProfileID(ofWorkspace id: UUID) -> UUID? { library().extensionProfileID(ofWorkspace: id) }
 }
