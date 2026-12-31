@@ -769,6 +769,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
       (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands, weak services] event in
         commands?.monitor.keyDownWillDispatch(event)
+        services?.passwords?.noteTyping(event)
         // Tips: a key is the person here, and maybe typing (a hint stays out of the way).
         services?.hints?.keyDown(event)
       }
@@ -1694,8 +1695,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app else { return }
       for presenter in ModalCards.allPresenters(app) { presenter.popupNavigated(popup) }
     }
+    app.runtime.onPopupDocumentLoaded = { [weak passwords] popup in passwords?.popupDidFinishLoading(popup) }
     app.runtime.onPopupGone = { [weak passwords, weak app] popup in
-      passwords?.popupGone(popup)
+      passwords?.popupGone(popup, closedItself: app?.runtime.popupClosesItself == true)
       if let app { ModalCards.askerGone(popup, app: app) }
     }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
@@ -1762,14 +1764,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     app.runtime.onDocumentLoadStarted = { [weak passwords, weak app] id, url in
-      passwords?.tabDidNavigate(id, url: url)
+      passwords?.tabDidNavigate(id, url: url, byPerson: app?.runtime.takePersonMove(of: id) == true)
       // Dew Agent's "Always": the tab the person asked from leaving their site ends it for that question. What an agent
       // pointed out was on the document that's gone, and so were Dew's world's contexts.
       if let app { AppExtras.appChat?.documentLoadStarted(id, url: url, in: app) }
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
     }
-    app.runtime.onDocumentLoaded = { [weak app] id in
+    app.runtime.onDocumentLoaded = { [weak passwords, weak app] id in
+      passwords?.controller.tabDidFinishLoading(id)
       app?.notificationMuting.documentChanged(id)
       app?.updateNotificationMuting()
       // Chromium's extensions page: the lines for extension keys that are also Dew's.
@@ -1788,7 +1791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.allWindows.forEach { $0.fedcmChooserGone(id) }
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
-      passwords?.tabDidClose(id)
+      passwords?.tabDidClose(id, switchesEngine: app?.runtime.switchesEngine == true)
       app?.notificationMuting.documentChanged(id)
     }
     app.runtime.onBrowserIDGone = { [weak app] browserID in

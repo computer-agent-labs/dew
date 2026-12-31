@@ -5489,6 +5489,11 @@ static BOOL DewIsValidPasswordMessage(NSDictionary* dict, NSString* type) {
     NSString* p = [dict[@"password"] isKindOfClass:[NSString class]] ? dict[@"password"] : nil;
     return u != nil && u.length <= 512 && p.length > 0 && p.length <= 1024;
   }
+  if ([type isEqualToString:@"after"]) {
+    NSString* s = [dict[@"state"] isKindOfClass:[NSString class]] ? dict[@"state"] : nil;
+    return [s isEqualToString:@"none"] || [s isEqualToString:@"login"] || [s isEqualToString:@"fresh"] ||
+           [s isEqualToString:@"code"] || [s isEqualToString:@"link"];
+  }
   if ([type isEqualToString:@"username"]) {
     NSString* u = [dict[@"username"] isKindOfClass:[NSString class]] ? dict[@"username"] : nil;
     return u.length > 0 && u.length <= 512;

@@ -216,10 +216,14 @@ public final class TabRuntime {
                                                 _ popup: any BrowserHandle, _ openerTabID: UUID) -> Void)?
   /// A pop-up's page started loading a new document (main frame), as `onDocumentLoadStarted` for a tab's.
   public var onPopupDocumentLoadStarted: (@MainActor (_ popup: any BrowserHandle) -> Void)?
+  /// A pop-up's page finished loading its document, as `onDocumentLoaded` for a tab's.
+  public var onPopupDocumentLoaded: (@MainActor (_ popup: any BrowserHandle) -> Void)?
   /// A pop-up or Peek is no longer one, every way it goes: closed by its page, the person or Dew (`closePopup`, which
   /// tells no host), or its browser made a page's (`adoptPopup`, a sign-in Peek moved into its page). Called as its entry
   /// goes, before the caller dismisses its card; the browser may be a tab's by the next turn.
   public var onPopupGone: (@MainActor (_ popup: any BrowserHandle) -> Void)?
+  /// During `onPopupGone`: the pop-up's page closed it (`window.close()`).
+  public private(set) var popupClosesItself = false
   /// The site settings changed (`sitePreferenceDidChange`), before their pages reload: the app updates what depends on
   /// the "User agent" choices (the Safari choice's page script).
   public var onUserAgentChoicesChanged: (@MainActor () -> Void)?
@@ -231,6 +235,8 @@ public final class TabRuntime {
   /// A tab's browser went away (unloaded, closed by the page or the engine), or its page was freed in place
   /// (`discard`): what belonged to its document is gone.
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
+  /// During `onBrowserGone`: the page goes on in another engine (`takeOver`).
+  public private(set) var switchesEngine = false
   /// A tab's browser actually closed/unloaded: drops caches keyed by `BrowserID` (e.g. extension action cache).
   public var onBrowserIDGone: (@MainActor (BrowserID) -> Void)?
   /// A page's FedCM chooser asks for `width` points of page (0: the one given room is gone); returns whether the app
@@ -1940,6 +1946,7 @@ public final class TabRuntime {
       return
     }
     crashReloads[tab.id] = nil
+    notePersonMove(tab)
     let wasBlank = tab.isFreshNewPage
     if let browser = browsers[tab.id], lastDocumentHosts[registeredID(of: browser)] == nil {
       let previousURL = browser.state.documentURL ?? browser.state.url ?? tab.url
@@ -1963,6 +1970,7 @@ public final class TabRuntime {
 
   public func goBack(_ tab: BrowserTab) {
     crashReloads[tab.id] = nil
+    notePersonMove(tab)
     if let b = browsers[tab.id], b.state.canGoBack { historyMoves[tab.id] = true; b.goBack(); return }
     // The page an engine switch left, frozen in place: it comes back with its whole history (a switch still showing
     // it under its cover ends first, which freezes it).
@@ -1988,6 +1996,7 @@ public final class TabRuntime {
   }
   public func goForward(_ tab: BrowserTab) {
     crashReloads[tab.id] = nil
+    notePersonMove(tab)
     if let b = browsers[tab.id], !b.state.canGoForward {
       finishEngineSwitch(of: tab)
       if let frozen = takeFrozenPage(of: tab, back: false, from: b) {
@@ -2010,6 +2019,7 @@ public final class TabRuntime {
     if tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil { reloadUnresponsivePage(tab); return }
     if tab.liveState.isCrashed, browsers[tab.id] != nil { reloadCrashed(tab); return }
     crashReloads[tab.id] = nil
+    notePersonMove(tab)
     if byPerson { cookieNudge.reloaded(page: tab.id, at: Date()) }
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
     guard let b = browsers[tab.id] else { ensureBrowser(for: tab, startsHidden: hidden); return }
@@ -3808,6 +3818,16 @@ public final class TabRuntime {
   /// change it leads to. Nothing decided is no new entry: a page Chromium keeps in its back-forward cache comes back with
   /// no navigation decision.
   private var historyMoves: [UUID: Bool] = [:]
+  /// Each page's last move by Dew's own controls (an address, Back, Forward, a reload), until its document starts:
+  /// `started` once the engine asked about it, so a navigation the page starts after it isn't taken for one.
+  private var personMoves: [UUID: (at: Date, started: Bool)] = [:]
+
+  private func notePersonMove(_ tab: BrowserTab) { personMoves[tab.id] = (Date(), false) }
+
+  /// Whether the document that just started in the page is where Dew's own controls sent it, not the page itself.
+  public func takePersonMove(of tabID: UUID) -> Bool {
+    personMoves.removeValue(forKey: tabID).map { $0.started || Date().timeIntervalSince($0.at) < 5 } ?? false
+  }
 
   /// The view to show for `tab`: the page it's leaving while its replacement in the other engine loads, else its page's
   /// (a replacement holds the page it's leaving itself, `switchEngine`).
@@ -3910,7 +3930,11 @@ public final class TabRuntime {
     errorRetry.forget(tab.id)
     forgetTrouble(of: tab.id)
     host?.pageQuestionsEnded(of: tab)
+    // The new engine starts the same move again.
+    if personMoves[tab.id] != nil { notePersonMove(tab) }
+    switchesEngine = true
     onBrowserGone?(tab.id)
+    switchesEngine = false
     tab.liveState.protectedVideoBar = nil
     attach(handle, to: tab)
     // A page draws, and runs the animation frames its draw check waits for, only in a window: it goes on screen at once,
@@ -5316,10 +5340,12 @@ public final class TabRuntime {
   /// Engine-created children still waiting for the "Open subpage?" answer.
   public var pendingSubpageCount: Int { pendingSubpages.count }
 
-  fileprivate func requestClose(_ browser: any BrowserHandle) {
+  fileprivate func requestClose(_ browser: any BrowserHandle, byItself: Bool = true) {
     if popups[registeredID(of: browser)] != nil {
       // window.close() from the popup (OAuth done): dismiss the modal, clear the source tab's link, close the handle.
+      popupClosesItself = byItself
       closePopup(browser)
+      popupClosesItself = false
       host?.popupDidClose(browser)
       return
     }
@@ -5346,7 +5372,7 @@ public final class TabRuntime {
   /// here: it freed the pages first (`freeExtensionPages`). False for a browser that's no page or pop-up of Dew's.
   fileprivate func pageLostItsExtension(_ browser: any BrowserHandle) -> Bool {
     if popups[registeredID(of: browser)] != nil {
-      requestClose(browser)
+      requestClose(browser, byItself: false)
       return true
     }
     guard let tab = tab(for: browser) else { return false }
@@ -5733,8 +5759,14 @@ public final class TabRuntime {
     // Whether a main-frame navigation that goes ahead moves in the history (`historyMoves`); one canceled or opened
     // elsewhere adds nothing. A reload keeps what the navigation before it said (a frozen page brought back reloads its
     // entry); a WebKit page names a history step by its transition alone.
-    if policy == .allow, request.isMainFrame, !request.isRedirect, request.transition != "reload", let page = tab(for: browser) {
-      historyMoves[page.id] = request.isBackForward || request.transition == "back_forward"
+    if policy == .allow, request.isMainFrame, !request.isRedirect, let page = tab(for: browser) {
+      let inHistory = request.isBackForward || request.transition == "back_forward"
+      if request.transition != "reload" { historyMoves[page.id] = inHistory }
+      if let move = personMoves[page.id], !move.started, Date().timeIntervalSince(move.at) < 5 {
+        personMoves[page.id]?.started = true
+      } else {
+        personMoves[page.id] = inHistory ? (Date(), true) : nil
+      }
     }
     return policy
   }
@@ -6578,6 +6610,10 @@ public final class TabRuntime {
       if changed.contains(.content), browser.pageEngine == .webkit, !browser.state.awaitsFirstDraw, browser.state.documentURL != nil,
          let runtime, let tab = runtime.tab(for: browser) {
         runtime.finishEngineSwitch(of: tab)
+      }
+      if changed.contains(.loading), !browser.state.isLoading, browser.state.lastError == nil, let runtime,
+         runtime.popupSource(of: browser) != nil {
+        runtime.onPopupDocumentLoaded?(browser)
       }
       // The sign-in lock ends once its chain lands on an ordinary page that finished loading.
       if changed.contains(.loading), let runtime, runtime.webKitRouting.watches || browser.pageEngine == .webkit, !browser.state.isLoading,

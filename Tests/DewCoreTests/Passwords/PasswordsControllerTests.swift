@@ -19,8 +19,11 @@ final class PasswordsControllerTests: XCTestCase {
     return controller
   }
 
-  private func send(_ controller: PasswordsController, _ json: String, origin: String = "https://github.com", main: Bool = true) {
+  /// A login sent here worked at once: `SignInOutcomeTests` has the wait for it.
+  private func send(_ controller: PasswordsController, _ json: String, origin: String = "https://github.com", main: Bool = true, tab: UUID? = nil) {
+    let tab = tab ?? self.tab
     controller.handle(name: PasswordsPageScript.messageName, body: json, origin: URL(string: origin), isMainFrame: main, tabID: tab)
+    if json.contains(#""type":"submit""#) { controller.ask(tabID: tab) }
   }
 
   private func focus(_ controller: PasswordsController, token: String? = nil, origin: String = "https://github.com", main: Bool = true, empty: Bool = true) {
@@ -995,18 +998,15 @@ final class PasswordsControllerTests: XCTestCase {
     let controller = PasswordsController(store: store)
     var prompts = 0
     controller.onPendingSave = { _, _ in prompts += 1 }
-    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
-                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#, origin: "https://github.com", tab: tab)
     XCTAssertEqual(prompts, 0)
     XCTAssertNil(controller.pendingSaves[tab])
     store.saves = true
     store.failing = true
-    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
-                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#, origin: "https://github.com", tab: tab)
     XCTAssertEqual(prompts, 0, "a store that won't say whether the login is saved (a refused read) asks nothing")
     store.failing = false
-    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
-                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#, origin: "https://github.com", tab: tab)
     XCTAssertEqual(prompts, 1)
   }
 
@@ -1037,7 +1037,7 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "gist.github.com", username: "u"), "another site's prompt stays")
     XCTAssertFalse(controller.isPromptOrphaned(byClosing: other, host: "github.com", username: "u"), "closing a page with nothing pending")
 
-    controller.handle(name: PasswordsPageScript.messageName, body: body, origin: URL(string: "https://github.com"), isMainFrame: true, tabID: other)
+    send(controller, body, origin: "https://github.com", tab: other)
     XCTAssertFalse(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"),
                    "the same login pending in another page: the prompt still has a page to save for")
     controller.tabDidClose(other)
@@ -1049,8 +1049,7 @@ final class PasswordsControllerTests: XCTestCase {
     // pending save, and the prompt still goes with the page.
     send(controller, body)
     controller.promptDidShow(for: tab)
-    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"v","password":"q"}"#,
-                      origin: URL(string: "https://gitlab.com"), isMainFrame: true, tabID: tab)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"v","password":"q"}"#, origin: "https://gitlab.com", tab: tab)
     XCTAssertEqual(controller.pendingSaves[tab]?.host, "gitlab.com")
     XCTAssertFalse(controller.isPromptOrphaned(byClosing: other, host: "github.com", username: "u"), "another page closing leaves it")
     XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "the page it was shown for closing takes it")
@@ -1071,16 +1070,14 @@ final class PasswordsControllerTests: XCTestCase {
 
     // Declined in the pop-up stays declined; the opener's own pending save isn't replaced; nothing pending hands nothing.
     let popup = UUID(), other = UUID()
-    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#,
-                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: popup)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#, origin: "https://github.com", tab: popup)
     controller.dismissSave(tabID: popup)
-    controller.handle(name: PasswordsPageScript.messageName, body: body, origin: URL(string: "https://github.com"), isMainFrame: true, tabID: popup)
+    send(controller, body, origin: "https://github.com", tab: popup)
     XCTAssertNil(controller.tabDidClose(popup, handingSaveTo: opener), "the opener keeps the save it has")
     XCTAssertEqual(controller.pendingSaves[opener]?.username, "u")
     XCTAssertNil(controller.pendingSaves[popup])
     controller.dismissSave(tabID: opener)
-    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#,
-                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: opener)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#, origin: "https://github.com", tab: opener)
     XCTAssertNil(controller.pendingSaves[opener], "a login declined in the pop-up isn't asked again over its opener")
     XCTAssertNil(controller.tabDidClose(other, handingSaveTo: opener))
   }

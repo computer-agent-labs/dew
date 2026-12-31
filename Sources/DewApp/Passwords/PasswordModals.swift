@@ -46,10 +46,12 @@ enum SavePasswordModal {
                           text: "Would you like to \(editing ? "replace the saved password" : "save this password") for \(host)?",
                           buttons: [
                             PromptCard.Button(title: "\(verb) password", role: .mainAction) { [weak system] in
+                              if system?.promptJustCameUp == true { return }
                               system?.confirmSave(host: host, originalUsername: username, username: username, password: password)
                               system?.env.modals.dismiss()
                             },
                             PromptCard.Button(title: "Not now", role: .cancelAction) { [weak system] in
+                              if system?.promptJustCameUp == true { return }
                               system?.dismissSave(host: host, username: username)
                               system?.env.modals.dismiss()
                             },

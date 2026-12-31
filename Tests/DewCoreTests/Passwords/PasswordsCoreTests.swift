@@ -305,6 +305,13 @@ final class PasswordsPageScriptTests: XCTestCase {
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"hide","token":"\#(token)","seq":8}"#), .hide(token: token, seq: 8))
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"blur","token":"\#(token)","seq":9}"#), .blur(token: token, seq: 9))
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#), .submit(token: token, username: "u", password: "p"))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"submit","token":"\#(token)","username":"u","password":"p","how":"leaving","own":true,"change":true,"form":{"name":"n","id":"i","user":true,"fresh":true}}"#),
+                   .submit(token: token, username: "u", password: "p", how: .leaving,
+                           source: .init(own: true, changes: true, form: .init(name: "n", id: "i", hasUsername: true, isFresh: true))))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"after","token":"\#(token)","state":"login","empty":true,"same":true,"form":{"name":"n"}}"#),
+                   .after(token: token, .login(.init(name: "n"), isEmpty: true, same: true)))
+    XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"after","token":"\#(token)","state":"none","early":true}"#), .after(token: token, .none(early: true)))
+    XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"after","token":"\#(token)","state":"other"}"#))
     XCTAssertEqual(PasswordsPageMessage.decode(#"{"type":"key","token":"\#(token)","key":"down"}"#), .key(token: token, key: .down))
     // Rejected
     XCTAssertNil(PasswordsPageMessage.decode(#"{"type":"fields","token":"SHORT"}"#))

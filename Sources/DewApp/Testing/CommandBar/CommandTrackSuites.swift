@@ -88,11 +88,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("submit → Save password modal") {
           _ = try await ctx.js(browser, """
             (function () { var u = document.getElementById('u'), p = document.getElementById('p');
-              u.value = 'e2e-user'; p.value = 'e2e-pass-1'; document.getElementById('login').requestSubmit(); return true; })()
+              window.__answer = 'in'; u.value = 'e2e-user'; p.value = 'e2e-pass-1'; document.getElementById('login').requestSubmit(); return true; })()
             """)
           try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
           try await UISuites().windowAtRest(ctx, "Save password modal settled", in: w)
           ctx.capture(w, "passwords-save-modal")
+          try await ctx.waitUntil("the prompt takes keys", timeout: 3) { !passwords.promptJustCameUp }
           if ctx.canUseRealInput(w) {
             await E2EInput.press(.returnKey, in: w)
           } else if case let .savePassword(host, username, password, _)? = system.env.modals.modal {
@@ -322,7 +323,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the sign-in shown later lights the key button", timeout: 5) { shown.passwords.controller.tabsWithLoginFields.contains(shown.tab) }
       }
 
-      s.test("passwords (0026 native signal): a sign-in taken away after typing asks to save at once", timeout: 60, requires: web) { ctx in
+      s.test("passwords (0026 native signal): a sign-in taken away after typing asks to save", timeout: 60, requires: web) { ctx in
         let page = try await ctx.nativeFormSignalPage(["case": "away"])
         try await ctx.waitUntil("the sign-in is found", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
         let watching = try await ctx.js(page.browser, "window.__dewFields.stats()")
@@ -736,13 +737,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let host = tab.url?.host() ?? ""
         _ = try await ctx.js(browser, """
           (function () { var u = document.getElementById('u'), p = document.getElementById('p');
-            u.value = 'e2e-mini-user'; p.value = 'e2e-mini-pass'; document.getElementById('login').requestSubmit(); return true; })()
+            window.__answer = 'in'; u.value = 'e2e-mini-user'; p.value = 'e2e-mini-pass'; document.getElementById('login').requestSubmit(); return true; })()
           """)
         try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
         ctx.expectEqual(system.env.modals.showingInMiniWindowTabID, tab.id, "shown in the mini-window")
         ctx.expect(!CommandModalLayer.showsContent(system.env.modals), "not in the main window")
         try await UISuites().windowAtRest(ctx, "mini-window Save password modal settled", in: mini)
         ctx.capture(mini, "mini-window-save-password")
+        try await ctx.waitUntil("the prompt takes keys", timeout: 3) { !passwords.promptJustCameUp }
         await E2EInput.press(.returnKey, in: mini)
         try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
         try await ctx.waitUntil("⏎ saved the login", timeout: 5) {
@@ -935,7 +937,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
               document.getElementById('login').requestSubmit(); return true; })()
             """)
           try await ctx.waitForJS(stay, "document.querySelector('h1').textContent === \"You're signed in\"", timeout: 5)
-          try await ctx.waitUntil("its save pending", timeout: 5) { passwords.controller.pendingSaves[stayPage] != nil }
+          try await ctx.waitUntil("its save pending", timeout: 10) { passwords.controller.pendingSaves[stayPage] != nil }
           ctx.expect(app.runtime.popupHandle(for: tab) != nil, "the pop-up stays open")
           // Done, as the card's button does.
           app.runtime.closePopup(stay)
@@ -1038,7 +1040,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the content script reports the login form", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
         _ = try await ctx.js(browser, """
           (function () { var u = document.getElementById('u'), p = document.getElementById('p');
-            u.value = '\(username)'; p.value = 'e2e-gone-pass'; document.getElementById('login').requestSubmit(); return true; })()
+            u.value = '\(username)'; window.__answer = 'in'; p.value = 'e2e-gone-pass'; document.getElementById('login').requestSubmit(); return true; })()
           """)
         try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
           if case .savePassword(_, username, _, _)? = system.env.modals.modal { return true } else { return false }
@@ -1119,12 +1121,123 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await press("show", as: "e2e-signs-in")
           ctx.expectEqual(asked, 0, "Show asks nothing")
           try await press("go", as: "e2e-signs-in")
-          try await ctx.waitUntil("\"Save password?\" asks", timeout: 5) {
+          try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
             if case .savePassword(_, "e2e-signs-in", _, _)? = system.env.modals.modal { return true } else { return false }
           }
           ctx.expect(!passwords.controller.hasUnsureLogin(tabID: tab), "nothing kept beside it")
           system.env.modals.dismiss()
           passwords.controller.dismissSave(tabID: tab)
+        }
+      }
+
+      // The site answers 400 ms after each send. The timeline goes to the log: when each password was sent, and when Dew
+      // asked for it.
+      s.test("passwords: \"Save password?\" waits until the login worked: not for a wrong password, and after a code step", timeout: 120, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+        @MainActor func asked() -> String? {
+          if case let .savePassword(_, _, password, _)? = system.env.modals.modal { return password } else { return nil }
+        }
+        @MainActor func openLogin() async throws -> (tab: UUID, browser: any BrowserHandle) {
+          let tabID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+          let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+          ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+          try await ctx.waitUntil("the page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+          return (tab, try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser"))
+        }
+        @MainActor func send(_ password: String, to page: (tab: UUID, browser: any BrowserHandle), answer: String, _ name: String) async throws {
+          try await ctx.waitForJS(page.browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+          try await ctx.waitUntil("the login form is found", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(page.tab) }
+          _ = try await ctx.js(page.browser, """
+            (function () { var u = document.getElementById('u'), p = document.getElementById('p'); p.focus();
+              window.__answer = '\(answer)'; u.value = 'e2e-waits'; p.value = '\(password)'; document.getElementById('login').requestSubmit(); return true; })()
+            """)
+          ctx.log(String(format: "timeline, %@: %@ sent at %.0f ms", name, password, ctx.elapsedMs))
+        }
+        /// The page says `heading`, and Dew asks nothing for a while.
+        @MainActor func staysQuiet(_ page: (tab: UUID, browser: any BrowserHandle), until heading: String, _ name: String) async throws {
+          var early = false
+          @MainActor func look() {
+            guard !early, let password = asked() else { return }
+            early = true
+            ctx.log(String(format: "timeline, %@: asked for %@ at %.0f ms", name, password, ctx.elapsedMs))
+          }
+          var there = false
+          for _ in 0..<200 where !there {
+            look()
+            there = (try? await ctx.js(page.browser, "window.__ready === true && document.querySelector('h1').textContent").string) == heading
+            await ctx.sleep(0.05)
+          }
+          ctx.expect(there, "the page says \(heading)")
+          ctx.log(String(format: "timeline, %@: \"%@\" at %.0f ms", name, heading, ctx.elapsedMs))
+          for _ in 0..<30 { look(); await ctx.sleep(0.1) }
+          ctx.expect(!early, "\(name): Dew asks nothing yet")
+          if early { system.env.modals.dismiss(); passwords.controller.dismissSave(tabID: page.tab) }
+        }
+        @MainActor func expectAsked(_ password: String, _ page: (tab: UUID, browser: any BrowserHandle), _ name: String) async throws {
+          try await ctx.waitUntil("\(name): \"Save password?\" asks for \(password)", timeout: 10) { asked() == password }
+          ctx.log(String(format: "timeline, %@: asked for %@ at %.0f ms", name, password, ctx.elapsedMs))
+        }
+
+        for (name, wrong, right, heading) in [("in the page", "wrong", "in", "Wrong password"), ("on new pages", "wrong-page", "page", "Sign in")] {
+          try await ctx.step("a wrong password, then the right one, \(name)") {
+            let page = try await openLogin()
+            try await send("e2e-mistyped", to: page, answer: wrong, name)
+            if wrong == "wrong-page" { try await ctx.waitForJS(page.browser, "location.search === '?wrong=1'", timeout: 10) }
+            try await staysQuiet(page, until: heading, name)
+            ctx.capture(w, "wrong-password-\(wrong)")
+            try await send("e2e-right", to: page, answer: right, name)
+            try await expectAsked("e2e-right", page, name)
+            try await UISuites().windowAtRest(ctx, "Save password modal settled", in: w)
+            ctx.capture(w, "right-password-\(right)")
+            system.env.modals.dismiss()
+            passwords.controller.dismissSave(tabID: page.tab)
+          }
+        }
+        // The old page's last message can come after the next page started.
+        try await ctx.step("typed and not sent, then another site's address") {
+          let name = "not sent", page = try await openLogin(), app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/passwords/signed-in.html"), resolvingAgainstBaseURL: false), "the other site")
+          other.host = "localhost"
+          // On WebKit pages, both sites are.
+          if !DRMRouteMatcher.e2eHosts.isEmpty { DRMRouteMatcher.e2eHosts.insert("localhost:\(try ctx.unwrap(other.port, "fixture port"))") }
+          try await ctx.waitForJS(page.browser, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+          try await ctx.waitUntil("the login form is found", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(page.tab) }
+          _ = try await ctx.js(page.browser, """
+            (function () { ['u', 'p'].forEach(function (id) { var e = document.getElementById(id); e.focus();
+              e.value = 'e2e-unsent'; e.dispatchEvent(new Event('input', { bubbles: true })); }); return true; })()
+            """)
+          let forward = app.runtime.onScriptMessage
+          var told = false
+          app.runtime.onScriptMessage = { name, body, origin, isMainFrame, id in
+            forward?(name, body, origin, isMainFrame, id)
+            guard name == PasswordsPageScript.messageName, id == page.tab, body.contains("\"submit\"") else { return }
+            told = true
+            ctx.log(String(format: "timeline, not sent: the old page told at %.0f ms, the page at %@", ctx.elapsedMs, page.browser.state.url?.host() ?? "none"))
+          }
+          ctx.onCleanup { app.runtime.onScriptMessage = forward }
+          app.navigate(tabID: page.tab, to: try ctx.unwrap(other.url, "the other site's address"))
+          try await staysQuiet(page, until: "You're signed in", name)
+          // A page never heard to load is looked at 5 s after it started.
+          for _ in 0..<40 where asked() == nil { await ctx.sleep(0.1) }
+          ctx.expect(asked() == nil, "not sent: Dew asks nothing later either")
+          ctx.expectEqual(passwords.offersSave(tabID: page.tab), told, "only the key button offers it, when the old page could tell")
+        }
+        for (name, answer) in [("a code in the page", "code"), ("a code on a new page", "code-page")] {
+          try await ctx.step(name) {
+            let page = try await openLogin()
+            try await send("e2e-with-code", to: page, answer: answer, name)
+            try await staysQuiet(page, until: "Enter your code", name)
+            ctx.expect(passwords.offersSave(tabID: page.tab), "the key button offers it meanwhile")
+            ctx.capture(w, "code-step-\(answer)")
+            _ = try await ctx.js(page.browser, "(function () { document.getElementById('otp').value = '123456'; document.getElementById('code').requestSubmit(); return true; })()")
+            ctx.log(String(format: "timeline, %@: code sent at %.0f ms", name, ctx.elapsedMs))
+            try await expectAsked("e2e-with-code", page, name)
+            try await UISuites().windowAtRest(ctx, "Save password modal settled", in: w)
+            ctx.capture(w, "code-taken-\(answer)")
+            system.env.modals.dismiss()
+            passwords.controller.dismissSave(tabID: page.tab)
+          }
         }
       }
 

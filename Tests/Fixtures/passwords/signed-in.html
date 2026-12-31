@@ -1,0 +1,25 @@
+<!doctype html>
+<html data-fixture="passwords.signed-in">
+<head>
+<meta charset="utf-8">
+<title>Signed in — Passwords fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<!-- Where /passwords/login.html goes once signed in. ?code=1: a code is asked for first. -->
+<h1>You're signed in</h1>
+<form id="code" action="/passwords/signed-in.html" hidden>
+  <input id="otp" name="otp" autocomplete="one-time-code" inputmode="numeric" placeholder="Code">
+  <button id="verify">Verify</button>
+</form>
+<script>
+  if (new URLSearchParams(location.search).get('code') === '1') {
+    document.querySelector('h1').textContent = 'Enter your code';
+    document.getElementById('code').hidden = false;
+  }
+  F.ready();
+</script>
+</body>
+</html>

@@ -15,12 +15,38 @@
 <body>
 <h1>Sign in</h1>
 <p>Login form for the built-in password manager E2E (content script → save prompt → suggestions → fill).</p>
-<form id="login" action="/passwords/login.html?submitted=1" method="get" onsubmit="event.preventDefault(); F.report('submitted', {u: this.username.value, n: (window.__result.submitted ? window.__result.submitted.n : 0) + 1});">
+<form id="login" action="/passwords/login.html?submitted=1" method="get" onsubmit="event.preventDefault(); F.report('submitted', {u: this.username.value, n: (window.__result.submitted ? window.__result.submitted.n : 0) + 1}); answer(this);">
   <input id="u" name="username" autocomplete="username" placeholder="Username">
   <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">
   <button id="go" type="submit">Sign in</button>
 </form>
 <script>
+// What the site answers a sign-in with (`window.__answer`, else ?answer=), after 400 ms. Nothing by default: the form stays.
+//   in: signed in, the form goes (`showLogin()` brings it back)      page: signed in, on a new page
+//   wrong: the password was wrong, its box is emptied                 wrong-page: the login form again, on a new page
+//   code: a code is asked for in the form's place, then `in`          code-page: the same on a new page, then `page`
+function answer(form) {
+  var how = window.__answer || new URLSearchParams(location.search).get('answer');
+  var head = document.querySelector('h1');
+  if (!how) return;
+  setTimeout(function () {
+    if (how === 'in') { form.style.display = 'none'; head.textContent = "You're signed in"; }
+    if (how === 'wrong') { form.password.value = ''; head.textContent = 'Wrong password'; }
+    if (how === 'code') { form.style.display = 'none'; askCode(function () { head.textContent = "You're signed in"; }); }
+    if (how === 'page') location.href = '/passwords/signed-in.html';
+    if (how === 'wrong-page') location.href = '/passwords/login.html?wrong=1';
+    if (how === 'code-page') location.href = '/passwords/signed-in.html?code=1';
+  }, 400);
+}
+function askCode(done) {
+  document.querySelector('h1').textContent = 'Enter your code';
+  var code = document.createElement('form');
+  code.id = 'code';
+  code.innerHTML = '<input id="otp" name="otp" autocomplete="one-time-code" inputmode="numeric" placeholder="Code"><button id="verify">Verify</button>';
+  code.onsubmit = function (e) { e.preventDefault(); setTimeout(function () { code.remove(); done(); }, 400); };
+  document.getElementById('login').after(code);
+}
+function showLogin() { document.getElementById('login').style.display = ''; document.querySelector('h1').textContent = 'Sign in'; }
 ['u', 'p'].forEach(function (id) {
   document.getElementById(id).addEventListener('input', function (e) { F.report('input.' + id, e.target.value.length); });
 });

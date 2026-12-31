@@ -13,9 +13,9 @@
 </style>
 </head>
 <body>
-<!-- A login form with Show and Cancel beside its submit button. Cancel takes the form away. -->
+<!-- A login form with Show and Cancel beside its submit button. Cancel takes the form away, and so does signing in. -->
 <h1>Sign in</h1>
-<form id="login" action="#" onsubmit="event.preventDefault(); F.report('submitted', true);">
+<form id="login" action="#" onsubmit="event.preventDefault(); F.report('submitted', true); setTimeout(() => this.remove(), 400);">
   <input id="u" name="username" autocomplete="username" placeholder="Username">
   <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">
   <button id="show" type="button" onclick="F.report('shown', true);">Show</button>

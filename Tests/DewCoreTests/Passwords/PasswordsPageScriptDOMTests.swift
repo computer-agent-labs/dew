@@ -1389,7 +1389,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       ("the form goes later", "", gone, ["octo hunter2 unsure"]),
       ("the page leaves", "", leave, ["octo hunter2 unsure"]),
       ("Cancel again", "", "document.getElementById('b').click();", ["octo hunter2 unsure"]),
-      ("another password, then the form goes", "", retype + gone, ["octo hunter2 unsure", "octo hunter3 sent"]),
+      ("another password, then the form goes", "", retype + gone, ["octo hunter2 unsure", "octo hunter3 left"]),
       ("sent after all", "", "document.getElementById('f').requestSubmit();", ["octo hunter2 unsure", "octo hunter2 sent"]),
       ("sent after all, then the page leaves", "", "document.getElementById('f').requestSubmit();" + leave, ["octo hunter2 unsure", "octo hunter2 sent"]),
       ("the button sends the form itself", "document.getElementById('f').requestSubmit();", "", ["octo hunter2 sent"]),
@@ -1407,6 +1407,79 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       let sent = recorder.all("submit").map { "\($0.body["username"] ?? "") \($0.body["password"] ?? "") \($0.body["how"] ?? "sent")" }
       XCTAssertEqual(sent, row.hows, row.name)
     }
+  }
+
+  // MARK: What follows a sent login
+
+  private static let signIn = "<form id='f' action='javascript:void(0)' onsubmit='return false'><input id='u' name='username' \(field)><input id='p' name='password' type='password' \(field)><button id='go'>Sign in</button></form>"
+  private static let typeAndSend = "document.getElementById('p').focus(); document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2'; document.getElementById('go').click(); "
+
+  /// An `after` message in a few words.
+  private func said(_ after: [String: Any]?) -> String? {
+    guard let after else { return nil }
+    let form = after["form"] as? [String: Any]
+    return [after["state"] as? String, (form?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }, after["same"] as? Bool == true ? "same" : nil,
+            after["empty"] as? Bool == true ? "empty" : nil, after["early"] as? Bool == true ? "early" : nil].compactMap { $0 }.joined(separator: " ")
+  }
+
+  func testThePageSaysWhatItAsksForAfterALoginIsSent() async throws {
+    let form = "document.getElementById('f')"
+    let rows: [(name: String, then: String, later: Bool, said: String)] = [
+      ("the form goes at once", "\(form).remove();", false, "none early"),
+      ("the form goes", "\(form).remove();", true, "none"),
+      ("the form is hidden", "\(form).style.display = 'none';", true, "none"),
+      ("the password is emptied", "document.getElementById('p').value = '';", true, "login password same empty"),
+      ("a code box takes its place", "\(form).innerHTML = \"<input name='otp' autocomplete='one-time-code' \(Self.field)>\";", true, "code"),
+      ("another secret takes its place", "\(form).innerHTML = \"<input name='pin' type='password' \(Self.field)>\";", true, "login pin empty"),
+      ("a new password takes its place", "\(form).innerHTML = \"<input name='n' type='password' autocomplete='new-password' \(Self.field)>\";", true, "fresh n"),
+    ]
+    for row in rows {
+      try await load(Self.signIn)
+      try await until { self.recorder.last("fields") != nil }
+      try await js(Self.typeAndSend + (row.later ? "setTimeout(function () { \(row.then) }, 400);" : row.then) + " 0")
+      try await until { self.recorder.last("after") != nil }
+      XCTAssertEqual(said(recorder.last("after")), row.said, row.name)
+      XCTAssertEqual(recorder.all("submit").count, 1, row.name)
+      let sent = try XCTUnwrap(recorder.last("submit"))
+      XCTAssertEqual(sent["own"] as? Bool, true, row.name)
+      XCTAssertEqual((sent["form"] as? [String: Any])?["name"] as? String, "password", row.name)
+      let after = try JSONSerialization.data(withJSONObject: XCTUnwrap(recorder.last("after")))
+      XCTAssertFalse(String(decoding: after, as: UTF8.self).contains("hunter2"), "\(row.name): no value in it")
+    }
+  }
+
+  /// Dew's look at a sign-in's next page: what it asks for now.
+  func testALookSaysWhatThePageAsksFor() async throws {
+    let rows: [(page: String, said: String)] = [
+      ("<p>Welcome</p>", "none"),
+      (Self.signIn, "login password empty"),
+      ("<div style='display:none'>\(Self.signIn)</div>", "none"),
+      ("<input name='otp' autocomplete='one-time-code' \(Self.field)>", "code"),
+      ("<form><input name='n' type='password' autocomplete='new-password' \(Self.field)></form>", "fresh n"),
+    ]
+    for row in rows {
+      try await load(row.page)
+      try await dispatch(.look(origin: "https://login.example.com"))
+      try await until { self.recorder.last("after") != nil }
+      XCTAssertEqual(said(recorder.last("after")), row.said, row.page)
+    }
+  }
+
+  /// One press is one report, a later one with the same login another try; a form that changes a password says so.
+  func testEachTryIsReportedOnce() async throws {
+    try await load(Self.signIn)
+    try await js(Self.typeAndSend + "0")
+    try await settle()
+    XCTAssertEqual(recorder.all("submit").count, 1, "its click and its submit event")
+    // not timing: only more than half a second between the presses matters
+    try await js("setTimeout(function () { document.getElementById('go').click(); }, 700); 0")
+    try await until { self.recorder.all("submit").count == 2 }
+
+    try await load("<form id='f' onsubmit='return false'><input id='u' name='username' \(Self.field)><input name='old' id='p' type='password' autocomplete='current-password' \(Self.field)><input name='new' id='n' type='password' autocomplete='new-password' \(Self.field)><button id='go'>Change</button></form>")
+    try await js("document.getElementById('n').value = 'hunter3'; " + Self.typeAndSend + "0")
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["change"] as? Bool, true)
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter3")
   }
 
   /// The script's own 0 ms timers have run and their messages are here.

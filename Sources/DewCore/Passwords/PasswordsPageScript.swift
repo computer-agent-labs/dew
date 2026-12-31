@@ -59,7 +59,7 @@ public enum PasswordsPageScript {
   public static let agentStreamScript = "window.__dewPasswords && window.__dewPasswords.agentStream && window.__dewPasswords.agentStream();"
 
   public struct DispatchPayload: Encodable, Equatable, Sendable {
-    public enum Action: String, Encodable, Sendable { case fill, list }
+    public enum Action: String, Encodable, Sendable { case fill, list, look }
     public var action: Action
     public var targetOrigin: String
     /// Fills only: the main-frame origin the app validated; the page's dispatcher refuses a fill when the top document
@@ -123,6 +123,9 @@ public enum PasswordsPageScript {
     public static func list(origin: String, token: String, showing: Bool, highlighted: Bool, seq: Int? = nil) -> Self {
       Self(action: .list, targetOrigin: origin, token: token, showing: showing, highlighted: highlighted, seq: seq)
     }
+
+    /// Asks the main frame which form it shows now: it answers with an `after` message. It writes nothing.
+    public static func look(origin: String) -> Self { Self(action: .look, targetOrigin: origin, token: "") }
   }
 
   // swiftlint:disable line_length
@@ -229,6 +232,10 @@ public enum PasswordsPageScript {
   var listShowing = false, highlighted = false, lastPosted = null;
   // The password in the form when a button that may not send it was pressed (`maySend`), and the one last reported so.
   var unsurePass = null, unsurePosted = null;
+  // The login sent last: when, by its own form or not, and the watch on what its form does next (`watchSent`).
+  var sentAt = 0, sentOwn = false, sentWatch = null;
+  // The press that is sending a login, until its report, and the last click on a link that leaves the page.
+  var press = null, linkClick = null, linkAt = 0;
   // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
   // this script is eager. `watchHandle` is the watch's { wake() }.
   var NATIVE = fields.native === true, watchHandle = null;
@@ -1142,7 +1149,9 @@ public enum PasswordsPageScript {
     announced = true;
     streamPosted = true;
     reportedMeta = { el: anchor, id: fid, form: form, role: role, pairedPass: paired, pairedPassType: pairedType, pairedDetached: false, laterPass: later };
-    post({ __proto__: null, type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew), fieldId: fid });
+    var body = { __proto__: null, type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew), fieldId: fid };
+    if (watchedPass || watchedNew) body.form = describe(watchedPass || watchedNew);
+    post(body);
   }
   function announce() { publishFields(false); }
   function postHide() {
@@ -1317,8 +1326,11 @@ public enum PasswordsPageScript {
       return;
     }
     if (e.key === 'Enter' && !isWatchedCode(el) && isPass(el)) {
-      var gen = streamGen;
-      setTimer(window, function () { if (gen === streamGen) capture(); }, 0);
+      var gen = streamGen, enter = press = { __proto__: null, at: clockNow(), own: true };
+      setTimer(window, function () {
+        if (press === enter) press = null;
+        if (gen === streamGen) capture(null, false, 'sent', true, enter.at);
+      }, 0);
     }
   }
   function attachInputWatch(el) {
@@ -1397,9 +1409,102 @@ public enum PasswordsPageScript {
     }
     return true;
   }
+  // What tells a password box's form from another: no value is in it.
+  function describe(el) {
+    var type = typeOf(el), user = ofType(fields.formFields(el), 'username');
+    var named = function (attr) { return String((attrOf ? attrOf(el, attr) : el.getAttribute(attr)) || '').slice(0, 128); };
+    return { __proto__: null, name: named('name'), id: named('id'), user: !!(user && (visible(user) || !el.isConnected)),
+             fresh: type === 'new-password' || type === 'confirm-password' };
+  }
+  // The password boxes the page shows a person, usable yet or not.
+  function shownPasswords() {
+    var out = [];
+    var add = function (root) {
+      var list = root.querySelectorAll('input[type=password]');
+      for (var i = 0; i < list.length; i++) {
+        var info = visible(list[i]) && fields.inReach(list[i]) && fields.field(list[i]);
+        if (info !== false && !(info && info.group === 'card') && !hasItem(out, list[i])) out[out.length] = list[i];
+      }
+    };
+    add(document);
+    for (var ai = 0; ai < activeShadowObs.length; ai++) if (isOwnShadowRoot(activeShadowObs[ai].root)) add(activeShadowObs[ai].root);
+    for (var wi = 0; wi < watchedRootList.length; wi++) {
+      var r = unwrapWeak(watchedRootList[wi]);
+      if (isOwnShadowRoot(r) && r.querySelectorAll) add(r);
+    }
+    return out;
+  }
+  // What the page asks for now: 'login' (a password, `same` when it's still the box `sent` was typed in), 'fresh' (only a
+  // new one), 'code' or 'none'. `hadCode`: a code box was there before the login was sent, and says nothing.
+  function asksFor(sent, hadCode) {
+    if (sent && sent.isConnected && visible(sent)) {
+      if (!hadCode && (isCodeLikePass(sent) || findCode(document))) return { __proto__: null, state: 'code' };
+      return { __proto__: null, state: 'login', same: true, empty: sent.value === '', form: describe(sent) };
+    }
+    var boxes = shownPasswords(), fresh = null, code = !!findCode(document);
+    for (var i = 0; i < boxes.length; i++) {
+      if (isCodeLikePass(boxes[i])) { code = true; continue; }
+      var form = describe(boxes[i]);
+      if (!form.fresh) return { __proto__: null, state: 'login', empty: boxes[i].value === '', form: form };
+      fresh = fresh || form;
+    }
+    if (code) return { __proto__: null, state: 'code' };
+    return fresh ? { __proto__: null, state: 'fresh', form: fresh } : { __proto__: null, state: 'none' };
+  }
+  function postAfter(what) {
+    what.type = 'after';
+    what.token = token;
+    post(what);
+  }
+  // Watches what the form a login was sent from does: every 250 ms for 10 s, then every second while the page asks for the
+  // sign-in's next step, 10 minutes at most. Only a change is reported. `gone`: the form went already.
+  function watchSent(el, gone) {
+    sentWatch = { __proto__: null, el: el, at: clockNow(), gen: streamGen, first: true, hadCode: !!findCode(document),
+                  last: gone ? 'none' : 'login same filled' };
+    var w = sentWatch;
+    setTimer(window, function () { checkSent(w); }, 250);
+  }
+  function keyOf(now) {
+    return now.state + (now.same ? ' same' : now.form ? ' ' + now.form.name + ' ' + now.form.id : '') + (now.empty === false ? ' filled' : '');
+  }
+  // The app asks what a sign-in's next page shows (`look`). One more step of it is watched, as `watchSent` does.
+  function lookNow() {
+    var now = asksFor(null, true);
+    if (now.state !== 'none') {
+      var w = sentWatch = { __proto__: null, el: null, at: clockNow(), gen: streamGen, first: false, hadCode: true, last: keyOf(now) };
+      setTimer(window, function () { checkSent(w); }, 250);
+    }
+    postAfter(now);
+  }
+  function checkSent(w) {
+    if (w !== sentWatch || w.gen !== streamGen || !token || !canaryIntact()) return;
+    var now = asksFor(w.el, w.hadCode), age = clockNow() - w.at, key = keyOf(now);
+    if (key !== w.last) {
+      w.last = key;
+      if (w.first) now.early = true;
+      postAfter(now);
+    }
+    w.first = false;
+    var step = now.state !== 'none' && !now.same;
+    if (age < 10000 || (step && age < 600000)) setTimer(window, function () { checkSent(w); }, age < 10000 ? 250 : 1000);
+    else sentWatch = null;
+  }
+  // A link the person clicked that takes the page away, unless the page handles the click itself.
+  function noteLinkClick(e, t) {
+    var a = e.isTrusted && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && t && t.closest ? t.closest('a[href]') : null;
+    if (!a || !/^https?:/i.test(String(a.href)) || /^\s*#/.test(String(a.getAttribute('href'))) || /^_blank$/i.test(String(a.target || ''))) return;
+    linkClick = e;
+    linkAt = clockNow();
+    if (!sentWatch) return;
+    var gen = streamGen;
+    setTimer(window, function () { if (gen === streamGen && token && !e.defaultPrevented) postAfter({ __proto__: null, state: 'link' }); }, 0);
+  }
+  function linkLeft() { return !!linkClick && !linkClick.defaultPrevented && clockNow() - linkAt < 10000; }
   // Reports the login in `form`, or in the watched fields. `how`: 'unsure', a button that may not have sent it was
-  // pressed; 'left', the form or the page went, which says no more than such a press did; else it was sent.
-  function capture(form, useRetiring, how) {
+  // pressed; 'left', the form went, or 'leaving', the page did, which say no more than such a press did; else it was
+  // sent. `own`: by the form itself, not by a button of the page's. `pressed`: when the press that sent it was.
+  function capture(form, useRetiring, how, own, pressed) {
+    if (how === 'left' && press) { how = 'sent'; own = press.own; pressed = press.at; }  // the press took the form away
     var pass = watchedPassword();
     var user = watchedUser && !isCodeLikeUser(watchedUser) ? watchedUser : null;
     if (form && form.querySelectorAll) {
@@ -1433,17 +1538,39 @@ public enum PasswordsPageScript {
     var password = pass ? String(pass.value || '') : '';
     var username = user ? String(user.value || '').trim() : '';
     if (password) {
-      var key = username + '\u0001' + password, unsure = how === 'unsure' || (how === 'left' && password === unsurePass);
+      var key = username + '\u0001' + password, went = how === 'left' || how === 'leaving';
+      var unsure = how === 'unsure' || (went && password === unsurePass), now = clockNow();
       if (!unsure) unsurePass = null;
-      // Really sent after an unsure press: reported again.
-      if (key === lastPosted && (unsure || unsurePosted === null)) return;
-      // Taken away by the press itself, the form can have lost its username.
-      if (unsure && !username && password === unsurePosted) return;
+      if (lastPosted !== null) {
+        var repeats = key === lastPosted, samePass = lastPosted.slice(lastPosted.indexOf('\u0001') + 1) === password;
+        // Really sent after an unsure press: reported again.
+        if (repeats && unsure) return;
+        if (unsurePosted === null) {
+          // Sent already: its form going, or the page, is what follows, and can have lost the username.
+          if (went && (repeats || (!username && samePass))) return;
+          // The press that sent it took the form away too, and the username with it.
+          if (!username && samePass && sentAt >= pressed) return;
+          // One press reaches here as its click and as the form's submit. A later one is another try.
+          if (repeats && (sentAt >= pressed || now - sentAt < 500) && (sentOwn || !own)) return;
+        }
+        // Taken away by the press itself, the form can have lost its username.
+        if (unsure && !username && password === unsurePosted) return;
+      }
       lastPosted = key;
       unsurePosted = unsure ? password : null;
       var sent = { __proto__: null, type: 'submit', token: token, username: username.slice(0, 512), password: password.slice(0, 1024) };
-      if (unsure) sent.how = 'unsure';
+      if (unsure || went) sent.how = unsure ? 'unsure' : how;
+      if (own) sent.own = true;
+      var around = fields.formFields(pass);
+      if (ofType(around, 'new-password') && ofType(around, 'current-password')) sent.change = true;
+      sent.form = describe(pass);
       post(sent, useRetiring);
+      if (!unsure) {
+        sentAt = now;
+        sentOwn = !!own;
+        if (how === 'leaving' || useRetiring) sentWatch = null;
+        else watchSent(pass, how === 'left');
+      }
     } else if (username && !(pass && pass.isConnected)) {
       var ukey = username + '\u0001';
       if (ukey === lastPosted) return;
@@ -2567,10 +2694,11 @@ public enum PasswordsPageScript {
       }
     }, 0);
   }
-  function onDocSubmit(e) { dropLateFill(); capture(e.target); }
+  function onDocSubmit(e) { dropLateFill(); capture(e.target, false, 'sent', true); }
   function onDocClick(e) {
     dropLateFill();
     var t = eventTarget(e);
+    noteLinkClick(e, t);
     var b = t && t.closest ? t.closest('button,input[type=submit],input[type=image],[role=button]') : null;
     if (!b) return;
     var form = formOf(b);
@@ -2591,12 +2719,21 @@ public enum PasswordsPageScript {
       // Kept now: the page may take the form away before the timer.
       var typed = how === 'unsure' ? watchedPassword() : null;
       if (typed) unsurePass = String(typed.value || '');
-      setTimer(window, function () { if (clickGen === streamGen) capture(form, false, how); }, 0);
+      var click = { __proto__: null, at: clockNow(), own: !!form && isSubmitControl(b) && formOf(b) === form };
+      if (how === 'sent') press = click;
+      setTimer(window, function () {
+        if (press === click) press = null;
+        if (clickGen === streamGen) capture(form, false, how, click.own, click.at);
+      }, 0);
     }
   }
   function onWinPageHide() {
     dropLateFill();
-    capture(null, false, 'left');
+    // Before the press's own timer, the page can only be leaving because of it.
+    if (press) capture(null, false, 'sent', press.own, press.at);
+    else capture(null, false, linkLeft() ? 'unsure' : 'leaving');
+    press = null;
+    sentWatch = null;
     made = '';
     streamGen++;
     focusSeq++;
@@ -2933,6 +3070,9 @@ public enum PasswordsPageScript {
     lastPosted = null;
     unsurePass = null;
     unsurePosted = null;
+    press = null;
+    sentWatch = null;
+    linkClick = null;
     if (NativeWeakSet) { watchedInputs = new NativeWeakSet(); codeInputs = new NativeWeakSet(); }
     clearWatchedRoots();
     if (TypeSeen) { notLogin = new TypeSeen(); fieldBindings = new TypeSeen(); }
@@ -2958,6 +3098,11 @@ public enum PasswordsPageScript {
   }
   function dispatchPrimitive(action, targetOrigin, pageOrigin, reqToken, streamToken, username, password, code, showing, highlighted, seq, agent, codeOnly, expectedFieldId, fromFocus, notExpired, onSubmitDone) {
     if (typeof targetOrigin !== 'string' || targetOrigin !== ORIGIN) return null;
+    if (action === 'look') {
+      if (isTop && !canaryIntact()) rebind();
+      if (isTop && token) lookNow();
+      return null;
+    }
     if (action === 'fill') {
       if (typeof pageOrigin !== 'string' || pageOrigin !== topOrigin()) return null;
       if (!canaryIntact() || !document.documentElement || (streamDocEl && document.documentElement !== streamDocEl)) {
@@ -3066,9 +3211,46 @@ public enum PasswordsPageMessage: Equatable, Sendable {
   public enum Field: String, Sendable { case username, password, code, newPassword }
   public enum Key: String, Sendable { case up, down, enter, escape }
 
-  /// How a login left its form: sent, or a button beside the form's submit button was pressed (Cancel, Show), which may
-  /// not have sent it.
-  public enum Sent: String, Sendable { case sent, unsure }
+  /// How a login left its form: sent; or a button beside the form's submit button was pressed (Cancel, Show), or a link,
+  /// which may not have sent it; or its form went (`left`), or its page (`leaving`), with nothing seen sending it.
+  public enum Sent: String, Sendable { case sent, unsure, left, leaving }
+  /// What tells a password box's form from another. No value is in it.
+  public struct Form: Equatable, Sendable {
+    public var name = ""
+    public var id = ""
+    /// A username box shows beside it.
+    public var hasUsername = false
+    /// It takes a new password only.
+    public var isFresh = false
+
+    public init(name: String = "", id: String = "", hasUsername: Bool = false, isFresh: Bool = false) {
+      self.name = name; self.id = id; self.hasUsername = hasUsername; self.isFresh = isFresh
+    }
+  }
+  /// The form a login was sent from.
+  public struct Source: Equatable, Sendable {
+    /// The form sent it itself (its submit event or button, or ⏎), not a button the page handles.
+    public var own = false
+    /// It changes a password: it has the current one's box and a new one's.
+    public var changes = false
+    public var form: Form?
+
+    public init(own: Bool = false, changes: Bool = false, form: Form? = nil) {
+      self.own = own; self.changes = changes; self.form = form
+    }
+  }
+  /// What the page asks for after a login was sent, or when Dew looks (`DispatchPayload.look`).
+  public enum After: Equatable, Sendable {
+    /// No password or code. `early`: already so 250 ms after the login was sent.
+    case none(early: Bool)
+    /// A password. `same`: the very box the login was typed in.
+    case login(Form, isEmpty: Bool, same: Bool)
+    /// Only a new password.
+    case fresh
+    case code
+    /// The person clicked a link that leaves the page.
+    case link
+  }
   /// What a new-password box says of itself.
   public struct NewPassword: Equatable, Sendable {
     /// It still holds the password Dew filled.
@@ -3081,21 +3263,22 @@ public enum PasswordsPageMessage: Equatable, Sendable {
     }
   }
 
-  case fields(token: String, hasPassword: Bool, fieldId: Int? = nil)
+  case fields(token: String, hasPassword: Bool, fieldId: Int? = nil, form: Form? = nil)
   case focus(token: String, field: Field, rect: CGRect, devicePixelRatio: Double, empty: Bool, typedUsername: String, seq: Int?, fieldId: Int? = nil,
              newPassword: NewPassword? = nil)
   case hide(token: String, seq: Int?)
   case blur(token: String, seq: Int?, detached: Bool = false)
   case reset(token: String)
   case key(token: String, key: Key)
-  case submit(token: String, username: String, password: String, how: Sent = .sent)
+  case submit(token: String, username: String, password: String, how: Sent = .sent, source: Source = Source())
+  case after(token: String, After)
   case username(token: String, username: String)
   case offset(token: String, x: Double, y: Double)
 
   public var token: String {
     switch self {
-    case .fields(let t, _, _), .focus(let t, _, _, _, _, _, _, _, _), .hide(let t, _), .blur(let t, _, _), .reset(let t), .key(let t, _),
-         .submit(let t, _, _, _), .username(let t, _), .offset(let t, _, _):
+    case .fields(let t, _, _, _), .focus(let t, _, _, _, _, _, _, _, _), .hide(let t, _), .blur(let t, _, _), .reset(let t), .key(let t, _),
+         .submit(let t, _, _, _, _), .after(let t, _), .username(let t, _), .offset(let t, _, _):
       return t
     }
   }
@@ -3122,9 +3305,14 @@ public enum PasswordsPageMessage: Equatable, Sendable {
       let v = n.doubleValue
       return v.isFinite && v >= 1 && v <= Double(Int32.max) && v.rounded() == v ? Int(v) : nil
     }
+    func flag(_ key: String) -> Bool { object[key] as? Bool ?? false }
+    let form = (object["form"] as? [String: Any]).map { form in
+      func label(_ key: String) -> String { (form[key] as? String).map { String($0.prefix(128)) } ?? "" }
+      return Form(name: label("name"), id: label("id"), hasUsername: form["user"] as? Bool ?? false, isFresh: form["fresh"] as? Bool ?? false)
+    }
     switch type {
     case "fields":
-      return .fields(token: token, hasPassword: object["hasPassword"] as? Bool ?? false, fieldId: fieldId)
+      return .fields(token: token, hasPassword: flag("hasPassword"), fieldId: fieldId, form: form)
     case "focus":
       guard let field = (object["field"] as? String).flatMap(Field.init(rawValue:)),
             let rect = object["rect"] as? [String: Any],
@@ -3153,7 +3341,17 @@ public enum PasswordsPageMessage: Equatable, Sendable {
       return .key(token: token, key: key)
     case "submit":
       guard let username = string("username", max: 512), let password = string("password", max: 1024), !password.isEmpty else { return nil }
-      return .submit(token: token, username: username, password: password, how: string("how", max: 16).flatMap(Sent.init(rawValue:)) ?? .sent)
+      return .submit(token: token, username: username, password: password, how: string("how", max: 16).flatMap(Sent.init(rawValue:)) ?? .sent,
+                     source: Source(own: flag("own"), changes: flag("change"), form: form))
+    case "after":
+      switch string("state", max: 16) {
+      case "none": return .after(token: token, .none(early: flag("early")))
+      case "login": return .after(token: token, .login(form ?? Form(), isEmpty: flag("empty"), same: flag("same")))
+      case "fresh": return .after(token: token, .fresh)
+      case "code": return .after(token: token, .code)
+      case "link": return .after(token: token, .link)
+      default: return nil
+      }
     case "username":
       guard let username = string("username", max: 512), !username.isEmpty else { return nil }
       return .username(token: token, username: username)
