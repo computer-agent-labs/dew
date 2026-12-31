@@ -861,12 +861,21 @@ final class PageCard: NSView {
   /// The landed pane's own backdrop, plain or frosted, goes over that color when it has one.
   private func updateCover() {
     let background = coverInputs.background
+    let glass = coverInputs.hold.map { pane == .main ? $0.mainOnGlass : $0.sideOnGlass } ?? false
     let color = coverInputs.hold.map { hold -> NSColor in
+      // color: no theme here: a chat's cover is clear, its glass over the card's own fill.
+      if glass { return .clear }
       // color: no theme here: a cover without page input uses the neutral early fallback.
-      hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .background1
+      return hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .background1
     }
     // Chosen as the cover comes or changes, kept as it fades.
-    if let hold = coverInputs.hold { showCoverBackdrop(pane == .main ? hold.mainBackdrop : hold.sideBackdrop) }
+    if let hold = coverInputs.hold {
+      showCoverBackdrop(pane == .main ? hold.mainBackdrop : hold.sideBackdrop, glass: glass)
+    } else {
+      // Released: the card's own page shows again at once, under a cover that has nothing of its own left to fade.
+      coverGlass?.isHidden = true
+      clearUnder(false)
+    }
     cover.update(color: color, fade: coverInputs.fades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
   }
 
@@ -877,10 +886,47 @@ final class PageCard: NSView {
   /// A chat in Main lies on the panels' glass, as it does on the side.
   private var chatGlass: PanelGlass?
 
-  private func showCoverBackdrop(_ kind: NewPage.Backdrop?) {
+  /// A chat's landing: the cover clear, the panels' glass in it over the whole card, and what the card holds under the
+  /// cover at alpha 0 (the held page stays in the window, live in the engine), so the glass shows what the settled chat's
+  /// does: the card's fill over the window's picture. Made at a chain's first chat landing, none otherwise.
+  private var coverGlass: PanelGlass?
+  /// What `clearUnder` turned to alpha 0, and the alpha each had.
+  private var clearedUnder: [(view: NSView, alpha: CGFloat)] = []
+
+  private func clearUnder(_ on: Bool) {
+    guard on, let top = subviews.firstIndex(of: cover) else {
+      guard !clearedUnder.isEmpty else { return }
+      for (view, alpha) in clearedUnder { view.alphaValue = alpha }
+      clearedUnder = []
+      // The card's New Page is shown to nobody under its own chat's glass (`showNewPage`).
+      if let view = newPage { view.alphaValue = chatGlass?.isHidden == false ? 0 : 1 }
+      updateFillEdge()
+      return
+    }
+    let first = clearedUnder.isEmpty
+    for view in subviews[..<top] where view !== halo && view.alphaValue > 0 {
+      clearedUnder.append((view, view.alphaValue))
+      view.alphaValue = 0
+    }
+    if first, !clearedUnder.isEmpty { updateFillEdge() }
+  }
+
+  private func showCoverBackdrop(_ kind: NewPage.Backdrop?, glass: Bool) {
     // The band is just the old page's fill and divider. The controls stay above the card.
     if band.isHidden != (kind != nil) { band.isHidden = kind != nil }
-    guard let kind else {
+    let clear = kind != nil && glass
+    clearUnder(clear)
+    if clear {
+      let pane = coverGlass ?? PanelGlass(app: app)
+      if coverGlass == nil { cover.addSubview(pane) }
+      coverGlass = pane
+      pane.fillColor = app.palette.frostedFrame.background
+      pane.isHidden = false
+    } else {
+      coverGlass?.isHidden = true
+    }
+    placeCoverBackdrop(animation: nil)
+    guard let kind, !clear else {
       if let view = coverBackdrop, !view.isHidden { view.isHidden = true }
       return
     }
@@ -901,8 +947,12 @@ final class PageCard: NSView {
 
   /// Where the card's own New Page lies (`showNewPage`, `place`), so the stand-in's picture or gradient lines up with it.
   private func placeCoverBackdrop(animation: Animation?) {
-    guard let view = coverBackdrop, !view.isHidden else { return }
     let frame = cover.convert(CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset), from: self)
+    if let glass = coverGlass, !glass.isHidden {
+      glass.cornerRadius = contentRadius
+      LayerMotion.set(glass, frame: frame, animation: animation)
+    }
+    guard let view = coverBackdrop, !view.isHidden else { return }
     view.searchTopInset = bandHeight
     view.place(frame, cornerRadius: contentRadius, animation: animation)
   }
@@ -912,6 +962,9 @@ final class PageCard: NSView {
     band.isHidden = false
     coverBackdrop?.removeFromSuperview()
     coverBackdrop = nil
+    coverGlass?.removeFromSuperview()
+    coverGlass = nil
+    clearUnder(false)
   }
 
   /// The cover's corners: the card's content corners at its bottom, and at its top too with no band over it (the band
@@ -987,7 +1040,9 @@ final class PageCard: NSView {
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     // Draw the resting 1 pt outline on `fill` behind `container` and hide the front `outline` layer at rest
     // (mirroring PaneCards.swift), letting WindowServer promote Chromium's `CALayerHost` to a hardware plane.
-    fill.show(PeekCardEdgesView.Look(filled: true, color: app.palette.levels.background2Glass.cgColor(in: appearance), lineWidth: 0,
+    // Under a chat's clear cover, the settled chat's colors (Magic follows its frosted backdrop).
+    let levels = clearedUnder.isEmpty ? app.palette.levels : app.palette.frostedFrame.levels
+    fill.show(PeekCardEdgesView.Look(filled: true, color: levels.background2Glass.cgColor(in: appearance), lineWidth: 0,
                                      glow: NSColor.clear.cgColor, cornerRadius: cornerRadius,
                                      fillBorderColor: restOutline,
                                      fillBorderWidth: outlineActive ? 0 : 1,
@@ -1451,7 +1506,7 @@ final class PageCard: NSView {
         view.place(CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: nil)
       }
       view.showSearch(for: searchTab, inSide: pane == .side)
-      let onGlass = page.dewPage == .agentThread || page.hubLiveChat != nil
+      let onGlass = NewPage.liesOnGlass(page.dewPage, liveChat: page.hubLiveChat != nil)
       if onGlass {
         let glass = chatGlass ?? PanelGlass(app: app)
         chatGlass = glass
@@ -1701,6 +1756,8 @@ final class PageCard: NSView {
   /// what's stored. (A view it makes for a page starts its observations: only on the page's change, outside layout, but
   /// for the card's first layout.)
   private func applyPage(animated: Bool) {
+    // A view this adds or shows under a chat's clear cover goes to alpha 0 with the rest.
+    defer { if !clearedUnder.isEmpty { clearUnder(true) } }
     let tab = page.tab
     if InputLog.isOn, pane == .main, appliedTab !== tab {
       InputLog.note("card main apply \(tab?.id.uuidString.prefix(8) ?? "nil")\(topBeforePlace != nil ? " (root's layout)" : "")")

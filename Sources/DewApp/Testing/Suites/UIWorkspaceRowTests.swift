@@ -2451,6 +2451,7 @@ extension UISuites {
 /// along the card's edges, away from the chat and its controls, with the real pages after release.
 @MainActor private func checkSwipeBackdrops(_ ctx: E2EContext, app: AppState, window: NSWindow, card: PageCard,
                                             empty: Workspace, destination: Workspace, web: BrowserTab) async throws {
+  let mainCard = card
   let scheme = app.colorScheme
   let scene = NewPageLook.pinnedScene
   let frame = window.frame
@@ -2492,6 +2493,15 @@ extension UISuites {
   }
   func same(_ a: Pixel, _ b: Pixel) -> Bool {
     abs(a.r - b.r) <= 6 && abs(a.g - b.g) <= 6 && abs(a.b - b.b) <= 6
+  }
+  // Under a chat's cover the card holds what it shows at alpha 0. Once the cover is anything else, or gone, none of it
+  // stays so: only a chat's own New Page, under its glass, is hidden at alpha 0 by design.
+  @MainActor func invisible(in card: PageCard? = nil) -> String {
+    let card = card ?? mainCard
+    guard let top = card.subviews.firstIndex(where: { $0 is PresentationCoverView }) else { return "" }
+    let chat = (card === mainCard ? app.displayedPrimaryTab : app.displayedSecondaryTab)?.dewPage == .agentThread
+    return card.subviews[..<top].filter { $0.alphaValue == 0 && !($0 is TypingHaloView) && !(chat && $0 is NewPage) }
+      .map { "\(type(of: $0))" }.joined(separator: ", ")
   }
   @MainActor func land(_ workspace: Workspace) {
     app.swipeLanding()
@@ -2546,10 +2556,11 @@ extension UISuites {
     land(destination)
     try ctx.require(destination.primaryTab?.dewPage == .agentThread, "a chat on the landed workspace")
     let held = try await sample("held-\(look)")
-    ctx.expect(held.page.contains { !same($0, held.page[0]) }, "the chat cover has a picture (\(look))")
+    // A chat lies on the panels' glass: its cover matches the settled chat (below), whatever the picture under it.
     ctx.expect(app.palette.background == background, "the cover leaves the held window's palette alone")
     land(empty)
     let back = try await sample("return-\(look)")
+    ctx.expect(invisible().isEmpty, "a plain landing after a chat shows what the card holds again (\(look))", invisible())
     ctx.expect(zip(plain.page, back.page).allSatisfy(same) && zip(plain.toolbar, back.toolbar).allSatisfy(same),
                "returning restores the sharp picture (\(look))")
     land(destination)
@@ -2558,6 +2569,7 @@ extension UISuites {
     app.releasePresentation(fade: true)
     try await ctx.waitUntil("chat shown", timeout: 3) { app.displayedPrimaryTab === destination.primaryTab }
     let settled = try await sample("settled-\(look)")
+    ctx.expect(invisible().isEmpty, "nothing in the card stays invisible once the chain settles (\(look))", invisible())
     ctx.expect(zip(plain.page, settled.page).contains { !same($0, $1) }, "the settled chat frosts the plain wallpaper")
     for picture in [held, again] {
       let toolbar = zip(picture.toolbar, settled.toolbar).filter(same).count
@@ -2582,8 +2594,11 @@ extension UISuites {
   ctx.expect(!zip(sharp.toolbar, cancelled.toolbar).allSatisfy(same), "canceling back to the chat restores frost behind the toolbar")
   ctx.expect(card.subviews.compactMap { $0 as? PresentationCoverView }.allSatisfy(\.isHidden),
              "an immediate reveal leaves no cover over the chat")
+  ctx.expect(invisible().isEmpty, "nothing in the card stays invisible after an immediate reveal", invisible())
 
-  // A loose side page on the destination leaves Downloads open. Its wallpaper is on the hidden card.
+  // A loose side page on the destination leaves Downloads open. Its wallpaper is on the hidden card, and the controls,
+  // on the main page's row beside Downloads, keep that page's ink, not the side chat's frost: the main page is the web
+  // page, its header inked opposite to the frost.
   let panel = app.rightPanel
   let (view, showing) = (panel.sideViewType, panel.showing)
   defer { panel.sideViewType = view; panel.showing = showing }
@@ -2592,13 +2607,32 @@ extension UISuites {
   panel.sideViewType = .downloadManager
   panel.showing = true
   try await ctx.waitUntil("Downloads open", timeout: 3) { panel.showing }
+  app.actions.goToWorkspace(source)
+  try await ctx.waitUntil("the web page beside Downloads", timeout: 3) { app.displayedPrimaryTab === web }
+  let frost = PaneToolbarTint(backdrop: app.palette, frosted: true)
+  let header = try ctx.unwrap(RGBA(hex: frost.colorScheme == .light ? "101010" : "FAFAFA"), "header")
+  web.liveState.toolbarAppearance = .solid(header)
+  try ctx.require(PaneToolbarTint(tab: web, palette: app.palette).ink?.isDark != frost.ink?.isDark, "a page ink opposite to the side chat's frost")
   app.holdPresentation()
+  land(empty)
   land(source)
   _ = try await sample("downloads-over-side-chat")
   try ctx.require(panel.showing && panel.sideViewType == .downloadManager && app.presentationHold?.sideBackdrop == .frosted,
                   "Downloads stays over the side chat")
   let control = try sideButton()
-  ctx.expect(control.ink == PaneToolbarTint.frame(app.palette).ink, "controls over Downloads keep the frame's ink")
+  let mainInk = PaneToolbarTint(tab: app.displayedPrimaryTab, palette: app.palette).ink
+  ctx.expect(control.ink == mainInk, "controls beside Downloads keep the main page's ink")
+  // The side chat's card went to alpha 0 under its own cover, behind Downloads: released, it shows what it holds again.
+  @MainActor func cards(in view: NSView) -> [PageCard] {
+    view.subviews.flatMap { sub in (sub as? PageCard).map { [$0] } ?? cards(in: sub) }
+  }
+  let sideCards = cards(in: try ctx.unwrap(window.contentView, "content")).filter { $0 !== card }
+  try ctx.require(sideCards.contains { !invisible(in: $0).isEmpty }, "the side chat's card under its cover, its views at alpha 0")
+  app.releasePresentation(fade: false)
+  try await UISuites().windowAtRest(ctx, "released beside Downloads", in: window)
+  for side in sideCards {
+    ctx.expect(invisible(in: side).isEmpty, "the side chat's card shows what it holds once released", invisible(in: side))
+  }
 }
 
 /// A tagged view in whichever visible window holds it (popovers are windows of their own), and that window.

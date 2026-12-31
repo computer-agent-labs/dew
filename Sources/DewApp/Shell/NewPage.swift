@@ -85,6 +85,10 @@ final class NewPage: NSView {
     return !incognito && (tab?.isNewPage ?? true) ? .marked : nil
   }
 
+  /// A chat lies on the panels' glass, over its backdrop: an agent thread's page, or a live chat over its page. The page
+  /// card's own and a swipe chain's cover over a landing both ask this.
+  static func liesOnGlass(_ page: DewPage?, liveChat: Bool) -> Bool { page == .agentThread || liveChat }
+
   private let app: AppState
   /// The gradient: SwiftUI's `Canvas` fill through RenderBox (`SwiftUIGradient`, byte for byte, its dither tile
   /// anchored at this layer's origin as at a Canvas's), or a picture Core Graphics draws when RenderBox can't be

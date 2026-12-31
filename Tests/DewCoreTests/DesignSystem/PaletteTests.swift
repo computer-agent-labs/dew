@@ -273,6 +273,52 @@ final class PaletteTests: XCTestCase {
     assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
   }
 
+  /// A swipe chain's cover over a chat works out, while the window still shows another page, the colors the chat will
+  /// settle to (`frostedFrame`): in Magic, the frame and its levels as frosted backgrounds alone on screen make them.
+  /// Each of the wallpaper frame's ways (the average, the neutral, the static background), with and without the
+  /// picture's accent, from a white web page, a green page and a New Page.
+  func testFrostedFrameIsTheFrameAFrostedChatSettlesTo() {
+    let night = RGBA(hex: "1F2536"), light = RGBA(hex: "E9F0FC")
+    // A light Mac's veil lightens every average to a light one: only the average there. A dark Mac's veil halves a white
+    // average to a light one, so a dark neutral, or else the static background, is the frame.
+    let wallpapers: [(String, dark: Bool, WallpaperColors)] = [
+      ("average, light Mac", false, WallpaperColors(average: RGBA(hex: "B3B6F1"), neutral: light, neutralDark: night)),
+      ("average, dark Mac", true, WallpaperColors(average: RGBA(hex: "3E4980"), neutral: light, neutralDark: night)),
+      ("neutral, dark Mac", true, WallpaperColors(average: RGBA(hex: "FFFFFF"), neutral: light, neutralDark: night)),
+      ("static background, dark Mac", true, WallpaperColors(average: RGBA(hex: "FFFFFF"), neutral: light, neutralDark: light)),
+    ]
+    let held: [(String, PageColors?)] = [
+      ("a white web page", PageColors(sampledTop: RGBA(hex: "FFFFFF"), background: RGBA(hex: "FFFFFF"))),
+      ("a green page", PageColors(sampledTop: RGBA(hex: "1E7B3A"), themeColor: RGBA(hex: "1E7B3A"))),
+      ("a New Page", nil),
+    ]
+    for (way, dark, plain) in wallpapers {
+      for accent in [nil, RGBA(hex: "FF6600")] {
+        var wallpaper = plain
+        wallpaper.accent = accent
+        for (page, colors) in held {
+          let label = "\(way), \(accent == nil ? "no accent" : "an accent"), from \(page)"
+          let palette = Palette(setting: .magic, systemIsDark: dark)
+          palette.apply(wallpaper: wallpaper)
+          palette.apply(page: colors)
+          if colors == nil { palette.backdropAppeared() }
+          let ahead = palette.frostedFrame
+          // The chain settles on the chat: its page lends no colors, its frosted backdrop replaces whatever showed.
+          palette.apply(page: PageColors())
+          palette.frostVeilDark = dark
+          palette.apply(wallpaper: wallpaper, showsWallpaper: true)
+          palette.backdropAppeared(frosted: true)
+          if colors == nil { palette.backdropDisappeared() }
+          for appearance in [Appearances.light, Appearances.dark] {
+            XCTAssertEqual(ahead.background.rgba(for: appearance).hex, palette.background.rgba(for: appearance).hex, label)
+          }
+          XCTAssertEqual(ahead.levels.light, palette.levels.light, label)
+          XCTAssertEqual(ahead.levels.dark, palette.levels.dark, label)
+        }
+      }
+    }
+  }
+
   /// Magic with nothing on screen lending a color selects in plain glass, glass tinted by the background, never a
   /// random color: no per-picture or fallback accent on the pill and tile; the accent itself (buttons, Send) stays the
   /// brand's; the secondary accent falls back to fig, as Light and Dark. Once a page lends one, rows take it, the Agents

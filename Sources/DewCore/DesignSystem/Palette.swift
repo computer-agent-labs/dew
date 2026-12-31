@@ -620,6 +620,27 @@ public final class Palette {
     write(\.titleBarColorScheme, nextScheme)
   }
 
+  /// `background` and `levels` as frosted backdrops alone on screen would make them (a chat on the panels' glass over its
+  /// frosted backdrop) while the window still shows something else: a swipe chain's cover over a chat. Only Magic follows
+  /// the backdrop, veiled for the Mac's appearance, as it follows the Mac with no website (`wallpaperFrame`); elsewhere
+  /// they're as they are.
+  public var frostedFrame: (background: NSColor, levels: ThemeLevels) {
+    guard setting == .magic, !incognito, let wallpaper,
+          let frame = wallpaperFrame(NewPageBackdrop.Frost.veiled(wallpaper, dark: systemIsDark)) else { return (background, levels) }
+    // The accent the chat will have: the last page's, else the picture's (a held page shows none of the picture's).
+    var pageAccent = pageAccentColor ?? lastPageAccentColor
+    if !includeFaviconColor, pageAccent?.isBasicallyMonochrome == true { pageAccent = nil }
+    let settledAccent = (pageAccent ?? wallpaper.accent).map { source in
+      magicAccentMemo.flatMap { $0.source == source ? $0.color : nil } ?? Self.monoChromeSafeColor(source)
+    } ?? .accentMain
+    let color: NSColor
+    switch frame {
+    case .staticBackground: color = matchedStaticBackground(to: settledAccent)
+    case .color(let rgba): color = Self.isStaticBackground(rgba) ? matchedStaticBackground(to: settledAccent) : NSColor(themeRGBA: rgba)
+    }
+    return (color, themeLevels(over: color))
+  }
+
   /// The frame color from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light
   /// Mac or dark on a dark one, else its neutral for the Mac's appearance, else the static background. With no website to
   /// follow, Magic follows the Mac, so an empty workspace isn't light on a dark Mac under a light wallpaper.

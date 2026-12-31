@@ -582,6 +582,10 @@ final class AppState {
     /// The landed panes' backdrops, independent of the pages still displayed under the cover.
     var mainBackdrop: NewPage.Backdrop?
     var sideBackdrop: NewPage.Backdrop?
+    /// The landed panes lie on the panels' glass (`NewPage.liesOnGlass`): their covers are that glass, as the settled
+    /// chat is, with what the card holds under it at alpha 0 (`PageCard.coverGlass`).
+    var mainOnGlass = false
+    var sideOnGlass = false
     /// The pages of every workspace landed on meanwhile (their questions go once the chain moves on).
     var landed: Set<UUID> = []
   }
@@ -667,7 +671,7 @@ final class AppState {
     nextTurnRefreshPending = false
     var hold = PresentationHold(generation: holdGeneration, cover: holdCover(),
                                 focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
-    (hold.mainBackdrop, hold.sideBackdrop) = holdBackdrops()
+    holdBackdrops(&hold)
     presentationHold = hold
   }
 
@@ -692,7 +696,7 @@ final class AppState {
     services.needsYou.holdQuestions(ofPages: left)
     hold.landed.formUnion(here)
     hold.cover = holdCover()
-    (hold.mainBackdrop, hold.sideBackdrop) = holdBackdrops()
+    holdBackdrops(&hold)
     if hold != presentationHold { presentationHold = hold }
   }
 
@@ -723,12 +727,17 @@ final class AppState {
   }
 
   /// The cover never borrows artwork from a private workspace. The side only has a landing if it has a page.
-  private func holdBackdrops() -> (NewPage.Backdrop?, NewPage.Backdrop?) {
-    guard let ws = currentWorkspace, !ws.isPrivate else { return (nil, nil) }
+  /// The same questions the panes' cards ask of their pages (`PageCard.readPageInputs`, `showNewPage`).
+  private func holdBackdrops(_ hold: inout PresentationHold) {
+    (hold.mainBackdrop, hold.sideBackdrop, hold.mainOnGlass, hold.sideOnGlass) = (nil, nil, false, false)
+    guard let ws = currentWorkspace, !ws.isPrivate else { return }
     let main = mainPaneTab
-    let live = ws.isAgents && AppExtras.shell?.hubLiveChat(self, over: main?.id) != nil
-    return (NewPage.backdrop(for: main, incognito: false, liveChat: live),
-            sidePaneTab.flatMap { NewPage.backdrop(for: $0, incognito: false) })
+    let live = AppExtras.shell?.hubLiveChat(self, over: main?.id) != nil
+    hold.mainBackdrop = NewPage.backdrop(for: main, incognito: false, liveChat: live)
+    hold.mainOnGlass = NewPage.liesOnGlass(main?.dewPage, liveChat: live)
+    guard let side = sidePaneTab else { return }
+    hold.sideBackdrop = NewPage.backdrop(for: side, incognito: false)
+    hold.sideOnGlass = NewPage.liesOnGlass(side.dewPage, liveChat: false)
   }
 
   // MARK: Displayed tabs (debounced) + engine visibility
