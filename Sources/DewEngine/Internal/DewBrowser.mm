@@ -3116,6 +3116,9 @@ static NSString* DewSiteOfURL(NSURL* url) {
   if (NSView* content = w.contentView) {
     InstallContentViewHooks(content.class);
   }
+  // Activated before its browser was made (a first load held for the site's cookies, a profile still starting, a
+  // browser made after the commit): the activation it missed runs now.
+  [self scheduleChromeLastActive];
 }
 
 - (void)tryReparent {
