@@ -15,17 +15,21 @@ public struct PasswordGenerator: Sendable, Equatable {
   public var lowercase: Bool
   public var numbers: Bool
   public var special: Bool
+  /// What `special` draws from.
+  private let symbols: [Character]
 
-  public init(length: Int = 8, uppercase: Bool = true, lowercase: Bool = true, numbers: Bool = true, special: Bool = true) {
+  public init(length: Int = 8, uppercase: Bool = true, lowercase: Bool = true, numbers: Bool = true, special: Bool = true,
+              symbols: [Character] = Self.special) {
     self.length = min(max(length, Self.lengthRange.lowerBound), Self.lengthRange.upperBound)
     self.uppercase = uppercase
     self.lowercase = lowercase
     self.numbers = numbers
     self.special = special
+    self.symbols = symbols
   }
 
   var classes: [[Character]] {
-    [(lowercase, Self.lowercase), (uppercase, Self.uppercase), (numbers, Self.numbers), (special, Self.special)].filter(\.0).map(\.1)
+    [(lowercase, Self.lowercase), (uppercase, Self.uppercase), (numbers, Self.numbers), (special, symbols)].filter(\.0).map(\.1)
   }
 
   /// The last enabled class can't be turned off.

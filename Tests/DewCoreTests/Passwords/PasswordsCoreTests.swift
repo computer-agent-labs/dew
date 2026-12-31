@@ -130,6 +130,8 @@ final class PasswordGeneratorTests: XCTestCase {
       XCTAssertTrue(password.contains(where: PasswordGenerator.numbers.contains))
       XCTAssertTrue(password.contains(where: PasswordGenerator.special.contains))
     }
+    let suggested = PasswordGenerator(length: 28, symbols: SuggestedPassword.symbols.sorted()).generate(using: &rng)
+    XCTAssertTrue(suggested.allSatisfy { $0.isLetter || $0.isNumber || SuggestedPassword.symbols.contains($0) }, suggested)
     let digits = PasswordGenerator(length: 12, uppercase: false, lowercase: false, numbers: true, special: false)
     XCTAssertTrue(digits.generate(using: &rng).allSatisfy(\.isNumber))
     XCTAssertFalse(digits.allowsToggle(to: false), "the last class stays on")

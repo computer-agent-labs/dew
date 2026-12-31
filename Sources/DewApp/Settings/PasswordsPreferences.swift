@@ -1705,7 +1705,8 @@ final class PasswordGeneratorView: NSView {
   private let app: AppState
   /// The accent as the card had it when it opened the popover (`layout()` reads no palette).
   private let accent: NSColor
-  private var generator = PasswordGenerator()
+  /// Starts as long as a suggested password, with its symbols: sites take those most often.
+  private var generator = PasswordGenerator(length: SuggestedPassword.length, symbols: SuggestedPassword.symbols.sorted())
   private var generated: String?
   private let done: (String?) -> Void
   private let title = Label(labelWithString: "Generate secure password")
@@ -1852,11 +1853,10 @@ final class PasswordGeneratorView: NSView {
     place(slider, CGRect(x: sx, y: sy, width: max(0, 15 + inner - maxs.width + 4 - 3 - sx), height: sh))
     y += sh + 3 + 5 + 5
     for (label, toggle, _) in toggles {
-      // The switch laid out by its track: a small NSSwitch's frame keeps 2 pt above and below its 20 pt track and 5 pt
-      // right of it (its alignment rect says none), so rows are the track's height apart and the track ends at the
-      // column's edge.
+      // The switch laid out by its track: a small NSSwitch's frame can keep room above and below its 20 pt track and
+      // right of it, so rows are the track's height apart and the track ends at the column's edge.
       let ss = toggle.intrinsicContentSize
-      let room = (vertical: max(0, (ss.height - 20) / 2), right: CGFloat(5))
+      let room = (vertical: max(0, (ss.height - 20) / 2), right: toggle.roomRightOfTrack)
       let trackHeight = ss.height - 2 * room.vertical
       let lh = label.intrinsicContentSize
       let rowHeight = max(trackHeight, lh.height)

@@ -28,7 +28,7 @@ public enum SuggestedPassword {
   private static let vowels = Array("aeiouy")
   private static let letters = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
   /// Symbols sites take most often.
-  static let symbols = Set("-_.!@#$%&*+=?")
+  public static let symbols = Set("-_.!@#$%&*+=?")
 
   /// What a box's rules leave of the choice of symbols.
   public enum SymbolsRule: Sendable { case free, refused, needed }
