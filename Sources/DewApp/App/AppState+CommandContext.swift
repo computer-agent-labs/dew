@@ -1377,12 +1377,14 @@ extension AppState: CommandContext {
   }
 
   /// A command modal presented from the key mini-window shows here: this window comes forward with the keyboard, so the
-  /// bar takes the typing instead of the mini-window's page. Never activates Dew from another app.
+  /// bar takes the typing instead of the mini-window's page, also what was typed right behind the key that opened it
+  /// (`KeyboardMonitor.keyboardMoves`). Never activates Dew from another app.
   func bringWindowForwardFromMiniWindow() {
     guard NSApp.isActive else { return }
     if window == nil { services.windows.showActiveWindow() }
     guard let window, !window.isKeyWindow else { return }
     window.makeKeyAndOrderFront(nil)
+    commandSystem?.monitor.keyboardMoves(to: window)
   }
 
   /// ⌘T in a mini-window: the browser window comes forward as for ⇧⌘T there (`reopenClosedPage`), and the key being

@@ -190,12 +190,13 @@ final class KeyboardMonitor {
                             charactersIgnoringModifiers: ignoring, isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
   }
 
-  /// The window New page's key moved the keyboard to, and when. What was typed before then but is read only now, macOS
-  /// addressed to the window that had the keyboard: in a mini-window, a letter typed right behind ⌘T would run Dew's key
-  /// there (D closes its page); one for a window that was in full screen would be lost.
+  /// The window New page's key, or ⌘K or Settings' in a mini-window, moved the keyboard to, and when. What was typed
+  /// before then but is read only now, macOS addressed to the window that had the keyboard: in a mini-window, a letter
+  /// typed right behind ⌘T would run Dew's key there (D closes its page); one for a window that was in full screen would
+  /// be lost.
   private var keyboardMoved: (windowNumber: Int, at: TimeInterval)?
 
-  private func keyboardMoves(to window: NSWindow?) {
+  func keyboardMoves(to window: NSWindow?) {
     keyboardMoved = window.map { ($0.windowNumber, ProcessInfo.processInfo.systemUptime) }
   }
 
@@ -771,9 +772,16 @@ final class KeyboardMonitor {
   }
 
   /// A key-down is going to the page: if the page passing on it opens the command bar, keys typed until it answers wait.
+  /// In a mini-window too for any ⌘ key that would open it from the browser window (⌘K, which the menu bar runs there),
+  /// and for Settings': that window takes the keyboard for them (`AppState.bringWindowForwardFromMiniWindow`).
   private func awaitPageIfOpensCommandBar(_ event: NSEvent, snapshot: KeyboardFocusSnapshot) {
-    guard awaitingPage == nil, snapshot.isWebContent,
-          let command = pipeline.secondPassCommand(KeyEvent(event), snapshot: snapshot), pipeline.env.opensCommandBar(command) else { return }
+    guard awaitingPage == nil, snapshot.isWebContent else { return }
+    let key = KeyEvent(event), inMiniWindow = snapshot.miniWindowTabID != nil
+    var command = pipeline.secondPassCommand(key, snapshot: snapshot)
+    if command == nil, inMiniWindow, event.modifierFlags.contains(.command) {
+      command = pipeline.secondPassCommand(key, snapshot: KeyboardFocusSnapshot(window: .main, responder: snapshot.responder))
+    }
+    guard let command, pipeline.env.opensCommandBar(command) || inMiniWindow && command == .accountPreferences else { return }
     let timestamp = event.timestamp
     awaitingPage = (timestamp, event.windowNumber, [])
     // A page that keeps the key never says so: then the held keys go to it after a moment.

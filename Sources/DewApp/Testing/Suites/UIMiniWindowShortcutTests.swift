@@ -272,6 +272,69 @@ extension UISuites {
       ctx.expect(w.isKeyWindow && place(w) < place(m.mini), "after leaving and coming back: the browser window keeps the keyboard")
     }
 
+    // The same right behind Command Line's key (the page has it first, then Dew's menu runs it) and Settings' key, in both
+    // styles: D would close the link's page. The command bar gets the letters. Settings' search may not have the caret in
+    // time for them (logged only); no page gets them either way. Esc still goes back to the mini-window.
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      s.test("mini-window: what's typed right behind Command Line's or Settings' key in a link's mini-window goes to the browser window (\(mode))",
+             requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let env = try ctx.unwrap(app.commandSystem?.env, "the command environment")
+        let t = try await ctx.workspace(d, "Mini typed behind", tree: [("shown", [])])
+        await d.e2eSelectTab(id: t["shown"])
+        let before = env.shortcuts.mappingMode
+        ctx.onCleanup { env.modals.dismiss(); env.setMappingMode(before) }
+        env.setMappingMode(mode)
+        // (Classic's default leaves ⌘K to the page: Command Line is on ⇧⌘K there.)
+        let commandLine: NSEvent.ModifierFlags = mode == .classic ? [.command, .shift] : .command
+        let noteKeys = "(window.__keys = '', document.addEventListener('keydown', e => { if (e.key.length === 1 && !e.metaKey) window.__keys += e.key }, true), true)"
+        let behind = try await ctx.readyBrowser(d, w, t["shown"])
+        _ = try await ctx.js(behind, noteKeys)
+        for (key, name) in [("k", "Command Line"), (",", "Settings")] as [(Character, String)] {
+          let m = try await LinkMiniWindow.open(ctx, d, try ctx.fixture("/tab", ["n": "69", "via": LinkMiniWindow.via()]))
+          try await ctx.waitUntil("\(name): the link's page shows", timeout: 10) {
+            d.e2eBrowser(tabID: m.link.id.uuidString).map { $0.view.window === m.mini && !$0.state.isLoading } == true
+          }
+          let page = try ctx.unwrap(d.e2eBrowser(tabID: m.link.id.uuidString), "\(name): the link's page")
+          try await ctx.waitForJS(page, "window.__ready === true", timeout: 10)
+          _ = try await ctx.js(page, noteKeys)
+          try await ctx.env.ensureForeground(m.mini)
+          try await ctx.waitUntil("\(name): the mini-window has the keyboard", timeout: 3) { NSApp.keyWindow === m.mini }
+
+          let text = "dbxdb", saved = app.library.shelfItems.count
+          let keys = CommandTrackSuites.keyEvents(key, modifiers: key == "k" ? commandLine : .command, in: m.mini)
+            + text.flatMap { CommandTrackSuites.keyEvents($0, in: m.mini) }
+          for event in keys { NSApp.postEvent(event, atStart: false) }
+          @MainActor func isUp() -> Bool {
+            if key == "k" { return env.modals.modal?.isLazySearch == true && !env.isEmbeddedNewPageSearch(env.modals.modal) }
+            if case .accountPreferences? = env.modals.modal { return true }
+            return false
+          }
+          _ = await ctx.poll(timeout: 4) { isUp() && w.isKeyWindow }
+          ctx.expect(isUp() && w.isKeyWindow, "\(name): it opens in the browser window, in front with the keyboard")
+          if key == "k" {
+            _ = await ctx.poll(timeout: 3) { env.currentLazySearchModel()?.searchText == text }
+            ctx.expectEqual(env.currentLazySearchModel()?.searchText, text, "\(name): all that was typed is in the bar, in order")
+          } else {
+            await ctx.sleep(0.6)
+            ctx.log("\(name): typed there: \((w.firstResponder as? NSTextView)?.string ?? "no field")")
+          }
+          ctx.expect(m.stillOpen && !m.link.liveState.pendingDeletion, "\(name): the mini-window stays, its page isn't done")
+          ctx.expectEqual(app.library.shelfItems.count, saved, "\(name): nor saved")
+          if m.stillOpen { ctx.expectEqual(try await ctx.js(page, "window.__keys"), .string(""), "\(name): its page got none of it") }
+          ctx.expectEqual(try await ctx.js(behind, "window.__keys"), .string(""), "\(name): nor did the browser window's page")
+          // (A field with text may take an Esc of its own first.)
+          for _ in 0..<3 where !m.mini.isKeyWindow && env.modals.modal != nil {
+            await E2EInput.press(.escape, in: w)
+            _ = await ctx.poll(timeout: 1) { m.mini.isKeyWindow }
+          }
+          ctx.expect(m.mini.isKeyWindow && env.modals.modal == nil, "\(name): Esc goes back to the mini-window")
+          while env.modals.modal != nil { env.modals.dismiss() }
+        }
+      }
+    }
+
     // A closed Peek comes back where it was too. One over the mini-window's own page comes back there, and the
     // mini-window stays in front: the browser window doesn't come forward. One closed in the browser window comes back
     // there, and that window comes forward with it. One over another mini-window's page comes back there, and that
