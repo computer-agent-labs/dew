@@ -478,5 +478,7 @@ public enum Modal: Equatable {
   public var isLazySearch: Bool { if case .lazySearch = self { return true }; return false }
   /// ⌥⌘N's bar (`LazySearchRequest.opensInMiniWindow`): shown in its own floating panel, never in a window.
   public var isQuickSearch: Bool { if case .lazySearch(let request) = self { return request.opensInMiniWindow }; return false }
+  /// A New Page's own search (`LazySearchRequest.newPageID`).
+  public var isNewPageSearch: Bool { if case .lazySearch(let request) = self { return request.newPageID != nil }; return false }
   public var isPopup: Bool { if case .popup = self { return true }; return false }
 }

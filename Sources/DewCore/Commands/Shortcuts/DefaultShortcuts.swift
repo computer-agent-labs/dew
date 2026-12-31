@@ -677,5 +677,7 @@ public enum DefaultShortcuts {
     // Reopen closed page (⇧⌘T): the page closed last comes back where it was, as from the browser window, which comes
     // forward with it (`AppState.reopenClosedPage`). It did nothing there.
     .reopenClosedPage,
+    // New page (⌘T): in the browser window, which comes forward for it (`CommandEnvironment.newPageCommand`).
+    .newPage,
   ]
 }

@@ -2833,6 +2833,140 @@ final class KeyEventPipelineTests: XCTestCase {
     }
   }
 
+  /// ⌘T in a mini-window: the browser window comes forward and a New Page opens there, before the mini-window's page, also
+  /// while one of its fields is typed in, once however long it's held, in both styles. A key put on New page does too.
+  func testNewPageKeyInAMiniWindowOpensItInTheBrowserWindow() {
+    let mini = context.tabs[2].id, tabs = context.tabs, primary = context.primaryTabID
+    func pressed(_ key: KeyEvent, _ held: KeyEvent, _ snapshot: KeyboardFocusSnapshot, _ name: String) {
+      env.modals.dismiss()
+      (context.tabs, context.primaryTabID, context.miniWindowTabID) = (tabs, primary, mini)
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(key, snapshot: snapshot), .consume, name)
+      XCTAssertEqual(pipeline.handleKeyDown(held, snapshot: snapshot), .consume, "\(name), held")
+      XCTAssertEqual(context.log.filter { $0 == "continueInBrowserWindow" || $0.hasPrefix("newPage") },
+                     ["continueInBrowserWindow", "newPage(side:false)"], "\(name): the window first, then one page")
+      XCTAssertEqual(context.primaryTab?.isFreshNewPage, true, name)
+      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(name): ready to type in")
+      XCTAssertEqual(context.tab(mini), tabs[2], "\(name): the mini-window's page is untouched")
+    }
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      for (responder, editable) in [(KeyboardFocusSnapshot.Responder.window, false), (.webContent(.primary), false),
+                                    (.webContent(.primary), true)] {
+        let snapshot = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: responder, editableFocused: editable)
+        pressed(down("t", .command), down("t", .command, repeat: true), snapshot, "\(mode), \(responder), typing: \(editable)")
+      }
+    }
+    env.shortcuts.setShortcuts([Shortcut("y", [.command, .option])], for: .newPage)
+    pressed(down("y", [.command, .option]), down("y", [.command, .option], repeat: true),
+            KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .window), "a key put on New page")
+  }
+
+  /// ⌘T in a mini-window does what it does in the browser window: an empty New Page there is kept, and under a dialog
+  /// only the window comes forward. A bar left open there makes way for the New Page (it isn't toggled off), and an
+  /// agent's ⌘T leaves the person's mini-window the keyboard.
+  func testNewPageKeyInAMiniWindowMeetsWhatTheBrowserWindowShows() async {
+    let mini = context.tabs[2].id
+    let inMini = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))
+    func commandT() -> [String] {
+      context.miniWindowTabID = mini
+      context.clearLog()
+      XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: inMini), .consume)
+      return context.log.filter { $0 == "continueInBrowserWindow" || $0.hasPrefix("newPage") }
+    }
+    env.modals.present(.accountPreferences(nil))
+    XCTAssertEqual(commandT(), ["continueInBrowserWindow"], "Settings open there")
+    XCTAssertEqual(env.modals.modal, .accountPreferences(nil))
+
+    env.modals.present(.lazySearch(LazySearchRequest()))
+    XCTAssertEqual(commandT(), ["continueInBrowserWindow", "newPage(side:false)"], "a bar open there")
+    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
+
+    let (newPage, session) = (context.primaryTabID, env.modals.modalID)
+    XCTAssertEqual(commandT(), ["continueInBrowserWindow"], "on its New Page already")
+    XCTAssertEqual(context.primaryTabID, newPage)
+    XCTAssertEqual(env.modals.modalID, session, "its search stays, with what's typed")
+
+    env.modals.dismiss()
+    await AgentInput.during { XCTAssertFalse(commandT().contains("continueInBrowserWindow"), "an agent's") }
+  }
+
+  /// Esc that leaves the New Page ⌘T opened from a mini-window goes back to the mini-window, as Esc on Settings opened
+  /// there does, whatever Esc does with the page: given up, or the workspace's only one and kept (Modern leaves its
+  /// search; Classic's stays). Not an Esc that only steps out of a mode or clears the text. Once the keyboard left the
+  /// browser window, something was picked or another modal took over, Esc is the browser window's own again.
+  func testEscOnTheNewPageOpenedFromAMiniWindowGoesBackThere() async throws {
+    let mini = context.tabs[2].id, tabs = context.tabs, primary = context.primaryTabID, work = context.currentWorkspaceID
+    let empty = WorkspaceSummary(title: "Empty", icon: "e", tabCount: 0, lastAccessed: Date())
+    context.workspaces.append(empty)
+    let inMini = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary))
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true))
+    func commandT(sole: Bool = false, keepingPage: Bool = false) throws -> LazySearchModel {
+      if !keepingPage {
+        env.modals.dismiss()
+        (context.tabs, context.primaryTabID, context.currentWorkspaceID) = (tabs, sole ? nil : primary, sole ? empty.id : work)
+      }
+      context.miniWindowTabID = mini
+      XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: inMini), .consume)
+      guard case .lazySearch(let request)? = env.modals.modal else { return try XCTUnwrap(nil, "no New Page") }
+      let model = LazySearchModel(env: env, request: request)
+      env.currentLazySearchModel = { model }
+      context.clearLog()
+      return model
+    }
+    /// Esc in the New Page's field: the mini-window has the keyboard after it.
+    func escGoesBack() -> Bool {
+      XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}"), snapshot: field), .consume)
+      return context.log.contains("returnToMiniWindow(\(mini))")
+    }
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      _ = try commandT()
+      XCTAssertTrue(escGoesBack(), "\(mode)")
+      XCTAssertNotEqual(context.primaryTab?.isFreshNewPage, true, "\(mode): the New Page given up, as in the browser window")
+
+      _ = try commandT()
+      _ = try commandT(keepingPage: true)
+      XCTAssertTrue(escGoesBack(), "\(mode): ⌘T again from the mini-window, the New Page already there")
+
+      _ = try commandT(sole: true)
+      XCTAssertTrue(escGoesBack(), "\(mode): the workspace's only page")
+      XCTAssertEqual(context.primaryTab?.isFreshNewPage, true, "\(mode): which stays")
+      XCTAssertEqual(env.modals.modal == nil, mode == .modern, "\(mode): its search as Esc leaves it there")
+
+      let model = try commandT()
+      model.searchText = "git"
+      model.filter = .history
+      if mode == .classic {
+        XCTAssertFalse(escGoesBack(), "out of the mode")
+        XCTAssertFalse(escGoesBack(), "the text cleared")
+      }
+      XCTAssertTrue(escGoesBack(), "\(mode): the Esc that leaves")
+
+      _ = try commandT()
+      env.modals.forgetMiniWindowReturn()
+      XCTAssertFalse(escGoesBack(), "\(mode): the keyboard left the browser window meanwhile")
+      _ = try commandT(sole: true)
+      env.modals.forgetMiniWindowReturn()
+      XCTAssertFalse(escGoesBack(), "\(mode): so too on the only page")
+
+      _ = try commandT()
+      env.modals.dismiss()
+      XCTAssertFalse(context.log.contains("returnToMiniWindow(\(mini))"), "\(mode): something picked")
+      context.miniWindowTabID = nil
+      env.run(.newPage, keyboardShortcut: true)
+      XCTAssertFalse(escGoesBack(), "\(mode): a New Page opened in the browser window after")
+
+      _ = try commandT()
+      env.modals.present(.accountPreferences(nil))
+      XCTAssertFalse(escGoesBack(), "\(mode): Settings opened from the New Page close back to it")
+    }
+    context.miniWindowTabID = mini
+    env.modals.dismiss()
+    await AgentInput.during { _ = pipeline.handleKeyDown(down("t", .command), snapshot: inMini) }
+    XCTAssertNil(env.modals.presentedFromMiniWindowTabID, "an agent's")
+  }
+
   /// A just-opened mini-window, or one whose header was clicked, holds the keyboard itself: no page will hand a key
   /// back, so its layer-behind shortcuts (⌘R, ⌘[) run at once, as ⌘W does.
   func testLayerBehindShortcutsRunAtOnceWhenTheMiniWindowHoldsTheKeyboard() {
@@ -3079,10 +3213,13 @@ final class KeyEventPipelineTests: XCTestCase {
     context.clearLog()
     XCTAssertEqual(pipeline.handleKeyDown(down("n", .command), snapshot: inMini), .consume, "⌘N")
     XCTAssertTrue(context.log.contains("openNewWindow"))
+    reset()
     let miniT = down("t", .command)
-    XCTAssertEqual(pipeline.handleKeyDown(miniT, snapshot: inMini), .passThrough, "⌘T")
-    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(miniT, snapshot: inMini))
-    XCTAssertFalse(context.log.contains("newPage(side:false)"))
+    XCTAssertEqual(pipeline.handleKeyDown(miniT, snapshot: inMini), .consume, "⌘T")
+    XCTAssertTrue(context.log.contains("continueInBrowserWindow"), "in the browser window")
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("goToTab(") }, "on the New Page it has from above")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("handlePopup") }, "the Peek stays in the mini-window")
+    env.modals.dismiss()
     context.miniWindowTabID = nil
 
     // Close Peek put on ⌘T: the Peek's ⌘T.

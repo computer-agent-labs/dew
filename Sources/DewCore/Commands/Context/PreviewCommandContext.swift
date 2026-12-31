@@ -486,6 +486,7 @@ public final class PreviewCommandContext: CommandContext {
   public func image(for url: URL) async -> NSImage? { images[url] }
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
   public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
+  public func continueInBrowserWindow() { miniWindowTabID = nil; record("continueInBrowserWindow") }
   public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
   public func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
     WebsiteDataInventory(records: profileID == nil ? websiteData : [], includesSiteStorage: true)

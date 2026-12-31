@@ -172,11 +172,38 @@ final class KeyboardMonitor {
   /// that mini-window while it has the keyboard: once it's closed (a
   /// second D), the key isn't another window's. Same timestamp: still the same key for the pipeline.
   static func readdressed(_ event: NSEvent) -> NSEvent {
-    guard let window = event.window as? QuickSearchNSPanel, !window.isVisible, let key = window.handedOff, key.isKeyWindow,
-          let characters = event.characters, let ignoring = event.charactersIgnoringModifiers else { return event }
+    guard let window = event.window as? QuickSearchNSPanel, !window.isVisible, let key = window.handedOff, key.isKeyWindow
+    else { return event }
+    return readdressed(event, to: key)
+  }
+
+  /// `event` as if typed in `window`, its timestamp kept: still the same key for the pipeline.
+  private static func readdressed(_ event: NSEvent, to window: NSWindow) -> NSEvent {
+    guard let characters = event.characters, let ignoring = event.charactersIgnoringModifiers else { return event }
     return NSEvent.keyEvent(with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
-                            timestamp: event.timestamp, windowNumber: key.windowNumber, context: nil, characters: characters,
+                            timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil, characters: characters,
                             charactersIgnoringModifiers: ignoring, isARepeat: event.isARepeat, keyCode: event.keyCode) ?? event
+  }
+
+  /// The window New page's key moved the keyboard to, and when. What was typed before then but is read only now, macOS
+  /// addressed to the window that had the keyboard: in a mini-window, a letter typed right behind ⌘T would run Dew's key
+  /// there (D closes its page).
+  private var keyboardMoved: (windowNumber: Int, at: TimeInterval)?
+
+  private func keyboardMoves(to window: NSWindow?) {
+    keyboardMoved = window.map { ($0.windowNumber, ProcessInfo.processInfo.systemUptime) }
+  }
+
+  /// Before the application dispatches a key (`DewApplication.sendEvent`): true = one typed before the keyboard moved, next
+  /// in line again for the window that has it now. Not one handled already (Chromium handing it back), nor an agent's.
+  func readdressesKeyTypedBeforeMove(_ event: NSEvent) -> Bool {
+    guard let keyboardMoved, event.timestamp <= keyboardMoved.at, event.windowNumber != keyboardMoved.windowNumber,
+          !wasHandled(event), !WindowInput.isAgents(event),
+          let window = NSApp.keyWindow, window.windowNumber == keyboardMoved.windowNumber else { return false }
+    let moved = Self.readdressed(event, to: window)
+    guard moved.windowNumber == window.windowNumber else { return false }
+    repost([moved])
+    return true
   }
 
   func install() {
@@ -404,11 +431,15 @@ final class KeyboardMonitor {
   }
 
   /// Runs `body` (the pipeline handling a key) with `window`, the key's, as the window its commands act from
-  /// (`KeyboardFocusResolver.keyEventWindow`).
+  /// (`KeyboardFocusResolver.keyEventWindow`). One that went on in the browser window (`AppState.continueInBrowserWindow`)
+  /// takes what's typed behind the key there too.
   private func handling<T>(from window: NSWindow?, _ body: () -> T) -> T {
     let outer = resolver.keyEventWindow
     resolver.keyEventWindow = window
-    defer { resolver.keyEventWindow = outer }
+    defer {
+      if window != nil, resolver.keyEventWindow == nil { keyboardMoves(to: NSApp.keyWindow) }
+      resolver.keyEventWindow = outer
+    }
     return body()
   }
 

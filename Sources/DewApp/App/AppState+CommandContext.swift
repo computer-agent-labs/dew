@@ -1376,6 +1376,13 @@ extension AppState: CommandContext {
     window.makeKeyAndOrderFront(nil)
   }
 
+  /// ⌘T in a mini-window: the browser window comes forward as for ⇧⌘T there (`reopenClosedPage`), and the key being
+  /// handled is that window's from here on.
+  func continueInBrowserWindow() {
+    services.windows.showActiveWindow()
+    commandSystem?.resolver.keyEventWindow = nil
+  }
+
   /// That modal was canceled: the mini-window it came from has the keyboard again, in front, if it's still open and
   /// this window still has the keyboard (nothing else was picked meanwhile).
   func returnToMiniWindow(_ tabID: UUID) {

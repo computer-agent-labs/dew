@@ -690,6 +690,16 @@ public extension CommandEnvironment {
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   /// With "Allow multiple empty pages" on, ⌘T on a New Page opens another.
   func newPageCommand(inSide: Bool) {
+    // From a mini-window: the browser window comes forward, and ⌘T does there what it does in that window (nothing under
+    // a dialog or a sign-in pop-up). An agent's leaves the person's mini-window the keyboard, as its other commands do.
+    // Esc on the New Page goes back to it (`ModalCenter.cancelling`).
+    let fromMiniWindow = inSide || AgentInput.isActive ? nil : context.miniWindowTabID
+    if fromMiniWindow != nil {
+      context.continueInBrowserWindow()
+      let state = strictMappingState(KeyboardFocusSnapshot(window: .main, responder: .window))
+      if modals.modal?.isLazySearch != true, state != .app, state != .peek { return }
+    }
+    defer { if let fromMiniWindow { modals.cameFromMiniWindow(fromMiniWindow) } }
     // Still the presentation that opened by itself, a moment ago (not another bar opened since).
     let rightAfterNaming = openedAfterNaming.map {
       $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
@@ -706,7 +716,8 @@ public extension CommandEnvironment {
         currentLazySearchModel()?.showAlreadyHere()
         return
       }
-    } else if !inSide, case .lazySearch(let request)? = modals.modal {
+    } else if !inSide, fromMiniWindow == nil, case .lazySearch(let request)? = modals.modal {
+      // (From a mini-window, a bar left open in the browser window isn't closed: the New Page takes its place, below.)
       // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
       if rightAfterNaming { return }
       // A New Page's floating bar (its own search can't show there): the page stays, as above.

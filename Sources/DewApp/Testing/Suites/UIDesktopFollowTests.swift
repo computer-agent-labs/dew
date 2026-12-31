@@ -575,6 +575,18 @@ extension UISuites {
         }
       }
 
+      /// Esc on what `label` opened in the main window: the mini-window it came from in front with the keyboard, and the
+      /// person back on its desktop (where the window came to theirs instead, they never left it).
+      @MainActor func expectEscGoesBack(_ label: String, to mini: NSWindow, _ taken: (stayed: Bool, windowHome: Bool)) async throws {
+        let back = try await after("\(label)-esc") {
+          await E2EInput.press(.escape, in: w)
+          _ = await ctx.poll(timeout: 4) { mini.isKeyWindow && mini.isOnActiveSpace }
+        }
+        ctx.expect(mini.isKeyWindow && mini.isOnActiveSpace, "\(label): Esc gives the mini-window the keyboard back, on the desktop showing",
+                   "key \(mini.isKeyWindow), on the desktop showing \(mini.isOnActiveSpace)")
+        ctx.expect(back.stayed && back.windowHome == taken.windowHome, "\(label): Esc takes the person back to the mini-window's desktop, the window left where it was")
+      }
+
       // A click on the Dock icon, another app in front on the person's desktop.
       try await goAway("dock-click")
       do {
@@ -729,6 +741,44 @@ extension UISuites {
           }
         }
         expectTaken("settings-from-mini", r, w, ", Settings shown")
+        try await expectEscGoesBack("settings-from-mini", to: mini, r)
+        while env.modals.modal != nil { env.modals.dismiss() }
+        app.effects.closeMiniWindow(tab)
+      }
+
+      // New page (⌘T) from there: the same way, both ways. What's typed right behind it, and on while the desktop slides,
+      // is the New Page's. Over a page with no question up (the one above still has its own): under one, ⌘T opens nothing.
+      await backHome()
+      try await ctx.clickRow(d, w, t["other"])
+      try await ctx.waitUntil("new-page-from-mini: a page with no question shows", timeout: 5) {
+        ctx.isDisplayed(d, w, t["other"]) && !app.isShowingUIModal
+      }
+      try await goAway("new-page-from-mini")
+      do {
+        let c = try await cover("new-page-from-mini")
+        defer { c.close() }
+        let (mini, tab) = try await linkMini("new-page-from-mini")
+        let env = try ctx.unwrap(app.commandSystem?.env, "new-page-from-mini: the command environment")
+        let mode = env.shortcuts.mappingMode
+        env.setMappingMode(.modern)
+        defer { env.setMappingMode(mode) }
+        let r = try await after("new-page-from-mini") {
+          @MainActor func post(_ events: [NSEvent]) { for event in events { NSApp.postEvent(event, atStart: false) } }
+          post(CommandTrackSuites.keyEvents("t", modifiers: .command, in: mini) + "dbx".flatMap { CommandTrackSuites.keyEvents($0, in: mini) })
+          var sliding = 0
+          for character in "typed on the way" {
+            try? await Task.sleep(for: .milliseconds(60))
+            if !w.isOnActiveSpace { sliding += 1 }
+            post(CommandTrackSuites.keyEvents(character, in: NSApp.keyWindow ?? mini))
+          }
+          ctx.log("DESKTOP OFF new-page-from-mini: \(sliding) keys typed before the window's desktop showed")
+          _ = await ctx.poll(timeout: 4) { env.currentLazySearchModel()?.searchText == "dbxtyped on the way" }
+          ctx.expectEqual(env.currentLazySearchModel()?.searchText, "dbxtyped on the way", "new-page-from-mini: all that was typed, in order")
+          ctx.expect(app.displayedPrimaryTab?.isNewPage == true, "new-page-from-mini: the New Page shows in the main window")
+          ctx.expect(app.effects.miniWindows.isOpen(tab) && !tab.liveState.pendingDeletion, "new-page-from-mini: the link's page untouched")
+        }
+        expectTaken("new-page-from-mini", r, w, ", its New Page shown")
+        try await expectEscGoesBack("new-page-from-mini", to: mini, r)
         while env.modals.modal != nil { env.modals.dismiss() }
         app.effects.closeMiniWindow(tab)
       }

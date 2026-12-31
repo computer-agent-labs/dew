@@ -135,6 +135,143 @@ extension UISuites {
       ctx.expect(NSApp.keyWindow === m.mini, "the mini-window keeps the keyboard")
     }
 
+    // ⌘T while a link's mini-window has the keyboard opens a New Page in the browser window, which comes forward with the
+    // caret in the page's search, once however long it's held. From the mini-window again, that New Page is kept.
+    s.test("mini-window: ⌘T in a link's mini-window opens a New Page in the browser window",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Mini new page", tree: [("shown", []), ("other", [])])
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      await d.e2eSelectTab(id: t["shown"])
+      ctx.onCleanup { app.commandSystem?.env.modals.dismiss() }
+      let m = try await LinkMiniWindow.open(ctx, d, try ctx.fixture("/tab", ["n": "65", "via": LinkMiniWindow.via()]))
+      let address = m.link.url
+      var newPage: BrowserTab?
+      for round in ["the first ⌘T", "⌘T with the New Page there"] {
+        try await ctx.env.ensureForeground(m.mini)
+        try await ctx.waitUntil("\(round): the mini-window has the keyboard", timeout: 3) { NSApp.keyWindow === m.mini }
+        ctx.expectEqual(m.pressNewPage(), .consume, "\(round): Dew takes it in the mini-window")
+        try await ctx.waitUntil("\(round): the browser window comes forward, the caret in its New Page's search", timeout: 3) {
+          NSApp.keyWindow === w && app.currentWorkspace === home && app.displayedPrimaryTab?.isFreshNewPage == true
+            && w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        }
+        ctx.expectEqual(home.tabs.filter(\.isFreshNewPage).count, 1, "\(round): one New Page")
+        ctx.expect(newPage == nil || newPage === app.displayedPrimaryTab, "\(round): the same New Page")
+        newPage = app.displayedPrimaryTab
+        ctx.expect(m.stillOpen && m.mini.isVisible && m.link.url == address, "\(round): the mini-window stays, its page untouched")
+      }
+    }
+
+    // What's typed right behind ⌘T there, before Dew has read ⌘T: macOS addressed those keys to the mini-window too, where D
+    // and B are Dew's own keys (done, Save page) and the rest the page's. All of it goes in the New Page's search, also with the browser window coming out of the
+    // Dock.
+    for minimized in [false, true] {
+      s.test("mini-window: ⌘T in a link's mini-window\(minimized ? ", the browser window minimized," : "") has what's typed right behind it in the New Page's search",
+             requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let env = try ctx.unwrap(app.commandSystem?.env, "the command environment")
+        let t = try await ctx.workspace(d, "Mini new page typing", tree: [("shown", [])])
+        let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+        await d.e2eSelectTab(id: t["shown"])
+        let mode = env.shortcuts.mappingMode
+        ctx.onCleanup { env.modals.dismiss(); env.setMappingMode(mode) }
+        env.setMappingMode(.modern)
+        let m = try await LinkMiniWindow.open(ctx, d, try ctx.fixture("/tab", ["n": "67", "via": LinkMiniWindow.via()]))
+        try await ctx.waitUntil("the link's page shows in it", timeout: 10) {
+          d.e2eBrowser(tabID: m.link.id.uuidString).map { $0.view.window === m.mini && !$0.state.isLoading } == true
+        }
+        let page = try ctx.unwrap(d.e2eBrowser(tabID: m.link.id.uuidString), "the link's page")
+        try await ctx.waitForJS(page, "window.__ready === true", timeout: 10)
+        // (Not ⌘ itself, pressed before T: the page's as ever.)
+        _ = try await ctx.js(page, "(window.__keys = '', document.addEventListener('keydown', e => { if (e.key.length === 1) window.__keys += e.key }, true), true)")
+        if minimized {
+          ctx.guardWindow = m.mini
+          ctx.onCleanup { if w.isMiniaturized { w.deminiaturize(nil) } }
+          w.miniaturize(nil)
+          try await ctx.waitUntil("the browser window is in the Dock", timeout: 5) { w.isMiniaturized }
+        }
+        try await ctx.env.ensureForeground(m.mini)
+        try await ctx.waitUntil("the mini-window has the keyboard", timeout: 3) { NSApp.keyWindow === m.mini }
+
+        let text = "dbxdb", saved = app.library.shelfItems.count
+        let keys = CommandTrackSuites.keyEvents("t", modifiers: .command, in: m.mini)
+          + text.flatMap { CommandTrackSuites.keyEvents($0, in: m.mini) }
+        for key in keys { NSApp.postEvent(key, atStart: false) }
+        if minimized { ctx.guardWindow = nil }
+        try await ctx.waitUntil("the browser window comes forward on its New Page", timeout: 5) {
+          NSApp.keyWindow === w && app.displayedPrimaryTab?.isNewPage == true
+        }
+        _ = await ctx.poll(timeout: 3) { env.currentLazySearchModel()?.searchText == text }
+        ctx.expectEqual(env.currentLazySearchModel()?.searchText, text, "all that was typed, in order")
+        ctx.expect(m.stillOpen && !m.link.liveState.pendingDeletion, "none of it ran in the mini-window: its page isn't done")
+        ctx.expectEqual(app.library.shelfItems.count, saved, "nor saved")
+        ctx.expectEqual(try await ctx.js(page, "window.__keys"), .string(""), "its page got none of it")
+        ctx.expectEqual(home.tabs.filter(\.isNewPage).count, 1, "one New Page")
+      }
+    }
+
+    // Esc on that New Page goes back to the mini-window, in front with the keyboard, as Esc on Settings opened from there
+    // does; also an Esc typed right behind ⌘T, which macOS addressed to the mini-window. Not once the browser window lost
+    // the keyboard meanwhile.
+    s.test("mini-window: ⌘T in a link's mini-window, then Esc goes back to the mini-window",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "the command environment")
+      let t = try await ctx.workspace(d, "Mini new page esc", tree: [("shown", [])])
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      await d.e2eSelectTab(id: t["shown"])
+      let mode = env.shortcuts.mappingMode
+      ctx.onCleanup { env.modals.dismiss(); env.setMappingMode(mode) }
+      let m = try await LinkMiniWindow.open(ctx, d, try ctx.fixture("/tab", ["n": "68", "via": LinkMiniWindow.via()]))
+      @MainActor func post(_ events: [NSEvent]) { for event in events { NSApp.postEvent(event, atStart: false) } }
+      @MainActor func place(_ window: NSWindow) -> Int { NSApp.orderedWindows.firstIndex(of: window) ?? .max }
+      @MainActor func miniKey() async throws {
+        try await ctx.env.ensureForeground(m.mini)
+        try await ctx.waitUntil("the mini-window has the keyboard", timeout: 3) { NSApp.keyWindow === m.mini }
+      }
+      @MainActor func newPageUp() -> Bool {
+        NSApp.keyWindow === w && app.displayedPrimaryTab?.isFreshNewPage == true
+          && w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
+      @MainActor func expectBack(_ what: String) async {
+        _ = await ctx.poll(timeout: 3) { NSApp.keyWindow === m.mini && home.tabs.contains(where: \.isNewPage) == false }
+        // Nothing brings the browser window forward again.
+        await ctx.sleep(0.4)
+        ctx.expect(NSApp.keyWindow === m.mini && place(m.mini) < place(w), "\(what): the mini-window in front with the keyboard")
+        ctx.expect(!home.tabs.contains(where: \.isNewPage) && app.displayedPrimaryTab?.id.uuidString == t["shown"],
+                   "\(what): the New Page given up, the page before it back")
+        ctx.expect(m.stillOpen && !m.link.liveState.pendingDeletion, "\(what): the link's page untouched")
+      }
+      for mode in [ShortcutMappingMode.classic, .modern] {
+        env.setMappingMode(mode)
+        try await miniKey()
+        post(CommandTrackSuites.keyEvents("t", modifiers: .command, in: m.mini))
+        try await ctx.waitUntil("\(mode): the New Page's search has the caret", timeout: 3) { newPageUp() }
+        await E2EInput.press(.escape, in: w)
+        await expectBack("\(mode), Esc")
+        env.modals.dismiss()
+
+        try await miniKey()
+        post(CommandTrackSuites.keyEvents("t", modifiers: .command, in: m.mini) + CommandTrackSuites.keyEvents(.escape, in: m.mini))
+        await expectBack("\(mode), Esc typed right behind ⌘T")
+        env.modals.dismiss()
+      }
+
+      try await miniKey()
+      post(CommandTrackSuites.keyEvents("t", modifiers: .command, in: m.mini))
+      try await ctx.waitUntil("the New Page again", timeout: 3) { newPageUp() }
+      try await miniKey()
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("back in the browser window", timeout: 3) { w.isKeyWindow && env.modals.modal != nil }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc leaves the New Page", timeout: 3) { env.modals.modal == nil }
+      _ = await ctx.poll(timeout: 0.4) { !w.isKeyWindow }
+      ctx.expect(w.isKeyWindow && place(w) < place(m.mini), "after leaving and coming back: the browser window keeps the keyboard")
+    }
+
     // A closed Peek comes back where it was too. One over the mini-window's own page comes back there, and the
     // mini-window stays in front: the browser window doesn't come forward. One closed in the browser window comes back
     // there, and that window comes forward with it. One over another mini-window's page comes back there, and that
@@ -305,11 +442,46 @@ final class UIMiniWindowClosedWindowsTests: E2ESuiteProvider {
           opened != nil && NSApp.keyWindow === opened
         }
       }
+
+      // ⌘T there opens a browser window first too, and its New Page in it.
+      s.test("⌘T in a link's mini-window with every browser window closed opens one with a New Page",
+             requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let windows: BrowserWindows = app.services.windows
+        _ = try await ctx.workspace(d, "Mini new page no window", tree: [("stays", [])])
+        let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+        ctx.onCleanup { app.commandSystem?.env.modals.dismiss() }
+
+        let m = try await LinkMiniWindow.open(ctx, d, try ctx.fixture("/tab", ["n": "66", "via": LinkMiniWindow.via()]))
+        @MainActor func anyOpen() -> Bool { windows.open.contains { !$0.isClosed } }
+        ctx.onCleanup { if !anyOpen() { windows.showActiveWindow() } }
+        ctx.guardWindow = m.mini
+        for other in windows.open where !other.isClosed { windows.controller(of: other)?.window?.close() }
+        try await ctx.waitUntil("every browser window is closed", timeout: 4) { !anyOpen() && !w.isVisible }
+        try ctx.require(m.stillOpen, "the mini-window stays")
+
+        try await ctx.env.ensureForeground(m.mini)
+        ctx.expectEqual(m.pressNewPage(), .consume, "Dew takes ⌘T in the mini-window")
+        try await ctx.waitUntil("a browser window opens with the keyboard, the caret in its New Page's search", timeout: 5) {
+          guard let shown = windows.active, !shown.isClosed, let window = windows.controller(of: shown)?.window else { return false }
+          return window.isVisible && NSApp.keyWindow === window && shown.currentWorkspace === home
+            && shown.displayedPrimaryTab?.isFreshNewPage == true
+            && window.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        }
+        ctx.expectEqual(windows.open.filter { !$0.isClosed }.count, 1, "one browser window")
+        ctx.expectEqual(home.tabs.filter(\.isFreshNewPage).count, 1, "one New Page")
+        ctx.expect(m.stillOpen, "the link's page stays in its mini-window")
+        let opened = try ctx.unwrap(windows.active.flatMap { windows.controller(of: $0)?.window }, "the opened window")
+        await E2EInput.press(.escape, in: opened)
+        _ = await ctx.poll(timeout: 3) { NSApp.keyWindow === m.mini }
+        ctx.expect(NSApp.keyWindow === m.mini && opened.isVisible, "Esc: back to the mini-window, the browser window left open")
+      }
     }]
   }
 }
 
-/// A link from another app shown in a mini-window, and ⇧⌘T in it.
+/// A link from another app shown in a mini-window, and ⇧⌘T and ⌘T in it.
 @MainActor private struct LinkMiniWindow {
   let ctx: E2EContext
   let d: any E2EShellDriving
@@ -343,18 +515,29 @@ final class UIMiniWindowClosedWindowsTests: E2ESuiteProvider {
   /// The link's page is still open, in this mini-window.
   var stillOpen: Bool { link.workspace != nil && d.e2eMiniWindow(tabID: link.id.uuidString) === mini }
 
-  /// ⇧⌘T as the mini-window's key event reaches the pipeline (`KeyboardMonitor`: its window, its focus).
-  func pressReopen() -> KeyDispatch {
+  /// ⇧⌘T in the mini-window.
+  func pressReopen() -> KeyDispatch { press("t", [.command, .shift]) }
+
+  /// ⌘T in the mini-window, held: the press and one repeat.
+  func pressNewPage() -> KeyDispatch { press("t", .command, held: true) }
+
+  /// A key as the mini-window's key event reaches the pipeline (`KeyboardMonitor`: its window, its focus).
+  private func press(_ key: Character, _ flags: NSEvent.ModifierFlags, held: Bool = false) -> KeyDispatch {
     let outer = commands.resolver.keyEventWindow
     commands.resolver.keyEventWindow = mini
     defer { commands.resolver.keyEventWindow = outer }
     let snapshot = commands.resolver.snapshot(for: mini)
     ctx.expectEqual(snapshot.window, .miniWindow(tabID: link.id), "the key is the mini-window's")
-    let code = USKeyLayout.keyCode(for: "t") ?? 0
-    let mods = ShortcutModifiers(rawValue: NSEvent.ModifierFlags([.command, .shift]).rawValue)
+    let code = USKeyLayout.keyCode(for: key) ?? 0
+    let mods = ShortcutModifiers(rawValue: flags.rawValue)
+    let characters = flags.contains(.shift) ? key.uppercased() : String(key)
     let now = ProcessInfo.processInfo.systemUptime
-    let dispatch = commands.pipeline.handleKeyDown(KeyEvent(keyCode: code, modifiers: mods, characters: "T", timestamp: now), snapshot: snapshot)
-    _ = commands.pipeline.handleKeyUp(KeyEvent(keyCode: code, modifiers: mods, characters: "T", timestamp: now + 0.05), snapshot: snapshot)
+    let dispatch = commands.pipeline.handleKeyDown(KeyEvent(keyCode: code, modifiers: mods, characters: characters, timestamp: now), snapshot: snapshot)
+    if held {
+      let again = KeyEvent(keyCode: code, modifiers: mods, characters: characters, isARepeat: true, timestamp: now + 0.02)
+      _ = commands.pipeline.handleKeyDown(again, snapshot: snapshot)
+    }
+    _ = commands.pipeline.handleKeyUp(KeyEvent(keyCode: code, modifiers: mods, characters: characters, timestamp: now + 0.05), snapshot: snapshot)
     return dispatch
   }
 }

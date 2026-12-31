@@ -546,8 +546,7 @@ public final class CommandEnvironment {
   /// `modal` was presented as a New Page's own search (`LazySearchRequest.newPageID`): shown in its page, or about to go
   /// because the page left (`dropEmbeddedNewPageSearchIfNotItsPages`). Never drawn over the window as a floating bar.
   public func isNewPageSearchSession(_ modal: Modal?) -> Bool {
-    guard case .lazySearch(let request)? = modal else { return false }
-    return request.newPageID != nil
+    modal?.isNewPageSearch == true
   }
 
   /// The app's say: false while the tour has a card in this window. A search that's up hides that card, so there the New
@@ -925,7 +924,9 @@ extension CommandEnvironment: ModalCenterDelegate {
       return true
     }
     if let model = currentLazySearchModel(), model.stepOutOnEscape() { return true }
-    return !embeddedNewPageCanGoBack(inSide: inSide)
+    if embeddedNewPageCanGoBack(inSide: inSide) { return false }
+    modals.returnLeavingModalUp()
+    return true
   }
 
   public func modalCenterClosePopup() { run(.closePopup) }

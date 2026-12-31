@@ -773,7 +773,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.hints?.keyDown(event)
       }
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
-      (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
+      (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in
+        guard let monitor = commands?.monitor else { return false }
+        return monitor.readdressesKeyTypedBeforeMove(event) || monitor.dropsChromiumRedispatch(event)
+      }
       let startHints: @MainActor () -> Void = { [weak self, weak services] in
         guard let self, let services, services.hints == nil else { return }
         // Tips, once the windows are there: the tour picks up where a quit left it, and hints follow what the person does.

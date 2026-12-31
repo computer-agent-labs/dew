@@ -439,6 +439,10 @@ public protocol CommandContext: AnyObject {
   /// A modal presented from the key mini-window shows in this browser window: it comes forward and becomes key, while
   /// Dew is the active app (`ModalCenter.bringBrowserWindowForward`).
   func bringWindowForwardFromMiniWindow()
+  /// A command run from the key mini-window that's the browser window's (⌘T): the active browser window comes forward with
+  /// the keyboard, one opened first when they're all closed, and the rest of the command runs as from there
+  /// (`miniWindowTabID` is nil). The mini-window stays open.
+  func continueInBrowserWindow()
   /// That modal was canceled: `tabID`'s mini-window, if still open, comes back in front and key (`ModalCenter.returnToMiniWindow`).
   func returnToMiniWindow(_ tabID: UUID)
   /// The profiles (`BrowserProfile`), Personal first.
@@ -779,6 +783,7 @@ public extension CommandContext {
   func image(for url: URL) async -> NSImage? { nil }
   func modalPresentationDidChange(isPresented: Bool) {}
   func bringWindowForwardFromMiniWindow() {}
+  func continueInBrowserWindow() {}
   func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
   func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory { WebsiteDataInventory() }

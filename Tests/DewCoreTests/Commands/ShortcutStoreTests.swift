@@ -904,7 +904,8 @@ final class ShortcutStoreTests: XCTestCase {
     let miniPeek = store.mapping(for: .miniWindowPeek)
     XCTAssertNotNil(miniPeek[.newWindow])
     XCTAssertNotNil(miniPeek[.closeWindow])
-    for id: CommandID in [.newPage, .recentPageNext, .keepPopupAsPage, .sendPopupToSideView] { XCTAssertNil(miniPeek[id], "\(id)") }
+    XCTAssertEqual(miniPeek[.newPage], store.appMapping[.newPage], "⌘T opens its page in the browser window")
+    for id: CommandID in [.recentPageNext, .keepPopupAsPage, .sendPopupToSideView] { XCTAssertNil(miniPeek[id], "\(id)") }
     // A sign-in pop-up's keys stay its own.
     XCTAssertNil(store.mapping(for: .popup)[.newPage])
     XCTAssertNil(store.mapping(for: .popup)[.printPage])
