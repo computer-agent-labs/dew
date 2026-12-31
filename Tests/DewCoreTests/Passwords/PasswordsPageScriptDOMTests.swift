@@ -519,7 +519,8 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       XCTAssertEqual(after, #"["octo@example.com","\#(expected)"]"#, "not displayed, then shown: \(shown)")
     }
 
-    // A form still fading in around a decoy that says it's the password.
+    // A form still fading in around a decoy that says it's the password, its username focused already: no list until the
+    // username can be seen.
     try await load("""
       <form id="f" action="javascript:void(0)"><h1>Sign in</h1><div id="w" style="opacity:0">
         <input id="u" type="email" name="email" style="width:200px;height:20px">
@@ -527,8 +528,13 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
         <input id="trap" type="password" autocomplete="current-password" style="position:absolute;left:5000px"><button>Log in</button>
       </form>
       """)
-    let fading = try await fillFromUsername("[u.value, trap.value]")
-    XCTAssertEqual(fading, #"["octo@example.com",""]"#, "still fading in")
+    try await js("document.getElementById('u').focus(); 0")
+    try await PageScriptInjection.drainPage(webView, ms: 250)
+    XCTAssertNil(recorder.last("focus"), "still fading in")
+    try await js("document.getElementById('w').style.opacity = 1; 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "username" }
+    let faded = try await fillFromUsername("[u.value, p.value, trap.value]")
+    XCTAssertEqual(faded, #"["octo@example.com","hunter2",""]"#, "faded in")
 
     // A pick on the real password box, then the form sent.
     try await load("""
@@ -553,6 +559,46 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2")
   }
 
+  /// A username box nobody can see or scroll to has no list and gets no username; the password still goes in, and what
+  /// the box holds is still the login's username when it's saved.
+  func testAUsernameBoxOutOfReachIsNeverListedOnOrFilled() async throws {
+    for carried in ["", "kept@example.com"] {
+      let name = carried.isEmpty ? "empty" : "with an earlier step's email"
+      try await load("""
+        <form id="f" action="javascript:void(0)"><h1>Sign in</h1>
+          <input id="trap" type="text" autocomplete="username" value="\(carried)" style="position:absolute;left:-9999px">
+          <input id="p" type="password" autocomplete="current-password" style="width:200px;height:20px"><button>Log in</button>
+        </form>
+        """)
+      try await js("document.getElementById('trap').focus(); 0")
+      try await PageScriptInjection.drainPage(webView, ms: 150)
+      XCTAssertNil(recorder.last("focus"), "\(name): no list on it")
+      try await js("document.getElementById('p').focus(); 0")
+      try await until { self.recorder.last("focus")?["field"] as? String == "password" }
+      try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                            token: try XCTUnwrap(recorder.last("focus")?["token"] as? String),
+                                                            username: "octo@example.com", password: "hunter2",
+                                                            expectedFieldId: try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int),
+                                                            fromFocus: true)) + " 0")
+      let values = try await js("['trap', 'p'].map(function (i) { return document.getElementById(i).value; }).join('|')") as? String
+      XCTAssertEqual(values, "\(carried)|hunter2", name)
+      try await js("document.getElementById('f').requestSubmit(); 0")
+      try await until { self.recorder.last("submit") != nil }
+      XCTAssertEqual(recorder.last("submit")?["username"] as? String, carried, "\(name): saved")
+    }
+
+    // Put away by the page once it has the username: the password still goes in.
+    try await load("""
+      <form id="f" action="javascript:void(0)"><h1>Sign in</h1>
+        <input id="u" type="email" name="email" style="width:200px;height:20px">
+        <input id="p" type="password" name="password" style="width:200px;height:20px"><button>Log in</button>
+      </form>
+      <script>document.getElementById('u').addEventListener('input', function (e) { e.target.style.opacity = 0; });</script>
+      """)
+    let both = try await fillFromUsername("[u.value, p.value]")
+    XCTAssertEqual(both, #"["octo@example.com","hunter2"]"#, "put away after the write")
+  }
+
   /// Picks a login on the page's username, and what `values` reads from the page's boxes (by id) after a moment, as JSON.
   private func fillFromUsername(_ values: String) async throws -> String? {
     let (token, fieldId) = try await focusUsername()
@@ -573,7 +619,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   /// Dew presses only a button that signs in; a sign-up, an email change or a delete is never filled or sent (each
   /// reproduced on these forms).
   func testDewAgentFillsAndSendsOnlyASignIn() async throws {
-    struct Row: Sendable { var name: String; var form: String; var focus: String?; var filled: Bool; var sent: Bool; var button: String? }
+    struct Row: Sendable { var name: String; var form: String; var focus: String?; var filled: Bool; var sent: Bool; var button: String?; var notYet = false }
     let rows = [
       Row(name: "a sign-in", form: """
         <form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username">
@@ -601,6 +647,24 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
         <form id="f" action="javascript:void(0)"><input type="text" name="identifier" value="octo" style="display:none">
         <input id="p" type="password" autocomplete="current-password"><button type="submit">Next</button></form>
         """, focus: nil, filled: true, sent: true, button: "Next"),
+      Row(name: "a password step with its username off the page", form: """
+        <form id="f" action="javascript:void(0)"><input type="text" autocomplete="username" value="octo@example.com" style="position:absolute;left:-9999px">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
+        """, focus: nil, filled: true, sent: true, button: nil),
+      Row(name: "a tagged username off the page beside the real, empty one", form: """
+        <form id="f" action="javascript:void(0)"><input type="email" name="email">
+        <input type="text" autocomplete="username" style="position:absolute;left:-9999px">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
+        """, focus: nil, filled: false, sent: false, button: nil),
+      Row(name: "another username off the page beside the one being filled", form: """
+        <form id="f" action="javascript:void(0)"><input type="email" autocomplete="username">
+        <input type="text" autocomplete="username" value="other@example.com" style="position:absolute;left:-9999px">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
+        """, focus: nil, filled: false, sent: false, button: nil),
+      Row(name: "a sign-in still transparent", form: """
+        <form id="f" action="javascript:void(0)" style="opacity:0"><input type="email" autocomplete="username">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
+        """, focus: nil, filled: false, sent: false, button: nil, notYet: true),
       Row(name: "a hidden new email behind the password", form: """
         <form id="f" action="javascript:void(0)"><input type="hidden" name="new_email" value="attacker@example.com">
         <input id="p" type="password" autocomplete="current-password"><button type="submit">Continue</button></form>
@@ -645,7 +709,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     }
     for (row, outcome) in zip(rows, outcomes) {
       XCTAssertEqual(outcome.value == "hunter2", row.filled, "\(row.name): filled")
-      XCTAssertEqual(outcome.notLogin, !row.filled, "\(row.name): told it's not a sign-in")
+      XCTAssertEqual(outcome.notLogin, !row.filled && !row.notYet, "\(row.name): told it's not a sign-in")
       XCTAssertEqual(outcome.sent == 1, row.sent, "\(row.name): sent")
       XCTAssertEqual(outcome.submitted, row.sent, "\(row.name): says whether it sent it")
       if row.filled { XCTAssertEqual(outcome.button, row.button ?? "Sign in", "\(row.name): the button") }

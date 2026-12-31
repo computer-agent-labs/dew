@@ -701,8 +701,8 @@ public enum PasswordsPageScript {
   }
   function typeOf(el) { var info = fields.field(el); return info ? info.type : null; }
   // A field's login role: suggestions show on usernames and current passwords, but not on a sign-up form's username
-  // (a new password and no current one); new / confirm passwords are only watched, so their value is saved when the
-  // form is sent.
+  // (a new password and no current one), nor on a username out of a person's reach (a decoy); new / confirm passwords are
+  // only watched, so their value is saved when the form is sent.
   function classify(el) {
     if (!el || el.tagName !== 'INPUT' || isDisabled(el) || el.readOnly) return null;
     if (SKIP_TYPES[String((attrOf ? attrOf(el, 'type') : el.getAttribute('type')) || '').toLowerCase()] === 1) return null;
@@ -714,7 +714,7 @@ public enum PasswordsPageScript {
     if (type === 'current-password') return { user: user, pass: el, field: 'password', list: true };
     if (type === 'username') {
       var current = ofType(list, 'current-password'), fresh = ofType(list, 'new-password');
-      return { user: el, pass: current, fresh: fresh, field: 'username', list: !(fresh && !current) };
+      return { user: el, pass: current, fresh: fresh, field: 'username', list: !(fresh && !current) && fields.inReach(el) };
     }
     if (type === 'new-password' || type === 'confirm-password') {
       return { user: user, pass: null, fresh: type === 'new-password' ? el : ofType(list, 'new-password'), field: 'password', list: false };
@@ -1558,6 +1558,9 @@ public enum PasswordsPageScript {
       }
       if (boxes.length === 1) pass = boxes[0];
     }
+    // A username box nobody can see or scroll to gets nothing; its password still does. Asked before anything is written
+    // only: a page may put the box away once it has the username.
+    if (user && !fields.inReach(user)) user = null;
     return { user: user, pass: pass, meta: matchedMeta, incomplete: false };
   }
   // A pick on a username whose form had no usable password box: the page may enable the box, add it or draw a new one a
@@ -2109,7 +2112,8 @@ public enum PasswordsPageScript {
     var found = findLogin(true);
     if (found.user || found.pass) {
       // A form that does more than sign in is refused before anything else (no card for a form Dew won't fill).
-      if (!loginOnly(found.user, found.pass)) return { __proto__: null, user: false, pass: false, submitted: false, notLogin: true };
+      // One whose password nobody can reach either (still fading in) is no sign-in form yet, not one that does more.
+      if (!loginOnly(found.user, found.pass)) return { __proto__: null, user: false, pass: false, submitted: false, notLogin: !found.pass || fields.inReach(found.pass) };
       // The password went in: a username or password form now is another sign-in, which the person allows again.
       if (p.codeOnly === true) return { __proto__: null, needsAllow: true };
       return fill(p.username, p.password, true, p.code, undefined, notExpired, onSubmitDone);
@@ -2222,7 +2226,10 @@ public enum PasswordsPageScript {
       if (visible(x) && typeOf(x) === 'one-time-code') continue;
       // Fields a person doesn't see (a password step keeps its username in one) don't change what the form visibly
       // does, unless one is named for a new value ("new_email") and would set it.
-      if (kind === 'hidden' || !visible(x)) { if (setsNew(x)) return false; continue; }
+      if (kind === 'hidden' || !visible(x) || (!user && x.value !== '' && typeOf(x) === 'username' && !fields.inReach(x))) {
+        if (setsNew(x)) return false;
+        continue;
+      }
       return false;
     }
     return true;
@@ -2526,8 +2533,22 @@ public enum PasswordsPageScript {
     noteSelection(t, formOf(t));
     watch(c);
     repeatMade(false);
-    if (!c.list && !offersNew(t)) { if (listShowing || focusSent) postHide(); return; }
+    if (!c.list && !offersNew(t)) {
+      if (listShowing || focusSent) postHide();
+      if (c.field === 'username' && !fields.inReach(t)) listOnceReached(t, 10);
+      return;
+    }
     postFocus(t);
+  }
+  // A form can focus its username while it still fades or slides in: its list shows once the box can be reached, if that
+  // is soon and the box still has the focus and no text.
+  function listOnceReached(el, looks) {
+    var gen = streamGen, seq = focusSeq;
+    setTimer(window, function () {
+      if (gen !== streamGen || seq !== focusSeq || !el.isConnected || el.value !== '' || deepActiveElement() !== el) return;
+      var c = classify(el);
+      if (c && c.list) { noteSelection(el, formOf(el)); watch(c); postFocus(el); } else if (looks > 1) listOnceReached(el, looks - 1);
+    }, 100);
   }
   // A click on a login field shows the list too: the field may already be focused (list dismissed with ⎋), or the
   // page may not have focus yet so focus events come late / never.

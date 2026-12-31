@@ -1590,7 +1590,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       // A form drawn from its own state (a framework's controlled fields) answers the email at once: it enables the
       // password box only then, or draws a new one. A pick on the email after the ask fills both, and the page's state
       // has both. So does a form that enables the box a moment later, or whose box is read-only until it has focus,
-      // or one with a second password box off the page, which gets nothing.
+      // or one with a second password box off the page, which gets nothing. Nor does a username box off the page.
       // Background: the field is focused by script and the row chosen through the controller.
       s.test("passwords: a pick on the email of a form that redraws its password box as the email changes fills both", timeout: 90,
              requires: web) { ctx in
@@ -1661,6 +1661,20 @@ final class CommandTrackSuites: E2ESuiteProvider {
             try await UISuites().windowAtRest(ctx, "redraw \(mode) filled settled", in: w)
             ctx.capture(w, "passwords-redraw-\(mode)-filled")
           }
+        }
+        try await ctx.step("a box tagged as the username, off the page, gets nothing") {
+          let next = try ctx.fixture("/passwords/redraw-login.html?mode=decoy-username").absoluteString
+          _ = try await ctx.js(browser, "(function(){ location.href = '\(next)'; return true; })()")
+          try await ctx.waitForJS(browser, "location.search.indexOf('mode=decoy-username') >= 0 && window.__ready === true && !!window.__dewFields && !!document.getElementById('p')", timeout: 15)
+          _ = try await ctx.js(browser, "(function(){ var e = document.getElementById('p'); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("suggestions visible", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          ctx.expectEqual(passwords.controller.suggestions[tab]?.field, .password, "offered on the password")
+          passwords.controller.selectRow(tabID: tab, index: 0)
+          try await ctx.waitForJS(browser, "document.getElementById('p').value === '\(password)'", timeout: 10)
+          let names = try await ctx.js(browser, "document.getElementById('trap').value === '' && document.getElementById('u').value === ''")
+          ctx.expect(names.truthy == true, "no username goes in: the tagged box can't be seen")
+          try await UISuites().windowAtRest(ctx, "decoy username filled settled", in: w)
+          ctx.capture(w, "passwords-redraw-decoy-username-filled")
         }
       }
 
