@@ -230,6 +230,40 @@ final class FieldDetectorTests: XCTestCase {
     XCTAssertEqual(types["c"], "one-time-code")
   }
 
+  /// The passkey tag leaves a password box read as if it weren't there, also while a Show button makes it a text box. A
+  /// text box with it, a box the page then reuses for the username, and an account's ID hidden as it's typed (a password
+  /// box tagged as the username) are the username.
+  func testThePasskeyTagLeavesAPasswordBoxThePassword() async throws {
+    let tags = [("", "current-password"), ("webauthn", "current-password"), ("off webauthn", "current-password"),
+                ("on webauthn", "current-password"), ("current-password webauthn", "current-password"),
+                ("webauthn current-password", "current-password"), ("new-password webauthn", "new-password"),
+                ("one-time-code webauthn", "one-time-code")]
+    let signIns = tags.enumerated().map { i, tag in
+      "<form><h1>Sign in</h1><input name='u\(i)' placeholder='Username'><input name='p\(i)' type='password' placeholder='Password' autocomplete='\(tag.0)'><button>Log in</button></form>"
+    }
+    try await load(html: signIns.joined() + """
+      <form><h1>Sign up</h1><input name="mail" type="email"><input name="two1" type="password" autocomplete="off webauthn">
+      <input name="two2" type="password" autocomplete="off webauthn"><button>Create account</button></form>
+      <form><h1>Sign in</h1><input name="text" autocomplete="off webauthn"><input name="textpass" type="password"><button>Log in</button></form>
+      <form><h1>Sign in</h1><input name="account" placeholder="Account number"><input name="hidden" type="password" autocomplete="username" placeholder="User ID">
+      <input name="secret" type="password" autocomplete="current-password"><button>Log in</button></form>
+      """)
+    var types = try await classify().types
+    for (i, tag) in tags.enumerated() { XCTAssertEqual(types["p\(i)"], tag.1, "[\(tag.0)]") }
+    for i in 0..<6 { XCTAssertEqual(types["u\(i)"], "username", "the username beside [\(tags[i].0)]") }
+    XCTAssertEqual([types["two1"], types["two2"]], ["new-password", "confirm-password"], "a sign-up's")
+    XCTAssertEqual([types["text"], types["textpass"]], ["username", "current-password"], "a text box")
+    XCTAssertEqual([types["hidden"], types["secret"]], ["username", "current-password"], "an account's ID beside the password")
+
+    _ = try await webView.evaluateJavaScript("document.querySelectorAll('[name^=p], [name=hidden]').forEach(function (p) { p.type = 'text'; }); 0")
+    types = try await classify().types
+    for i in 0..<4 { XCTAssertNil(types["p\(i)"], "[\(tags[i].0)] shown") }
+    XCTAssertEqual(types["hidden"], "username", "the account's ID shown")
+    _ = try await webView.evaluateJavaScript("document.querySelector('[name=p1]').autocomplete = 'username'; 0")
+    types = try await classify().types
+    XCTAssertEqual(types["p1"], "username", "a box the page now uses for the username")
+  }
+
   // MARK: Addresses
 
   func testAddresses() async throws {

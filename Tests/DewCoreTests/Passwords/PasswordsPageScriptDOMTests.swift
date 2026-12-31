@@ -599,6 +599,59 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(both, #"["octo@example.com","hunter2"]"#, "put away after the write")
   }
 
+  /// A password box with the passkey tag alone: a pick from it fills both boxes, the login is saved, and what's typed in
+  /// it is never reported as a username, also shown as text.
+  func testAPasswordBoxWithThePasskeyTagIsStillThePassword() async throws {
+    let form = """
+      <form id="f" action="javascript:void(0)"><h1>Sign in</h1>
+        <input id="u" type="text" name="userId" placeholder="Username" style="width:200px;height:20px">
+        <input id="p" type="password" name="password" autocomplete="off webauthn" style="width:200px;height:20px"><button>Log in</button>
+      </form>
+      """
+    try await load(form)
+    try await js("document.getElementById('p').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "password" }
+    try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                          token: try XCTUnwrap(recorder.last("focus")?["token"] as? String),
+                                                          username: "octo", password: "hunter2",
+                                                          expectedFieldId: try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int),
+                                                          fromFocus: true)) + " 0")
+    let both = try await js("['u', 'p'].map(function (i) { return document.getElementById(i).value; }).join('|')") as? String
+    XCTAssertEqual(both, "octo|hunter2", "a pick from the password")
+
+    for shown in [false, true] {
+      try await load(form)
+      try await js("""
+        ['u', 'p'].forEach(function (i) { var e = document.getElementById(i); e.focus(); e.value = i === 'u' ? 'octo' : 'hunter2';
+          e.dispatchEvent(new Event('input', { bubbles: true })); });
+        if (\(shown)) document.getElementById('p').type = 'text';
+        document.getElementById('f').requestSubmit(); 0
+        """)
+      try await until { self.recorder.last("submit") != nil || self.recorder.last("username") != nil }
+      try await PageScriptInjection.drainPage(webView, ms: 150)
+      if !shown { XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2", "saved") }
+      let names = (recorder.all("submit") + recorder.all("username")).map { $0.body["username"] as? String }
+      XCTAssertEqual(Set(names), ["octo"], "the username\(shown ? ", the password shown" : "")")
+    }
+  }
+
+  /// An account's ID in a password box tagged as the username is saved as the username, never as the password. A password
+  /// alone on its step, sent while it shows as text, isn't reported as a username.
+  func testAHiddenAccountIDIsTheUsernameAndAShownPasswordNever() async throws {
+    let box = "style='width:200px;height:20px'"
+    try await load("<form id='f' action='javascript:void(0)'><h1>Sign in</h1><input id='n' name='account' placeholder='Account number' \(box)><input id='u' type='password' name='hidden' autocomplete='username' placeholder='User ID' \(box)><input id='p' type='password' name='password' autocomplete='current-password' \(box)><button>Log in</button></form>")
+    try await js("[['n', '1234'], ['u', 'octo'], ['p', 'hunter2']].forEach(function (b) { var e = document.getElementById(b[0]); e.focus(); e.value = b[1]; }); document.getElementById('f').requestSubmit(); 0")
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual([recorder.last("submit")?["username"] as? String, recorder.last("submit")?["password"] as? String], ["octo", "hunter2"])
+
+    for tag in ["", "off webauthn"] {
+      try await load("<form id='f' action='javascript:void(0)'><h1>Sign in</h1><input id='p' type='password' name='password' autocomplete='\(tag)' \(box)><button>Log in</button></form>")
+      try await js("var p = document.getElementById('p'); p.focus(); p.value = 'hunter2'; p.type = 'text'; document.getElementById('f').requestSubmit(); 0")
+      try await PageScriptInjection.drainPage(webView, ms: 150)
+      XCTAssertTrue(recorder.all("username").isEmpty, "[\(tag)] shown, alone on its step")
+    }
+  }
+
   /// Picks a login on the page's username, and what `values` reads from the page's boxes (by id) after a moment, as JSON.
   private func fillFromUsername(_ values: String) async throws -> String? {
     let (token, fieldId) = try await focusUsername()

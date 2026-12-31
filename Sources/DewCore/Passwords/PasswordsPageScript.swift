@@ -1415,9 +1415,10 @@ public enum PasswordsPageScript {
         // Require any watched username fallback to belong to the submitted form (two-step logins use controller history).
         user = ofType(list, 'username') || (user && formOf(user) === form ? user : null);
       } else if (!inputs.some(function (i) { return isPass(i) && !isCodeLikePass(i); })) {
-        // Username-only step of a two-step login.
+        // Username-only step of a two-step login; or a password-only one with the password shown as text, never a username.
         pass = null;
-        var named = ofType(list, 'username', true) || (user && user.value && formOf(user) === form ? user : null);
+        inputs = inputs.filter(function (i) { return !fields.shownPassword(i); });
+        var named = ofType(list, 'username', true) || (user && inputs.indexOf(user) >= 0 && user.value && formOf(user) === form ? user : null);
         user = named ||
                inputs.filter(function (i) { return isText(i) && visible(i) && i.value && !isCodeLikeUser(i) && i.matches(USER); })[0] ||
                inputs.filter(function (i) { return isText(i) && visible(i) && i.value && !isCodeLikeUser(i) && !typeOf(i); })[0] || null;

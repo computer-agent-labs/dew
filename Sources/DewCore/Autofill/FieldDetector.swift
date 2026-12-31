@@ -27,6 +27,7 @@ import Foundation
 /// __dewFields.classify(root)          // the same for every form under `root` (a Document or Element; default
 ///                                     //   `document`), in document order
 /// __dewFields.inReach(element)        // false when a person can't see the element or scroll to it (reads layout)
+/// __dewFields.shownPassword(element)  // true for a password box a Show button has made a text box
 /// __dewFields.watch({tick, eager})    // the page's one shared field watch (below); returns { wake() }
 /// __dewFields.engineWake()            // patch 0026: the engine's form signal (a no-op without the native path)
 /// __dewFields.native                  // true when the engine's signal is on for this page (`dew.nativeFormSignal`)
@@ -452,14 +453,32 @@ extension FieldDetector {
     'cc-name': 'cc-name', 'cc-given-name': 'cc-given-name', 'cc-family-name': 'cc-family-name', 'cc-number': 'cc-number',
     'cc-exp': 'cc-exp', 'cc-exp-month': 'cc-exp-month', 'cc-exp-year': 'cc-exp-year', 'cc-csc': 'cc-csc', 'cc-type': 'cc-type'
   };
+  var uncall = Function.prototype.bind.bind(Function.prototype.call);
+  // The password boxes seen, with what each said then: one that's a text box now and still says it is a password a Show
+  // button shows. One the page reuses for a username has a new tag, name or placeholder.
+  var passwordsSeen = window.WeakMap ? new window.WeakMap() : null;
+  var seenAs = passwordsSeen && uncall(window.WeakMap.prototype.get), keepSeen = passwordsSeen && uncall(window.WeakMap.prototype.set);
+  function saysNow(el) {
+    return [el.getAttribute('autocomplete') || '', el.getAttribute('name') || el.id || '', el.getAttribute('placeholder') || ''].join('\n');
+  }
+  function shownPassword(el) {
+    return !!seenAs && controlOf(el) === CTRL.text && seenAs(passwordsSeen, el) === saysNow(el);
+  }
   function applyAutocomplete(f) {
+    f.shown = shownPassword(f.el);
+    readTags(f);
+    // One tagged as something else (an account's ID, hidden as it's typed) is that, shown or not.
+    if (keepSeen && f.ctrl === CTRL.password && (!f.html || GROUP_OF[f.type] === 'login' && f.type !== 'username')) keepSeen(passwordsSeen, f.el, saysNow(f.el));
+  }
+  function readTags(f) {
     if (!f.ac || f.ac === 'off' || f.ac === 'on') return;
     var tokens = f.ac.split(' '), section = '';
     for (var i = 0; i < tokens.length; i++) {
       var tk = tokens[i];
       if (tk.indexOf('section-') === 0) section = tk.slice(8);
       else if (tk === 'shipping' || tk === 'billing') section = section ? section + ' ' + tk : tk;
-      else if (tk === 'webauthn' && !f.type) f.type = 'username';
+      // It offers a passkey beside what the box is for: alone, it makes a text box the username, but never a password's box.
+      else if (tk === 'webauthn') { if (!f.type && f.ctrl !== CTRL.password && !f.shown) f.type = 'username'; }
       else if (AC_TYPES[tk]) { f.type = AC_TYPES[tk]; f.html = true; }
     }
     if (f.type) f.section = section;
@@ -760,7 +779,8 @@ extension FieldDetector {
   function isNameLike(f) {
     return !saysUsername(f) && (is(f, 'FULL_NAME') || is(f, 'FIRST_NAME') || is(f, 'LAST_NAME') || /^(name|full.?name|your.?name)$/.test(f.label));
   }
-  function textLike(f) { return f && (f.ctrl === CTRL.text || f.ctrl === CTRL.email || f.ctrl === CTRL.tel || f.ctrl === CTRL.number); }
+  // A password shown as text is never the username.
+  function textLike(f) { return f && !f.shown && (f.ctrl === CTRL.text || f.ctrl === CTRL.email || f.ctrl === CTRL.tel || f.ctrl === CTRL.number); }
   function usernameCandidate(f) {
     return textLike(f) && f.type !== 'search' && f.type !== 'one-time-code' && GROUP_OF[f.type] !== 'card' && GROUP_OF[f.type] !== 'address' &&
       !(f.type && f.type !== 'email' && f.type !== 'tel' && f.type !== 'username' && !(GROUP_OF[f.type] === 'contact' && saysUsername(f))) &&
@@ -872,7 +892,6 @@ extension FieldDetector {
 
   // --- Forms ---------------------------------------------------------------------------------------------------------
   var inSubframe = (function () { try { return window.top !== window; } catch (e) { return true; } })();
-  var uncall = Function.prototype.bind.bind(Function.prototype.call);
   var formElementsGetter = (function () {
     try {
       var d = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements');
@@ -1244,7 +1263,7 @@ extension FieldDetector {
   // was ever built and whether it is attached now.
   function stats() { return { native: NATIVE, engineWakes: engineWakes, built: !!observer, observing: attached }; }
 
-  var api = { version: 1, field: field, formFields: formFields, classify: classify, inReach: inReach, watch: watch,
+  var api = { version: 1, field: field, formFields: formFields, classify: classify, inReach: inReach, shownPassword: shownPassword, watch: watch,
               engineWake: engineWake, native: NATIVE, ENGINE: ENGINE, stats: stats, follow: follow };
   try {
     Object.freeze(api);
