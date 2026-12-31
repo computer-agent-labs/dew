@@ -223,13 +223,14 @@ extension LiveSyncRecords {
     return out
   }
 
-  /// Every thread, event and retirement that syncs.
+  /// Every thread, event and retirement that syncs. A thread's events go with its syncing, as their changes do
+  /// (`agentRecords`), also while its own record waits (a hub chat that hasn't asked yet, `agentThreadRecord`): compared
+  /// whole (a join, a relaunch), the ones whose change went with a state the join replaced still go up.
   static func allAgentRecords(_ sources: LiveSyncSources) -> [LiveRecordKey: LiveFields] {
     let library = sources.library
     var out: [LiveRecordKey: LiveFields] = [:]
-    for thread in library.agentThreads {
-      guard let fields = agentThreadRecord(thread, in: sources) else { continue }
-      out[LiveRecordKey(agentThread, thread.id.uuidString)] = fields
+    for thread in library.agentThreads where library.agentThreadSyncs(thread) {
+      if let fields = agentThreadRecord(thread, in: sources) { out[LiveRecordKey(agentThread, thread.id.uuidString)] = fields }
       for event in library.agentThreadEvents(thread.id) {
         if let r = agentEventRecord(event, in: library) { out[LiveRecordKey(agentEvent, event.id.uuidString)] = r }
       }
