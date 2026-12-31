@@ -20,7 +20,15 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+`0026-COVERAGE.md` stays here, which code links to. Waiting now:
+
+- `0019-chrome-windows-without-top-ui.patch`, an **update** of the top-level patch (a new window takes its first tab
+  itself). `windows.create({})`, with no address, fills its window through `chrome::NewTab`, which sends a window with no
+  tab strip to an older tabbed one, and 0019 says no window Chrome makes has a strip. With an older page of an
+  extension's open, that page came in front, the new one opened behind it, and the answer was a window with no tabs that
+  stayed. `NewTab` now puts the tab in the window it was asked for when that is a normal one with no tab yet. Adds
+  `browser_commands.cc` to the patch's files; no BUILD change, nothing stored, no CEF API change. The app does nothing
+  for it: the marker `dew_new_window_keeps_its_tab_v1` only tells the tests. Without it, as before.
 
 On 2027-01-01: 0053's update (an extension's capture of a page is reported and can be stopped,
 `dew_display_capture_reports_tabs_v1`), 0060's update (a tab an extension opens in the background stays there,

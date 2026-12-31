@@ -5,7 +5,8 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// The extension's own page in front, and a second page of Dew's behind it.
+/// The extension's own page in front, and a second page of Dew's behind it. `opensBehind`: the test needs tabs opened in
+/// the background to stay there (patch 0060's update).
 @MainActor
 private struct ExtensionTabsRig {
   let ctx: E2EContext
@@ -19,8 +20,8 @@ private struct ExtensionTabsRig {
   let opened: String
   let other: String
 
-  init(_ ctx: E2EContext) async throws {
-    guard DewEngineBootstrap.keepsExtensionTabsBehind else { try ctx.envBlocked("engine without Chromium patch 0060's update (extension tabs behind)") }
+  init(_ ctx: E2EContext, opensBehind: Bool = true) async throws {
+    guard !opensBehind || DewEngineBootstrap.keepsExtensionTabsBehind else { try ctx.envBlocked("engine without Chromium patch 0060's update (extension tabs behind)") }
     self.ctx = ctx
     (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -89,6 +90,14 @@ private struct ExtensionTabsRig {
     let query = try await ask("chrome.tabs.query({active: true}).then(l => l.some(t => t.id === made))")
     let current = try await ask("chrome.tabs.query({active: true, lastFocusedWindow: true}).then(l => l.some(t => t.id === made))")
     return "\(get) \(query) \(current)"
+  }
+
+  /// Whether a new window's first tab goes into that window (patch 0019's update); only this suite asks.
+  static var newWindowKeepsItsTab: Bool {
+    let engine = Bundle.main.privateFrameworksURL?.appendingPathComponent("Chromium Embedded Framework.framework/Chromium Embedded Framework")
+    guard let engine, let image = dlopen(engine.path, RTLD_LAZY | RTLD_NOLOAD) else { return false }
+    defer { dlclose(image) }
+    return dlsym(image, "dew_new_window_keeps_its_tab_v1") != nil
   }
 
   func closeOpened() async throws {
@@ -199,6 +208,44 @@ extension UISuites {
             ctx.expectEqual(try await rig.events(), (1...5).map { "popup \($0)" }, "every step of its work")
             rig.extensions.closePopup()
           }
+          try await rig.closeOpened()
+        }
+      }
+    }
+
+    // With no address, Chrome fills the new window as New Tab does. That went by way of an older window of the
+    // extension's: the older page came in front, and the answer's window stayed empty.
+    s.test("extension tabs: a new window with no address is in front and holds its page, with an older page open or not", timeout: 120,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let rig = try await ExtensionTabsRig(ctx, opensBehind: false)
+      guard ExtensionTabsRig.newWindowKeepsItsTab else { try ctx.envBlocked("engine without Chromium patch 0019's update (a new window keeps its tab)") }
+      let (d, w, t, ws) = (rig.d, rig.w, rig.t, rig.ws)
+      for (what, older, behind, options) in [
+        ("no older page", false, false, "{}"), ("the older page in front", true, false, "{}"), ("the older page behind", true, true, "{}"),
+        ("an address, the older page in front", true, false, "{url: \(ctx.jsString(rig.other))}"),
+      ] {
+        try await ctx.step(what) {
+          if older {
+            let made = try await rig.open("chrome.tabs.create({url: U})")
+            try await ctx.waitUntil("\(what): the older page shown", timeout: 5) { rig.inFront == made.tab.id.uuidString }
+            if behind { try await ctx.clickSettledRow(d, w, t["a"]) }
+            // Its window's own asks to come forward land by now.
+            await ctx.sleep(1)
+          }
+          let before = Set(ws.tabs.map(\.id))
+          ctx.capture(w, "\(what)-before")
+          let tabs = try await rig.ask("chrome.windows.create(\(options)).then(w => (window.made = w.id, (w.tabs || []).length))")
+          try await ctx.waitUntil("\(what): a new page", timeout: 10) { ws.tabs.contains { !before.contains($0.id) } }
+          await ctx.sleep(1)
+          ctx.capture(w, "\(what)-after")
+          let new = ws.tabs.filter { !before.contains($0.id) }.map(\.id.uuidString)
+          ctx.expectEqual(new.count, 1, "\(what): one new page")
+          ctx.expectEqual(rig.inFront, new.first, "\(what): the new page is in front")
+          ctx.expectEqual(tabs, "1", "\(what): the answer has the window's page")
+          ctx.expectEqual(try await rig.ask("chrome.windows.getAll({populate: true}).then(l => l.filter(w => !w.tabs.length).length)"), "0",
+                          "\(what): no empty window left")
+          _ = try await rig.ask("chrome.windows.remove(made)")
+          try await ctx.waitUntil("\(what): closing that window closes the page", timeout: 5) { Set(ws.tabs.map(\.id)) == before }
           try await rig.closeOpened()
         }
       }
