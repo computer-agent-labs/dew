@@ -237,8 +237,8 @@ extension Commands {
 }
 
 public extension CommandEnvironment {
-  /// Mark pages as done. A pinned page isn't: it's freed (Free page, `CommandContext.freePages`), and stays pinned in its
-  /// list, unloaded; Undo puts it back where it was shown. Its ✓, a middle click or its menu's Mark as done close it. A
+  /// Mark pages as done. A pinned page isn't: it's freed (`CommandContext.closePinned`), and stays pinned in its list,
+  /// unloaded, back at its pinned address; Undo puts it back where it was shown. Its ✓, a middle click or its menu's Mark as done close it. A
   /// page with unsaved changes asks first ("Leave site?"), the selection's in one question; an agent's or `dew`'s
   /// doesn't ask (`TabRuntime.askBeforeLeaving`).
   func markDone(_ target: ModalTarget, source: ActionOrigin) {
@@ -268,7 +268,7 @@ public extension CommandEnvironment {
         if freesInstead(id) { pinned.append(id); continue }
         markDone(tabID: id, source: source, stackUndo: context.undoChangeCount > before)
       }
-      if !pinned.isEmpty { context.freePages(pinned, stackUndo: context.undoChangeCount > before) }
+      if !pinned.isEmpty { context.closePinned(pinned, stackUndo: context.undoChangeCount > before) }
       context.selectedTabIDs = []
     case .tab(let id):
       // Kept meanwhile (pinned or made a favorite while "Leave site?" asked): as above.
@@ -296,7 +296,7 @@ public extension CommandEnvironment {
   /// done).
   func markDone(tabID: UUID, source: ActionOrigin, stackUndo: Bool) {
     guard context.tab(tabID) != nil else { return }
-    if freesInstead(tabID) { return context.freePages([tabID], stackUndo: stackUndo) }
+    if freesInstead(tabID) { return context.closePinned([tabID], stackUndo: stackUndo) }
     // A favorite isn't marked as done: the app leaves it (pinned or not), and it stays pinned.
     context.closeTab(tabID, source: source, stackUndo: stackUndo, userInitiated: true, canUndo: true)
   }

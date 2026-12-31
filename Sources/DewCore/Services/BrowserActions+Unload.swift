@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension BrowserActions {
@@ -17,12 +18,19 @@ extension BrowserActions {
   /// joins the step before (a selection's pages marked as done, with its pinned ones freed). True when it registered one.
   /// `byPerson`: off, the page was taken away (its extension unloaded): no Undo, and a favorite keeps the address and name
   /// it had.
+  /// `closesPinned`: the person closed them (⌘W, D), so a pinned one is back at its pinned address too
+  /// (`sendPinnedPageHome`), as a favorite is, and the Undo, there now even when no pane changed, brings its page back.
+  /// A pair closes together, so its attached side page goes to its own pinned address with it. Without `closesPinned`
+  /// (the page's menu, Free page's keys), without an Undo, or closed by an agent's input (`AgentInput`), a pinned page
+  /// stays where it was.
   @discardableResult
   public func unloadByHand(_ pages: [BrowserTab], sideGoes: (BrowserTab) -> Bool = { _ in true }, undoable: Bool = true,
-                           stackUndo: Bool = false, byPerson: Bool = true) -> Bool {
+                           stackUndo: Bool = false, byPerson: Bool = true, closesPinned: Bool = false) -> Bool {
     let keyboard = keyboardPage()
     var unloads: [BrowserTab] = []
     var spots: [FreedSpot] = []
+    var left: [LeftPage] = []
+    let sendsHome = closesPinned && byPerson && undoable && !AgentInput.isActive
     func add(_ page: BrowserTab) { if !unloads.contains(where: { $0 === page }) { unloads.append(page) } }
     for page in pages {
       add(page)
@@ -35,20 +43,78 @@ extension BrowserActions {
     for page in unloads {
       fx.unload(page)
       if byPerson { sendFavoriteHome(page) }
+      if sendsHome, let was = sendPinnedPageHome(page) { left.append(was) }
     }
     var sidebarWorkspaces: [Workspace] = []
     for spot in spots where !sidebarWorkspaces.contains(where: { $0 === spot.workspace }) {
       sidebarWorkspaces.append(spot.workspace)
     }
     for workspace in sidebarWorkspaces { fx.showSidebarAfterUnload(in: workspace) }
-    guard undoable, byPerson, !spots.isEmpty else { return false }
+    guard undoable, byPerson, !spots.isEmpty || !left.isEmpty else { return false }
     // The page that had the keyboard goes back last, so it has it again.
     let ordered = spots.filter { $0.page !== keyboard } + spots.filter { $0.page === keyboard }
     let one = unloads.count == 1
     fx.registerUndo(title: one ? "Page freed" : "Pages freed", menuName: one ? "Free Page" : "Free Pages", stack: stackUndo,
                     scope: .pages(unloads, in: spots.map(\.workspace)),
-                    undo: { [weak self] in self?.putBack(ordered) }, cleanup: nil)
+                    undo: { [weak self] in
+                      // First, so the pane loads the page it had.
+                      for page in left { page.bringBack() }
+                      self?.putBack(ordered)
+                    }, cleanup: nil)
     return true
+  }
+
+  /// The page a pinned tab was on when it was closed, for its Undo: the address, and the name and icon that went with it.
+  struct LeftPage {
+    let tab: BrowserTab
+    let home: URL
+    let url: URL?, title: String?, faviconURL: URL?, faviconImage: NSImage?, faviconAccentColor: RGBA?
+    /// A name a visit to that page gave (`BrowserTab.takeVisitName`): it went with the page. The person's own stays.
+    let visitName: String?, visitAddress: String?
+
+    @MainActor init(_ tab: BrowserTab, home: URL) {
+      self.tab = tab
+      self.home = home
+      url = tab.url
+      title = tab.title
+      faviconURL = tab.faviconURL
+      faviconImage = tab.liveState.faviconImage
+      faviconAccentColor = tab.liveState.faviconAccentColor
+      visitName = tab.overriddenTitleFromVisit ? tab.overriddenTitle : nil
+      visitAddress = tab.overriddenTitleFromVisit ? tab.overriddenTitleAddress : nil
+    }
+
+    /// Open again now, or on another page: it stays there.
+    @MainActor func bringBack() {
+      guard !tab.liveState.hasBrowser, tab.url == home else { return }
+      tab.url = url
+      tab.title = title
+      tab.faviconURL = faviconURL
+      tab.liveState.faviconImage = faviconImage
+      tab.liveState.faviconAccentColor = faviconAccentColor
+      guard let visitName, tab.overriddenTitle == nil else { return }
+      tab.overriddenTitle = visitName
+      tab.overriddenTitleAddress = visitAddress
+      tab.overriddenTitleFromVisit = true
+    }
+  }
+
+  /// A pinned page the person closed is at its pinned address again: it opens there next time. The page it had gone to
+  /// leaves nothing on its row: the row takes the name history has for the pinned page (none for an incognito page, or
+  /// one never recorded: its address), and keeps the icon only within the same site. Nil when it was there already, a
+  /// pinned address given or imported without its last slash included.
+  private func sendPinnedPageHome(_ tab: BrowserTab) -> LeftPage? {
+    guard tab.pinned, !tab.isFavorite, tab.canGoBackToPinnedURL, let home = tab.pinnedURL, let url = tab.url,
+          ShelfItem.addressKey(home) != ShelfItem.addressKey(url) else { return nil }
+    let was = LeftPage(tab, home: home)
+    tab.url = home
+    tab.title = tab.isPrivatePage ? nil : fx.lastTitle(for: home)
+    if url.host() != home.host() {
+      tab.faviconURL = nil
+      tab.liveState.faviconImage = nil
+      tab.liveState.faviconAccentColor = nil
+    }
+    return was
   }
 
   /// Where a page freed by hand was shown, for its Undo: the main pane (the attached side page follows it), Side, or the

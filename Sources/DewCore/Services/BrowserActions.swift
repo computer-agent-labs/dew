@@ -1065,15 +1065,17 @@ public final class BrowserActions {
 
   /// True when it registered an Undo step (a batch stacks onto the one before only once it has one of its own).
   /// A pinned page isn't closed: with `freesPinned` it's freed (`unloadByHand`, with its Undo when `canUndo`) and stays
-  /// pinned in its list, its unpinned subpages with it; without, nothing happens (an agent's or the app's own close).
+  /// pinned in its list, its unpinned subpages with it, back at its pinned address when it's the person's close
+  /// (`closesPinned`: `userInitiated`, and not `byCommand`, a `dew` command's, a script's or an agent's); without, nothing
+  /// happens (an agent's or the app's own close).
   /// `donePinned`: a pinned page goes as any page does (a ✓ or a menu's Mark as done); its Undo brings it back pinned,
   /// where it was. Not a favorite, which isn't marked as done.
   @discardableResult
   public func removeTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
-                        freesPinned: Bool = true, donePinned: Bool = false) -> Bool {
+                        freesPinned: Bool = true, donePinned: Bool = false, byCommand: Bool = false) -> Bool {
     if tab.pinned, !(donePinned && !tab.isFavorite) {
       guard freesPinned else { return false }
-      return unloadByHand([tab], undoable: canUndo, stackUndo: stackUndo)
+      return unloadByHand([tab], undoable: canUndo, stackUndo: stackUndo, closesPinned: userInitiated && !byCommand)
     }
     // A thread's chat in Agents isn't closed: it's archived. No page went, so no Undo stacked.
     if markAgentThreadDone(chat: tab) { return false }

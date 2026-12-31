@@ -133,6 +133,9 @@ public protocol CommandContext: AnyObject {
   /// Free (unload) by hand, as the page's menu does (`BrowserActions.unloadByHand`): a page a pane shows leaves it empty,
   /// and stays in the sidebar unloaded. One Undo step puts it back; `stackUndo` joins it to the step before.
   func freePages(_ tabIDs: [UUID], stackUndo: Bool)
+  /// Done on pinned pages: freed as `freePages` does, and back at their pinned addresses; its Undo brings back the pages
+  /// they had gone to.
+  func closePinned(_ tabIDs: [UUID], stackUndo: Bool)
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool)
   /// ⌥K / ⌥J on these pages, in this order: one undo step, a run of them on the same pages too (`BrowserActions.movePages`).
   func movePages(_ tabIDs: [UUID], up: Bool)

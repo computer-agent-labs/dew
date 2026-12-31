@@ -122,6 +122,92 @@ final class UnloadByHandTests: XCTestCase {
     XCTAssertNil(a.workspace)
   }
 
+  /// A pinned page closed by the person (⌘W, D: `closesPinned`) is back at its pinned address, without the name and icon
+  /// of the page it had gone to; Undo brings that page back. A plain Free, and a close that isn't the person's or has no
+  /// Undo, leave it where it was.
+  func testClosingAPinnedPageSendsItHomeAndUndoBringsItsPageBack() async {
+    let home = URL(string: "https://chat.example/")!, away = URL(string: "https://chat.example/t/42")!
+    let other = URL(string: "https://elsewhere.example/")!
+    let a = page("a")
+    a.url = home
+    a.pinned = true
+    a.pinnedURL = home
+    func wander(to url: URL = away) {
+      a.url = url
+      a.title = "Room 42"
+      a.faviconURL = url.appending(path: "favicon.ico")
+      actions.goToTab(a)
+    }
+
+    wander()
+    actions.unloadByHand([a])
+    XCTAssertEqual(a.url, away, "Free only lets go of the page")
+    wander()
+    actions.removeTab(a, userInitiated: false)
+    XCTAssertEqual(a.url, away, "the app's close")
+    wander()
+    actions.removeTab(a, byCommand: true)
+    XCTAssertEqual(a.url, away, "a script's, `dew close`'s or an agent's")
+    wander()
+    await AgentInput.during(outsideAgent: false) { _ = actions.unloadByHand([a], closesPinned: true) }
+    XCTAssertEqual(a.url, away, "a Done key an agent pressed")
+    wander()
+    actions.removeTab(a, canUndo: false)
+    XCTAssertEqual(a.url, away, "nothing could bring its page back")
+
+    wander()
+    effects.lastTitles[home] = "Chat"
+    XCTAssertTrue(actions.removeTab(a))
+    XCTAssertEqual(a.url, home)
+    XCTAssertEqual(a.titleForTabRow, "Chat", "the name its pinned page last had")
+    XCTAssertEqual(a.faviconURL, away.appending(path: "favicon.ico"), "the same site: its icon stays")
+    effects.performUndo()
+    XCTAssertEqual(a.url, away, "Undo: the page it had gone to")
+    XCTAssertEqual(a.titleForTabRow, "Room 42")
+    XCTAssertTrue(ws.primaryTab === a)
+
+    // Another site's page: its icon goes too, and with no name known the row shows the address. Not shown in a pane, it
+    // still has its Undo.
+    effects.lastTitles = [:]
+    wander(to: other)
+    actions.setPrimary(nil, in: ws)
+    XCTAssertTrue(actions.removeTab(a), "an Undo step, as its page went")
+    XCTAssertEqual(a.titleForTabRow, "chat.example")
+    XCTAssertNil(a.faviconURL)
+    effects.performUndo()
+    XCTAssertEqual(a.url, other)
+    XCTAssertEqual(a.faviconURL, other.appending(path: "favicon.ico"))
+
+    // Opened again before the Undo: the page it's on now stays.
+    actions.removeTab(a)
+    a.liveState.hasBrowser = true
+    effects.performUndo()
+    XCTAssertEqual(a.url, home)
+    a.liveState.hasBrowser = false
+
+    // Pinned without the address's last slash (an imported pin): it's there already, and keeps its name.
+    a.pinnedURL = URL(string: "https://chat.example")!
+    a.title = "Chat"
+    actions.removeTab(a)
+    XCTAssertEqual(a.url, home)
+    XCTAssertEqual(a.titleForTabRow, "Chat")
+    a.pinnedURL = home
+
+    // The person's own name stays all along; one a visit gave goes with its page and comes back with it.
+    wander()
+    actions.renameTab(a, as: "Mine")
+    actions.removeTab(a)
+    XCTAssertEqual(a.titleForTabRow, "Mine")
+    effects.performUndo()
+    XCTAssertEqual(a.titleForTabRow, "Mine")
+    a.takeVisitName("Kept", for: away)
+    actions.removeTab(a)
+    XCTAssertEqual(a.titleForTabRow, "chat.example")
+    effects.performUndo()
+    XCTAssertEqual(a.titleForTabRow, "Kept")
+    XCTAssertTrue(a.overriddenTitleFromVisit)
+  }
+
   /// The open favorite closes onto nothing: the page under it isn't brought back.
   func testUnloadingTheOpenFavoriteShowsNoPage() throws {
     let a = page("a")

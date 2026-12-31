@@ -69,15 +69,27 @@ extension UISuites {
       await d.e2eSelectTab(id: t["a"])
       _ = try await ctx.readyBrowser(d, w, t["a"])
 
-      // ⌘W on it pinned: freed, not closed, with no question; it stays pinned in its place. ⌘Z shows it again.
+      // ⌘W on it pinned: freed, not closed, with no question; it stays pinned in its place, back at its pinned address
+      // from the page it had gone to. ⌘Z shows that page again.
       app.actions.togglePin(a)
       try ctx.require(a.pinned, "a is pinned")
+      let home = try ctx.unwrap(a.pinnedURL, "a's pinned address")
+      let homeTitle = a.titleForTabRow
+      let away = try ctx.unwrap(b.url, "b's address")
+      runtime.navigate(a, to: away)
+      try await ctx.waitUntil("a on b's page, its title in", timeout: 10) {
+        a.url == away && !a.liveState.isLoading && a.titleForTabRow == b.titleForTabRow
+      }
       env.run(.doneActivePage, keyboardShortcut: true)
       try await ctx.waitUntil("a freed, no page shown", timeout: 3) { runtime.browser(for: a) == nil && app.displayedPrimaryTab == nil }
       ctx.expect(app.modals.current == nil, "no question", "\(app.modals.current.map(\.id) ?? "")")
       ctx.expect(a.workspace === ws && a.pinned && !a.liveState.pendingDeletion, "a stays, pinned")
+      ctx.expect(a.url == home && a.titleForTabRow == homeTitle, "back at its pinned address, with that page's name",
+                 "\(a.url?.absoluteString ?? "none") \(a.titleForTabRow)")
       env.run(.undoLastAction, keyboardShortcut: true)
-      try await ctx.waitUntil("a back and loaded", timeout: 10) { app.displayedPrimaryTab === a && runtime.browser(for: a) != nil }
+      try await ctx.waitUntil("a back and loaded, on the page it had gone to", timeout: 10) {
+        app.displayedPrimaryTab === a && runtime.browser(for: a)?.state.url == away
+      }
     }
 
     s.test("unload by hand: a hidden selected Side page still lets the sidebar open",

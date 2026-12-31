@@ -353,7 +353,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].isPinned = true
     env.run(.doneMainPage, keyboardShortcut: true)
     XCTAssertNil(env.modals.modal, "no question")
-    XCTAssertEqual(context.log.last, "freePages([\(pinned)])")
+    XCTAssertEqual(context.log.last, "closePinned([\(pinned)])")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
 
@@ -366,7 +366,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].isPoppedOut = true
     env.markDone(.tab(pinned), source: .app)
     XCTAssertEqual(context.log.last, "closeMiniWindow(\(pinned))")
-    XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") || $0.hasPrefix("freePages") })
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") || $0.hasPrefix("closePinned") })
 
     let favorite = TabSummary(title: "Gmail", url: URL(string: "https://mail.google.com/"), isPoppedOut: true)
     context.favorites = [favorite]
@@ -381,7 +381,7 @@ final class CommandRegistryTests: XCTestCase {
     env.markDone(.selection([pinned]), source: .app)
     let after = context.log.dropFirst(before)
     XCTAssertFalse(after.contains { $0.hasPrefix("closeMiniWindow") || $0.hasPrefix("closeTab") }, "\(after)")
-    XCTAssertTrue(after.contains("freePages([\(pinned)])"), "\(after)")
+    XCTAssertTrue(after.contains("closePinned([\(pinned)])"), "\(after)")
 
     // A normal page in a mini-window is still marked as done.
     let page = context.tabs[1].id
@@ -545,7 +545,7 @@ final class CommandRegistryTests: XCTestCase {
     env.markDone(.selection(Array(ids)), source: .app)
     XCTAssertEqual(context.stackFlags, [false, true, true], "the pages closed start the batch; the pinned page's free joins it")
     XCTAssertFalse(context.tabs.contains { $0.id == ids[1] || $0.id == ids[2] })
-    XCTAssertEqual(context.log.last, "freePages([\(ids[0])],stacked)")
+    XCTAssertEqual(context.log.last, "closePinned([\(ids[0])],stacked)")
     XCTAssertTrue(context.tabs.contains { $0.id == ids[0] }, "the pinned page stays, freed")
     XCTAssertNil(env.modals.modal)
 
@@ -556,7 +556,7 @@ final class CommandRegistryTests: XCTestCase {
     let both = context.tabs.prefix(2).map(\.id)
     env.markDone(.selection(Array(both)), source: .app)
     XCTAssertEqual(context.stackFlags, [false])
-    XCTAssertEqual(context.log.last, "freePages(\(Array(both)))")
+    XCTAssertEqual(context.log.last, "closePinned(\(Array(both)))")
 
     context = PreviewCommandContext.sample()
     env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
@@ -580,7 +580,7 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
     env.run(.doneMainPage, target: .page(pinned))
     XCTAssertNil(env.modals.modal, "no question")
-    XCTAssertEqual(context.log.last, "freePages([\(pinned)])")
+    XCTAssertEqual(context.log.last, "closePinned([\(pinned)])")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab(") }, "its subpages stay")
   }
 

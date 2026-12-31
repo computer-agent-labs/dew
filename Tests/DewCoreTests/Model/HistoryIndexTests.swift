@@ -27,6 +27,9 @@ final class HistoryIndexTests: XCTestCase {
     XCTAssertEqual(index.workspaceTopHits(ws).map(\.url).sorted { $0.absoluteString < $1.absoluteString }, [a, b])
     XCTAssertEqual(index.workspaceTopHits(ws).map(\.visitScore), [100, 100], "per-workspace sums")
     XCTAssertEqual(index.entryID(for: a), index.entries[1].id)
+    XCTAssertEqual(index.title(for: a), index.entries[1].displayTitle)
+    XCTAssertEqual(index.title(for: URL(string: a.absoluteString + "/")!), index.entries[1].displayTitle, "but for its last slash")
+    XCTAssertNil(index.title(for: URL(string: "https://never.example/")!))
     XCTAssertEqual(index.entries[1].id, HistoryIndex.uuid(forItemID: 1))
   }
 

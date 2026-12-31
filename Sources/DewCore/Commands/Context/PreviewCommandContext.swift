@@ -269,10 +269,12 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func editPinnedURL(_ tabID: UUID, urlString: String) { record("editLockedURL(\(tabID),\(urlString))") }
   public func goBackToPinnedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs))") }
-  public func freePages(_ tabIDs: [UUID], stackUndo: Bool) {
+  public func freePages(_ tabIDs: [UUID], stackUndo: Bool) { free(tabIDs, stackUndo: stackUndo, as: "freePages") }
+  public func closePinned(_ tabIDs: [UUID], stackUndo: Bool) { free(tabIDs, stackUndo: stackUndo, as: "closePinned") }
+  private func free(_ tabIDs: [UUID], stackUndo: Bool, as name: String) {
     for id in tabIDs { if let i = tabs.firstIndex(where: { $0.id == id }) { tabs[i].isLoaded = false } }
     undoChangeCount += 1; stackFlags.append(stackUndo)
-    record(stackUndo ? "freePages(\(tabIDs),stacked)" : "freePages(\(tabIDs))")
+    record(stackUndo ? "\(name)(\(tabIDs),stacked)" : "\(name)(\(tabIDs))")
   }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].workspaceID = workspaceID }

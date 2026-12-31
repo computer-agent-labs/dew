@@ -132,6 +132,9 @@ public protocol ActionEffects: AnyObject {
   /// The person unloaded a page that was selected in `workspace`. If that leaves the window with no selected page,
   /// reveal its sidebar so the page list remains visible.
   func showSidebarAfterUnload(in workspace: Workspace)
+  /// The title history last saw the page at `url` with, nil when it has none: a pinned page's name once it's back at its
+  /// pinned address with no page to read one from (`BrowserActions.sendPinnedPageHome`).
+  func lastTitle(for url: URL) -> String?
   /// Free (unload) by hand on a favorite open in a window other than the active one (the active window's is the library's
   /// `activeFavorite`): that window closes it, and the workspace it shows is returned. Nil when no other window has it open.
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace?
@@ -222,6 +225,7 @@ public extension ActionEffects {
   func unload(_ tab: BrowserTab) {}
   func closePeekQuietly(of tab: BrowserTab) {}
   func showSidebarAfterUnload(in workspace: Workspace) {}
+  func lastTitle(for url: URL) -> String? { nil }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { nil }
   func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool { false }
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool { false }
@@ -268,6 +272,7 @@ final class UndoMutedEffects: ActionEffects {
   func unload(_ tab: BrowserTab) { base.unload(tab) }
   func closePeekQuietly(of tab: BrowserTab) { base.closePeekQuietly(of: tab) }
   func showSidebarAfterUnload(in workspace: Workspace) { base.showSidebarAfterUnload(in: workspace) }
+  func lastTitle(for url: URL) -> String? { base.lastTitle(for: url) }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { base.closeFavoriteInOtherWindow(tab) }
   func isFavoriteOpenInOtherWindow(_ tab: BrowserTab) -> Bool { base.isFavoriteOpenInOtherWindow(tab) }
   func reopenFavoriteInOtherWindow(_ tab: BrowserTab, showing workspace: Workspace) -> Bool {
@@ -374,6 +379,9 @@ public final class RecordingEffects: ActionEffects {
   }
   public func present(confirmation: ConfirmationRequest) { confirmations.append(confirmation) }
   public func unload(_ tab: BrowserTab) { unloaded.append(tab) }
+  /// What `lastTitle(for:)` answers.
+  public var lastTitles: [URL: String] = [:]
+  public func lastTitle(for url: URL) -> String? { lastTitles[url] }
   /// The favorites open in windows other than the active one, with the workspace each window shows.
   public var otherWindowsFavorites: [(favorite: BrowserTab, workspace: Workspace)] = []
   public func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? {

@@ -398,7 +398,7 @@ extension AppState: CommandContext {
     // that app, as the window closes (`MiniWindowRegistry.closingByPerson`). Not a command or script's.
     let miniWindows = effects.miniWindows
     if userInitiated, source != .commandLine { miniWindows.closingByPerson = tab.id }
-    actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo, byCommand: source == .commandLine)
     miniWindows.closingByPerson = nil
     // A Done command run by its key that took a page: one signal per gesture (the first page of a selection).
     if source == .keyboardShortcut, userInitiated, !stackUndo, tab.liveState.pendingDeletion { actions.hints.signal(.doneByKey) }
@@ -493,6 +493,9 @@ extension AppState: CommandContext {
   }
 
   func freePages(_ tabIDs: [UUID], stackUndo: Bool) { actions.unloadByHand(tabIDs.compactMap(sidebarPage), stackUndo: stackUndo) }
+  func closePinned(_ tabIDs: [UUID], stackUndo: Bool) {
+    actions.unloadByHand(tabIDs.compactMap(sidebarPage), stackUndo: stackUndo, closesPinned: true)
+  }
 
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     guard let tab = findTab(tabID), let ws = library.workspace(withID: workspaceID) else { return }

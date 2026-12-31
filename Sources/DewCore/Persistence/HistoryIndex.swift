@@ -177,6 +177,17 @@ public final class HistoryIndex {
     return idByURL[url.baseURL == nil ? url : url.absoluteURL]
   }
 
+  /// The page's name as history lists it (`HistoryEntry.displayTitle`), whether or not `url` ends in the slash history
+  /// has it with; nil when it has none.
+  public func title(for url: URL) -> String? {
+    let text = url.absoluteString
+    let other = text.hasSuffix("/") ? String(text.dropLast()) : text + "/"
+    for key in [text, other] {
+      if let itemID = itemIDByURL[key], let title = entryByItemID[itemID]?.displayTitle, !title.isEmpty { return title }
+    }
+    return nil
+  }
+
   /// A visit was recorded: update the item's score/title/favicon/linked tabs and keep `entries` sorted.
   public func noteVisit(_ result: AddToHistoryUseCase.Result, tabID: UUID?) {
     guard isLoaded else { pending.append(.local(result, tabID: tabID)); return }

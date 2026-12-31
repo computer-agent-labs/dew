@@ -788,6 +788,7 @@ extension BrowserWindows: ActionEffects {
     (displaying?.effects ?? effects(for: tab)).unload(tab)
   }
   func closePeekQuietly(of tab: BrowserTab) { activeEffects.closePeekQuietly(of: tab) }
+  func lastTitle(for url: URL) -> String? { activeEffects.lastTitle(for: url) }
   func showSidebarAfterUnload(in workspace: Workspace) {
     effects(showing: workspace).showSidebarAfterUnload(in: workspace)
   }
