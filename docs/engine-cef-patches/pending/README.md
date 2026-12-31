@@ -20,7 +20,16 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
+
+- `0120-secure-input-off-with-key-window.patch` (a backport of Chromium r1730415, crbug.com/577708579, in Chromium 159
+  and later: a page's password field lets go of macOS's secure keyboard entry when its window stops being key). One
+  condition in `RenderWidgetHostViewMac::SetActive`. Since 158 a view in a window that isn't key says it has no focus,
+  so the step that turns secure entry off was skipped: with another window or another app in use it stayed on, for the
+  whole Mac, until the field's page let go some other way or closed. Turning it on still needs the focus. No export. Not
+  covered: a page that takes the focus off its own field keeps it on until its window or the page is left. The change
+  doesn't touch that path, and 159's source reads the same there (read, not run). E2E: `ui/secure typing*`. CEF has no
+  159: drop it when the engine moves to 160, which has the change (160.0.8195.45).
 
 On 2027-01-01: 0053's update (an extension's capture of a page is reported and can be stopped,
 `dew_display_capture_reports_tabs_v1`), 0060's update (a tab an extension opens in the background stays there,

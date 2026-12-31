@@ -2542,6 +2542,8 @@ final class UISuites: E2ESuiteProvider {
       addFullscreenNewPageTests(s)
       // An extension bringing its popup window forward: Bitwarden's Unlock (UIExtensionWindowForwardTests.swift)
       addExtensionWindowForwardTests(s)
+      // macOS's secure keyboard entry and pages' password fields (UISecureTypingTests.swift)
+      addSecureTypingTests(s)
 
       // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
       addYourButtonsTests(s)

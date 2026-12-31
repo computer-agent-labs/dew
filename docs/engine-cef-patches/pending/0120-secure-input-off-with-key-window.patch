@@ -1,0 +1,19 @@
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
+--- a/content/browser/renderer_host/render_widget_host_view_mac.mm
++++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
+@@ -1834,8 +1834,14 @@
+       host()->LostFocus();
+     }
+   }
+-  if (HasFocus())
++  // Dew (patch 0120): backport of Chromium r1730415 (crbug.com/577708579).
++  // Always deactivate text input when becoming inactive, so that Secure Event
++  // Input isn't left enabled for a focused password field in a window that is
++  // no longer key. Don't gate deactivation on HasFocus(), which already returns
++  // false once the window has resigned key.
++  if (!active || HasFocus()) {
+     SetTextInputActive(active);
++  }
+   if (!active)
+     UnlockPointer();
+ }
