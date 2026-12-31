@@ -302,6 +302,9 @@ NS_SWIFT_UI_ACTOR
 /// The engine has pending patch 0053 and it's on: screen shares are answered with the source the app picks (a page, or a
 /// window or a screen in macOS's picker).
 + (BOOL)screenSharePickerSupported;
+/// The engine reports extensions' captures of a page (a later version of patch 0053), so they're let through and shown;
+/// without it they're refused.
++ (BOOL)extensionCapturesSupported;
 /// Whether `host` only allows secure connections in the profile (HSTS: Chromium's preload list and what sites asked
 /// for there; for a private profile or one not loaded, the preload list only). NO when the engine can't say (an
 /// engine without 0024).

@@ -1604,6 +1604,7 @@ public final class TabRuntime {
     setInPictureInPicture(false, of: tab)
     setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)  // its shares end with its browser
+    if live.isCapturedByExtension { live.isCapturedByExtension = false }
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
@@ -1730,6 +1731,7 @@ public final class TabRuntime {
     setInPictureInPicture(false, of: tab)
     setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)
+    if live.isCapturedByExtension { live.isCapturedByExtension = false }
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
@@ -2550,8 +2552,9 @@ public final class TabRuntime {
     return tab.liveState.sharedBy.flatMap(findTab)
   }
 
-  /// Ends the screen share `tab` runs or is shown in (its row's mark).
+  /// Ends the screen share `tab` runs or is shown in, and extensions' captures of it (its row's one mark says all three).
   public func stopScreenShare(involving tab: BrowserTab) {
+    if tab.liveState.isCapturedByExtension { browser(for: tab)?.stopExtensionCaptures() }
     guard let owner = screenShareOwner(of: tab) else { return }
     browser(for: owner)?.stopScreenShare()
   }
@@ -2593,8 +2596,8 @@ public final class TabRuntime {
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
     SuspensionPolicy.Candidate(id: tab.id, lastAccessed: lastUsed(tab), isVisible: visibleTabIDs.contains(tab.id),
                                leftAt: leftAt[tab.id], isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
-                               // A page shown in a screen share counts too: freed, its share would end.
-                               isCapturingMedia: tab.liveState.sharedBy != nil
+                               // A page shown in a screen share or captured by an extension counts too: freed, that would end.
+                               isCapturingMedia: tab.liveState.sharedBy != nil || tab.liveState.isCapturedByExtension
                                  || (browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false),
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
                                // A Peek left waiting with it (`PeekParking`) doesn't keep it: it closes when the page is freed (`free`).
@@ -4576,7 +4579,10 @@ public final class TabRuntime {
       if live.isAudible != state.isAudible { live.isAudible = state.isAudible }
       if live.isMuted != state.isMuted { live.isMuted = state.isMuted }
     }
-    if changed.contains(.capture), live.screenShare != state.screenShare { setScreenShare(state.screenShare, of: tab) }
+    if changed.contains(.capture) {
+      if live.screenShare != state.screenShare { setScreenShare(state.screenShare, of: tab) }
+      if live.isCapturedByExtension != state.isCapturedByExtension { live.isCapturedByExtension = state.isCapturedByExtension }
+    }
     if changed.contains(.fullscreen) {
       if live.isFullscreen != state.isFullscreen { live.isFullscreen = state.isFullscreen }
       if !state.isFullscreen, live.fullscreenExitPending { live.fullscreenExitPending = false }

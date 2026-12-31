@@ -1003,6 +1003,20 @@ bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
   if (requested_permissions & CEF_MEDIA_PERMISSION_DEVICE_VIDEO_CAPTURE) kinds |= DewMediaCamera;
   if (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE) kinds |= DewMediaScreenVideo;
   if (requested_permissions & CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE) kinds |= DewMediaScreenAudio;
+  if (!kinds) {
+    // Nothing here a person can answer. An extension's tab capture (chrome.tabCapture, or getUserMedia with its stream
+    // id) comes with no permission at all and isn't a getDisplayMedia request: given back to Chromium, whose
+    // TabCaptureAccessHandler lets through only what the extension registered for this very page and refuses the rest,
+    // asking nobody. Never answered yes here. Which it is isn't known here, so any other request with no permission
+    // goes back too, and the engine refuses it (patch 0053). On an engine that can't report a tab capture all of them
+    // are refused here: the page's row couldn't show it, or stop it.
+    if (requested_permissions == CEF_MEDIA_PERMISSION_NONE && dew::DisplayCaptureReportsTabs() &&
+        !dew::DisplayCaptureCurrentRequest()) {
+      return false;
+    }
+    callback->Cancel();
+    return true;
+  }
   // Camera / microphone follow the site's permission in Chrome (an earlier "Allow", Website settings): a blocked kind
   // refuses the request, allowed kinds aren't asked again, all allowed → no prompt (the site's camera /
   // microphone setting). Chrome keys it by the top-level page, also for a frame's request. A

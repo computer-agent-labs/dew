@@ -145,6 +145,16 @@ public final class TabLiveState {
   public var screenShare: ScreenShareState?
   /// This page is shown in a screen share the page with this id runs: its row shows it, with Stop; never freed meanwhile.
   public var sharedBy: UUID?
+  /// An extension captures this page (`BrowserState.isCapturedByExtension`): its row shows it as a share, with Stop;
+  /// never freed meanwhile.
+  public var isCapturedByExtension = false
+  /// It runs a screen share, is shown in one, or an extension captures it: the row's sharing mark.
+  public var showsSharingMark: Bool { isInScreenShare || isCapturedByExtension }
+  private var isInScreenShare: Bool { screenShare != nil || sharedBy != nil }
+  /// What the mark's click does, in words: a share's while there is one, captured too or not.
+  public var sharingStopTitle: String {
+    isCapturedByExtension && !isInScreenShare ? ScreenSharePicker.stopCaptureTitle : ScreenSharePicker.stopTitle
+  }
   public var hasVideo = false
   public var isInPictureInPicture = false
   /// A video in the page is playing now (`BrowserState.isPlayingVideo`), whether or not the page is shown.

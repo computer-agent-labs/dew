@@ -152,6 +152,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                                        sharedPage: kind == .page ? BrowserID(core.screenShareBrowser) : nil,
                                        canSwitch: core.screenShareCanSwitch)
     }
+    s.isCapturedByExtension = core.isCapturedByExtension
     s.contentMIMEType = core.contentMIMEType
     let auto = core.autoSize
     s.preferredContentSize = auto.width > 0 && auto.height > 0 ? auto : nil
@@ -567,6 +568,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
   func stopScreenShare() { core.stopScreenShare() }
   func shareInstead(_ page: BrowserID) { core.shareInsteadBrowser(page.rawValue) }
+  func stopExtensionCaptures() { core.stopExtensionCaptures() }
   func mediaControl(_ action: MediaControlAction) { core.mediaControl(action.rawValue) }
 
   func captureSnapshot() async -> NSImage? {

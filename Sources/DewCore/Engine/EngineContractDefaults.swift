@@ -258,6 +258,8 @@ public extension BrowserHandle {
   func stopScreenShare() {}
   /// Shares `page` instead in the page's screen share (`ScreenShareState.canSwitch`).
   func shareInstead(_ page: BrowserID) {}
+  /// Ends extensions' captures of the page (`BrowserState.isCapturedByExtension`); an engine that reports none has none.
+  func stopExtensionCaptures() {}
   /// A page that's shown when asked: the same as `focusContent()`.
   func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
   /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).

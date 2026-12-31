@@ -344,6 +344,10 @@ public enum DewEngineBootstrap {
   /// The engine has pending patch 0053 (screen sharing picked in the app: a page, a window, a screen).
   @MainActor public static var screenSharePicker: Bool { DewEngineCore.screenSharePickerSupported() }
 
+  /// The engine has 0053's later version, which reports extensions' captures of a page (`chrome.tabCapture`): they work,
+  /// marked on the page's row. Without it they're refused.
+  @MainActor public static var extensionCaptures: Bool { DewEngineCore.extensionCapturesSupported() }
+
   /// Test hook: a Chromium page's context menu being shown now, if any.
   @MainActor public static var testShownContextMenu: NSMenu? { DewBrowser.testShownContextMenu() }
 

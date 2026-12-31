@@ -982,6 +982,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public private(set) var sharedInstead: [BrowserID] = []
   public func stopScreenShare() { screenShareStops += 1 }
   public func shareInstead(_ page: BrowserID) { sharedInstead.append(page) }
+  /// An extension's capture of the page (`BrowserState.isCapturedByExtension`), as the engine reports it.
+  public func simulateExtensionCapture(_ captured: Bool) {
+    state.isCapturedByExtension = captured
+    notify(.capture)
+  }
+  public private(set) var extensionCaptureStops = 0
+  public func stopExtensionCaptures() { extensionCaptureStops += 1 }
   /// How many times `exitPictureInPicture` was asked (the player card's ✕).
   public private(set) var pictureInPictureExits = 0
   public func exitPictureInPicture() {

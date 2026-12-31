@@ -93,16 +93,20 @@ extension UISuites {
       try await ctx.clickRow(d, w, meetID)
       let meet = try await ctx.readyBrowser(d, w, meetID)
       ctx.onCleanup { app.cards.dismissAllInWindow() }
-      _ = try await ctx.js(meet, """
-        navigator.mediaDevices.getDisplayMedia({video: true}).then(() => { document.title = 'Shared'; },
-          e => { document.title = 'Refused ' + e.name; }), true
-        """, userGesture: true)
-      let refuse = try await ctx.visibleControl("modal.screenShare.refuse", in: w, "Don't allow", timeout: 10)
-      // A site's question takes no click or Return for a double-click interval after it comes up (the answer guard).
-      await ctx.sleep(NSEvent.doubleClickInterval + 0.2)
-      await E2EInput.click(at: NSPoint(x: refuse.midX, y: refuse.midY), in: w)
-      try await ctx.waitUntil("refused", timeout: 10) { meet.state.title == "Refused NotAllowedError" }
-      ctx.expect(meet.state.screenShare == nil, "nothing shared")
+      // Asking for its own page (preferCurrentTab) is another kind of request to Chromium: Dew's question too.
+      for ask in ["{video: true}", "{video: true, preferCurrentTab: true}"] {
+        _ = try await ctx.js(meet, """
+          (document.title = 'Asking', navigator.mediaDevices.getDisplayMedia(\(ask)).then(() => { document.title = 'Shared'; },
+            e => { document.title = 'Refused ' + e.name; }), true)
+          """, userGesture: true)
+        let refuse = try await ctx.visibleControl("modal.screenShare.refuse", in: w, "Don't allow to \(ask)", timeout: 10)
+        // A site's question takes no click or Return for a double-click interval after it comes up (the answer guard).
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.2)
+        await E2EInput.click(at: NSPoint(x: refuse.midX, y: refuse.midY), in: w)
+        try await ctx.waitUntil("\(ask) refused", timeout: 10) { meet.state.title == "Refused NotAllowedError" }
+        ctx.expect(meet.state.screenShare == nil, "\(ask): nothing shared")
+        try await ctx.waitUntil("the question goes", timeout: 5) { E2EViewFrames.frame("modal.screenShare.refuse", in: w) == nil }
+      }
     }
 
     s.test("screen share picker: the asking page's own card: as the side page its pane grows to the whole picker, a window too small for it shows the list alone, a mini-window shows it over its page",

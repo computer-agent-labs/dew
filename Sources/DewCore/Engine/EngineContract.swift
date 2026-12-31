@@ -297,6 +297,9 @@ public struct BrowserState: Equatable, Sendable {
   /// The screen share this page runs (getDisplayMedia answered with a source the person picked), nil for none. Told with
   /// `.capture`.
   public var screenShare: ScreenShareState?
+  /// An extension captures this page (`chrome.tabCapture`: a recorder's "This tab", a volume booster). Told with
+  /// `.capture`.
+  public var isCapturedByExtension: Bool = false
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
   /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its color shows) until it has, so an
@@ -1154,6 +1157,8 @@ public struct PageSiteSettings: Equatable, Sendable {
   /// Shares `page` instead in the page's screen share, where `ScreenShareState.canSwitch` (Chrome's "Share this tab
   /// instead").
   func shareInstead(_ page: BrowserID)
+  /// Ends every extension's capture of the page (`BrowserState.isCapturedByExtension`): each one's track ends.
+  func stopExtensionCaptures()
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
   /// The page's last picture, from the captures the engine takes anyway (the top color's): kept after a crash, so the

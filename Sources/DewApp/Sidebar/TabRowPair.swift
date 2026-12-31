@@ -56,10 +56,12 @@ struct PairShown: Equatable {
   var pinned = false
   var audible = false
   var muted = false
-  /// The side page runs a screen share or is shown in one: its mark, which stops it (`ScreenShareRowButtons`).
+  /// The side page runs a screen share, is shown in one or is captured by an extension: its mark, which stops it (`ScreenShareRowButtons`).
   var sharing = false
   /// Under the pointer, another page shares a page that can switch (read here, observed).
   var shareInstead = false
+  /// The words of either (tooltip and accessibility): Stop sharing, Stop capturing, or Share this page instead.
+  var shareTitle = ScreenSharePicker.stopTitle
   var inMiniWindow = false
   /// The side page is kept loaded (`BrowserTab.keepLoaded`): its mug, which lets it unload.
   var keepLoaded = false
@@ -104,8 +106,9 @@ struct PairShown: Equatable {
     pinned = side.pinned
     audible = side.liveState.isAudible
     muted = side.liveState.isMuted
-    sharing = side.liveState.screenShare != nil || side.liveState.sharedBy != nil
+    sharing = side.liveState.showsSharingMark
     shareInstead = hovered && !sharing && app.runtime.shareInsteadOwner(for: side) != nil
+    shareTitle = sharing ? side.liveState.sharingStopTitle : ScreenSharePicker.shareInsteadTitle
     inMiniWindow = side.liveState.miniWindowID != nil
     keepLoaded = side.keepLoaded
     named = side.overriddenTitle != nil
@@ -378,7 +381,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       ViewAnchors.untag(shareButton, id: "tabRow.screenShare.\(shown.sharing ? "instead" : "stop").\(id)")
       ViewAnchors.tag(shareButton, "tabRow.screenShare.\(shown.sharing ? "stop" : "instead").\(id)")
     }
-    shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
+    shareButton?.setAccessibilityLabel(shown.shareTitle)
     if !(doneButton.map { !$0.isHidden } ?? false) { hoveringDone = false }
     // The icon 10 pt in (`.padding(.leading, PairTile.gap / 2 + 8)`), centered on whole pixels.
     let scale = window?.backingScaleFactor ?? 2
@@ -550,7 +553,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
         if self.shown.sharing { self.app.runtime.stopScreenShare(involving: self.side) } else { self.app.runtime.shareInstead(self.side) }
       }
       button.onHover = { [weak self] on in self?.shareHovered = on; self?.needsLayout = true }
-      tip = { [weak self] in [DewToolTip(self?.shown.sharing == false ? ScreenSharePicker.shareInsteadTitle : ScreenSharePicker.stopTitle)] }
+      tip = { [weak self] in [DewToolTip(self?.shown.shareTitle ?? ScreenSharePicker.stopTitle)] }
     case .mini:
       button = TabActionButton(symbol: "pip", drawOnly: drawOnly)
       miniButton = button

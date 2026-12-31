@@ -456,7 +456,7 @@ final class TabRow: NSView {
       button.onHover = { [weak self] on in self?.shareHovered = on; self?.needsLayout = true }
       tip = { [unowned button, unowned self] in
         ToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
-          [DewToolTip(self?.shown.sharing == false ? ScreenSharePicker.shareInsteadTitle : ScreenSharePicker.stopTitle)]
+          [DewToolTip(self?.shown.shareTitle ?? ScreenSharePicker.stopTitle)]
         }
       }
     case .mini:
@@ -860,7 +860,7 @@ final class TabRow: NSView {
       ViewAnchors.untag(shareButton, id: "tabRow.screenShare.\(shown.sharing ? "instead" : "stop").\(id)")
       ViewAnchors.tag(shareButton, "tabRow.screenShare.\(shown.sharing ? "stop" : "instead").\(id)")
     }
-    shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
+    shareButton?.setAccessibilityLabel(shown.shareTitle)
     shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
     if let keepButton {
       // `e2eFrame("tabRow.keepLoaded.<page>")`, for the page the row shows now.
@@ -1490,10 +1490,12 @@ final class TabRow: NSView {
     var pinAtRest = false
     var audible = false
     var muted = false
-    /// It runs a screen share or is shown in one (`TabLiveState.screenShare`, `sharedBy`): its mark, which stops it.
+    /// In a screen share or captured by an extension (`TabLiveState.showsSharingMark`): its mark, which stops it.
     var sharing = false
     /// Under the pointer, another page shares a page that can switch: "Share this page instead".
     var shareInstead = false
+    /// The words of either (tooltip and accessibility): Stop sharing, Stop capturing, or Share this page instead.
+    var shareTitle = ScreenSharePicker.stopTitle
     var inMiniWindow = false
     /// The first extension controlling the page (`ExtensionDebuggers`; a stopped one isn't): its mark at the row's end.
     var controlledBy: ExtensionDebuggers.Mark?
@@ -1665,9 +1667,10 @@ final class TabRow: NSView {
       pinAtRest = tab.pinned && (!pinnedSectionOn || !PinnedSection.contains(tab))
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
-      sharing = tab.liveState.screenShare != nil || tab.liveState.sharedBy != nil
+      sharing = tab.liveState.showsSharingMark
       // Read here (observed) only under the pointer: another page's share starting or ending updates the button.
       shareInstead = self.hovered && !sharing && app.runtime.shareInsteadOwner(for: tab) != nil
+      shareTitle = sharing ? tab.liveState.sharingStopTitle : ScreenSharePicker.shareInsteadTitle
       inMiniWindow = tab.liveState.miniWindowID != nil
       controlledBy = ExtensionDebuggers.shared.marks(on: tab.id).first { !$0.stopped }
       keepLoaded = tab.keepLoaded

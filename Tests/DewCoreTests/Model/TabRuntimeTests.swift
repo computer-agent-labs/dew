@@ -3538,6 +3538,39 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(meet.liveState.screenShare)
   }
 
+  /// A page an extension captures (`isCapturedByExtension`): its row carries the sharing mark and Stop ends the capture,
+  /// other pages aren't offered in its place, it's never freed meanwhile, and the mark goes with the capture or the
+  /// page's browser. Also shared by a site, the one mark stops both and stays until both have ended.
+  func testExtensionCaptureMarksItsPage() {
+    let (_, tabs) = closedWindowWorkspace(["https://talk.test/", "https://meet.test/"])
+    let (talk, meet) = (tabs[0], tabs[1])
+    mock(talk).simulateExtensionCapture(true)
+    XCTAssertTrue(talk.liveState.showsSharingMark)
+    XCTAssertEqual(talk.liveState.sharingStopTitle, "Stop capturing", "nothing is shared")
+    XCTAssertFalse(meet.liveState.showsSharingMark)
+    XCTAssertNil(runtime.shareInsteadOwner(for: meet), "a capture can't move to another page")
+    XCTAssertEqual(runtime.suspensionCandidates.first { $0.id == talk.id }?.isCapturingMedia, true)
+    runtime.stopScreenShare(involving: talk)
+    XCTAssertEqual(mock(talk).extensionCaptureStops, 1)
+    XCTAssertTrue(talk.liveState.showsSharingMark, "until the engine says it ended")
+
+    mock(meet).simulateScreenShare(ScreenShareState(id: 7, kind: .page, sharedPage: mock(talk).id, canSwitch: true))
+    XCTAssertEqual([talk, meet].map(\.liveState.sharingStopTitle), ["Stop sharing", "Stop sharing"], "shared too, and the page that shares")
+    runtime.stopScreenShare(involving: talk)
+    XCTAssertEqual([mock(talk).extensionCaptureStops, mock(meet).screenShareStops], [2, 1], "both")
+    runtime.stopScreenShare(involving: meet)
+    XCTAssertEqual([mock(talk).extensionCaptureStops, mock(meet).screenShareStops], [2, 2], "the sharing page's own Stop leaves the capture")
+    mock(meet).simulateScreenShare(nil)
+    XCTAssertTrue(talk.liveState.showsSharingMark, "still captured")
+    XCTAssertEqual(talk.liveState.sharingStopTitle, "Stop capturing", "and only that")
+    mock(talk).simulateExtensionCapture(false)
+    XCTAssertFalse(talk.liveState.showsSharingMark)
+
+    mock(talk).simulateExtensionCapture(true)
+    runtime.unload(talk)
+    XCTAssertFalse(talk.liveState.showsSharingMark, "gone with its browser")
+  }
+
   func testTextPastedOrDroppedWithoutAKeyKeepsThePage() async {
     let (closed, tabs) = closedWindowWorkspace(["https://pasted.test/", "https://control.test/"])
     mock(tabs[0]).simulateUserEdit()   // Edit › Paste, a drop, dictation: the page's input event, no key

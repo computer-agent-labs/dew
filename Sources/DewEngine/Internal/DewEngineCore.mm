@@ -5032,6 +5032,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"autoplaySitePolicy" : @(dew::AutoplaySitePolicyExported()),
     @"devToolsDock" : @(dew::DevToolsDockEnabled()),
     @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
+    @"extensionCaptures" : @(dew::DisplayCaptureReportsTabs()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),
     @"nativeMediaHook" : @(dew::NativeMediaHookExported()),
     @"singleProfileBoot" : @(_singleProfileBoot),

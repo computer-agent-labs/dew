@@ -1,7 +1,8 @@
 // Screen sharing picked in the app (Chromium patch 0053, docs/engine-cef-patches/pending): a getDisplayMedia request is
 // answered with the source the person picked in Dew's picker, one of Dew's pages (tab capture) or a window or a screen
 // picked next in macOS's own picker (SCContentSharingPicker, Chromium's UseSCContentSharingPicker). Each share then
-// reports to the page that runs it (DewBrowser's screenShare*): started, switched to another page, ended. Without the
+// reports to the page that runs it (DewBrowser's screenShare*): started, switched to another page, ended. An
+// extension's capture of a page (chrome.tabCapture) reports to the page captured (isCapturedByExtension). Without the
 // patch the app keeps its Allow / Don't allow card and CEF shares the whole first screen.
 #import "DewInternal.h"
 
@@ -19,6 +20,7 @@ struct DisplayCaptureExports {
   int64_t (*choose)(uint64_t, int, int, int) = nullptr;
   int (*stop)(uint64_t) = nullptr;
   int (*switchTo)(uint64_t, int) = nullptr;
+  int (*reportsTabs)() = nullptr;
 };
 
 const DisplayCaptureExports& Exports() {
@@ -36,14 +38,23 @@ const DisplayCaptureExports& Exports() {
     e.switchTo = (decltype(e.switchTo))EngineExport("display_capture_switch_v1");
     if (!e.setHandler || !e.current || !e.hints || !e.choose || !e.stop || !e.switchTo) {
       e = DisplayCaptureExports();
+      return e;
     }
+    // In a later version of the patch: the rest works without it.
+    e.reportsTabs = (decltype(e.reportsTabs))EngineExport("display_capture_reports_tabs_v1");
     return e;
   }();
   return exports;
 }
 
-// A share started, switched (state 1) or ended (0): told to the page that runs it.
+// A share started, switched (state 1) or ended (0): told to the page that runs it. An extension's capture has no page
+// that runs it (capturer 0): told to the page it captures.
 void OnShare(void*, uint64_t share, int capturer, int kind, int shared, int canSwitch, int state) {
+  if (capturer == 0) {
+    Log("extension capture %llu: page browser %d %s", (unsigned long long)share, shared, state ? "on" : "ended");
+    [[[DewEngineCore current] browserForCefIdentifier:shared] onExtensionCapture:share running:state != 0];
+    return;
+  }
   DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:capturer];
   Log("screen share %llu: browser %d kind=%d shared=%d switch=%d %s", (unsigned long long)share, capturer, kind, shared,
       canSwitch, state ? "on" : "ended");
@@ -56,6 +67,10 @@ namespace dew {
 
 bool DisplayCaptureSupported() {
   return Exports().setHandler != nullptr && !getenv("DEW_ENGINE_NO_SCREEN_SHARE_PICKER");
+}
+
+bool DisplayCaptureReportsTabs() {
+  return DisplayCaptureSupported() && Exports().reportsTabs && Exports().reportsTabs() == 1;
 }
 
 void InstallDisplayCaptureHandler() {

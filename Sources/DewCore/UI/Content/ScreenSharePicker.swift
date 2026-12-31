@@ -142,11 +142,14 @@ public struct ScreenSharePicker: Equatable, Sendable {
 
   // MARK: While sharing (page rows)
 
-  /// The mark on the row of the page that shares, and of the page shown in it: a click stops the share, and under the
-  /// pointer it turns into the stop glyph (as the mini-window button's way back does, `pip` ↔ `pip.exit`).
+  /// The mark on the row of the page that shares, of the page shown in it, and of a page an extension captures (a
+  /// recorder, a volume booster): a click stops the share or the capture, and under the pointer it turns into the stop
+  /// glyph (as the mini-window button's way back does, `pip` ↔ `pip.exit`).
   public static let sharingIcon = "rectangle.inset.filled.on.rectangle"
   public static let stopIcon = "rectangle.on.rectangle.slash"
   public static let stopTitle = "Stop sharing"
+  /// Where only an extension captures the page: nothing is shared (`TabLiveState.sharingStopTitle`).
+  public static let stopCaptureTitle = "Stop capturing"
   /// On other pages' rows while a page is shared (`ScreenShareState.canSwitch`): a swap, unlike the mark.
   public static let shareInsteadIcon = "rectangle.2.swap"
   public static let shareInsteadTitle = "Share this page instead"

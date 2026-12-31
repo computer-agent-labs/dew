@@ -35,6 +35,14 @@ copy, and builds no official engine for the whole pending set, new patches inclu
   `tabs_event_router.{h,cc}` and `extension_tab_util.cc` to the patch's files; no BUILD change,
   nothing stored, no CEF API change. Limit: once shown, a page reads as active from then on, as every Dew page does.
   Without the exports every tab an extension opens comes in front, as before.
+- `0053-screen-share-picker-in-embedder.patch`, an **update** of the top-level patch (an extension's capture of a page is
+  reported, and can be stopped). A capture through `chrome.tabCapture`, or `getUserMedia` with its stream id, reports
+  through 0053's handler as a page share does, and `dew_display_capture_stop_v1` ends it. The capturer is 0, since no
+  page runs it, and the page is the one captured; it can't be switched to another page. Chrome's own
+  `TabCaptureAccessHandler` still decides whether the capture is allowed. Any other request that names no permission
+  (`DISPLAY_VIDEO_CAPTURE_SET`, every screen at once) is refused, since the app could neither show nor stop it. Export
+  `dew_display_capture_reports_tabs_v1`; without it the app refuses these captures, as it did before, because the page's
+  row could neither show nor stop one.
 
 On 2026-12-29: 0118 (Dew's own Picture in Picture takes a video the page blocks, `dew_float_video_v1`,
 `dew_allow_video_float_v1`) moved to the top level, with the official 158 engine that holds it

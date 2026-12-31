@@ -401,6 +401,9 @@ bool AllowOnceSupported();
 // Chromium patch 0053 (docs/engine-cef-patches/pending): screen sharing picked in the app (DewDisplayCapture.mm). All six
 // exports, or none; DEW_ENGINE_NO_SCREEN_SHARE_PICKER=1 turns it off (the earlier card: CEF shares the first screen).
 bool DisplayCaptureSupported();
+// The engine reports extensions' captures of a page (chrome.tabCapture) as shares too, so Dew can show and stop them
+// (dew_display_capture_reports_tabs_v1, a later version of patch 0053). Without it Dew refuses those captures.
+bool DisplayCaptureReportsTabs();
 // Sets the engine's share handler (after CefInitialize, on the main thread).
 void InstallDisplayCaptureHandler();
 // Inside the client's OnRequestMediaAccessPermission: the getDisplayMedia request being asked (0: not one, no patch).
@@ -973,6 +976,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
                                  hasBody:(BOOL)hasBody
                              backForward:(BOOL)backForward;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
+// Patch 0053: an extension's capture of this page started or ended.
+- (void)onExtensionCapture:(uint64_t)share running:(BOOL)running;
 // Patch 0053: a screen share this page runs started, switched (`running`) or ended.
 - (void)onScreenShare:(uint64_t)share
                  kind:(int)kind

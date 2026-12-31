@@ -1303,6 +1303,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _capCamera, _capMic, _capScreen;
   // Patch 0053: running screen shares by id (in start order): kind, shared browser, can switch.
   NSMutableArray<NSArray<NSNumber*>*>* _screenShares;
+  // Extensions' captures of this page running now, by share id.
+  NSMutableOrderedSet<NSNumber*>* _extensionCaptures;
   DewMediaKinds _grantedMedia;
   NSString* _contentMIMEType;
   NSURL* _hoverURL;
@@ -2158,6 +2160,29 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
     return;
   }
   [self notify:DewStateFieldCapture];
+}
+
+- (void)onExtensionCapture:(uint64_t)share running:(BOOL)running {
+  if (running == [_extensionCaptures containsObject:@(share)]) {
+    return;
+  }
+  if (running) {
+    _extensionCaptures = _extensionCaptures ?: [NSMutableOrderedSet orderedSet];
+    [_extensionCaptures addObject:@(share)];
+  } else {
+    [_extensionCaptures removeObject:@(share)];
+  }
+  [self notify:DewStateFieldCapture];
+}
+
+- (BOOL)isCapturedByExtension {
+  return _extensionCaptures.count > 0;
+}
+
+- (void)stopExtensionCaptures {
+  for (NSNumber* share in [_extensionCaptures copy]) {
+    dew::DisplayCaptureStop(share.unsignedLongLongValue);
+  }
 }
 
 - (void)stopScreenShare {

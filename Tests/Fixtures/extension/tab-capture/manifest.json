@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Tab Capture",
+  "version": "1.0",
+  "description": "Tab capture fixture for Dew E2E: its popup records the page it was opened on, as screen recorders and volume boosters do.",
+  "permissions": ["activeTab", "tabCapture"],
+  "action": {"default_popup": "popup.html", "default_title": "Dew E2E Tab Capture", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png"}
+}

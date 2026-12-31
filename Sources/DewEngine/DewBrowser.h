@@ -298,6 +298,9 @@ NS_SWIFT_UI_ACTOR
 - (void)stopScreenShare;
 /// Shares the page of CEF browser `identifier` instead in the page's share (`screenShareCanSwitch`); NO when it can't.
 - (BOOL)shareInsteadBrowser:(NSInteger)identifier;
+/// An extension captures this page (`chrome.tabCapture`), as Chromium patch 0053 reports it; the stop ends every one.
+@property(nonatomic, readonly) BOOL isCapturedByExtension;
+- (void)stopExtensionCaptures;
 @property(nonatomic, readonly, copy, nullable) NSString* contentMIMEType;
 /// Content size reported by auto-resize (hosted extension popups), or the size Chrome lays out an extension's popup
 /// window at (`chrome.windows.create` / `update` width and height, without its title bar); zero when unknown.
