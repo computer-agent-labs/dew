@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import DewCore
 
 /// The server deletes an account's cookie sets once none of its Macs syncs cookies (`live.ts` `clearCookies`), outright:
@@ -96,21 +97,57 @@ final class LiveSyncCookiesClearedTests: XCTestCase {
 
   /// A Mac that downloads everything again (its cursor under the floor) after the deletion keeps the sets the server
   /// says it deleted, and sends them back with their own times: not as new sets made now, which would win over a newer
-  /// change another Mac hasn't sent yet.
+  /// change another Mac hasn't sent yet. Also when a cookie check made them changes to send back while the download ran;
+  /// a site signed out of then stays signed out.
   func testADownloadOfEverythingSendsTheSetsBackWithTheirOwnTimes() async throws {
-    let before = try await seedAndClear()
-    // A, Cookies on again, quiet for a while: a tombstone it never pulled is pruned meanwhile.
-    a.sync.setAutoSync([.session, .cookies], showNotification: false)
-    a.clock += 90 * 86_400
-    server.inject("page", "P1", device: "mac-b", create: true, fields: ["title": "Gone"], at: a.clock * 1000)
-    server.injectDelete("page", "P1", device: "mac-b", at: a.clock * 1000 + 1)
-    server.pruneTombstones()
-    try await a.round()
-    XCTAssertEqual(a.live.state.base.keys.filter { $0.hasPrefix(LiveSyncRecords.cookies + "/") && a.live.state.base[$0]?.isDeleted == false }.count, 5,
-                   "the sets stay in A's copy")
-    await a.live.checkCookies()
-    try await a.round()
-    XCTAssertEqual(sets(), before, "each set with the time it had")
-    XCTAssertEqual(a.cookieStore.value("c_alpha"), "t-alpha")
+    for row in ["no check during the download", "a check during the download", "a sign-out during the download"] {
+      if row != "no check during the download" {
+        server = FakeLiveServer()
+        a = await LiveMac("mac-a", server: server)
+        b = await LiveMac("mac-b", server: server)
+      }
+      var before = try await seedAndClear()
+      // A, Cookies on again, quiet for a while: a tombstone it never pulled is pruned meanwhile.
+      a.sync.setAutoSync([.session, .cookies], showNotification: false)
+      a.clock += 90 * 86_400
+      server.inject("page", "P1", device: "mac-b", create: true, fields: ["title": "Gone"], at: a.clock * 1000)
+      server.injectDelete("page", "P1", device: "mac-b", at: a.clock * 1000 + 1)
+      server.pruneTombstones()
+      let mac = a!, check = row != "no check during the download", signOut = row == "a sign-out during the download"
+      let held = OSAllocatedUnfairLock(initialState: false)
+      server.beforePull = {
+        guard check, held.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
+        // The download's page on its way: a cookie check makes the sets changes to send back, and with a sign-out
+        // meanwhile, the next one finds the site's cookies gone.
+        await Task { @MainActor in
+          await mac.live.checkCookies()
+          XCTAssertEqual(mac.live.state.pending.values.filter { $0.restore == true }.count, 5, "\(row): going back")
+          if signOut {
+            mac.cookieStore.cookies[.shared] = mac.cookieStore.cookies[.shared]?.filter { $0.value.name != "c_alpha" }
+            await mac.live.checkCookies()
+          }
+        }.value
+      }
+      try await a.round()
+      server.beforePull = nil
+      XCTAssertEqual(held.withLock { $0 }, check, row)
+      let kept = a.live.state.base.keys.filter { $0.hasPrefix(LiveSyncRecords.cookies + "/") && a.live.state.base[$0]?.isDeleted == false }
+      XCTAssertEqual(kept.count, signOut ? 4 : 5, "\(row): the sets stay in A's copy")
+      await a.live.checkCookies()
+      try await a.round()
+      if signOut { before["personal/alpha.example"] = nil }
+      XCTAssertEqual(sets(), before, "\(row): each set with the time it had")
+      XCTAssertEqual(a.cookieStore.value("c_alpha"), signOut ? nil : "t-alpha", row)
+      guard !signOut else { continue }
+      // B signed in to alpha again while sync was off: newer than the set A sent back, it wins.
+      b.cookieStore.set("c_alpha", "t-alpha-b", domain: ".alpha.example")
+      b.sync.setAutoSync([.session, .cookies], showNotification: false)
+      await b.live.checkCookies()
+      try await b.round()
+      try await a.round()
+      XCTAssertEqual(sets()["personal/alpha.example"]?.hasPrefix("[\"t-alpha-b\"]"), true, "\(row): B's newer sign-in stays")
+      XCTAssertEqual(a.cookieStore.value("c_alpha"), "t-alpha-b", "\(row): A takes it")
+    }
   }
+
 }

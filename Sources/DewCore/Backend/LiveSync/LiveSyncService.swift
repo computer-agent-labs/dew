@@ -2260,10 +2260,14 @@ public final class LiveSyncService: LiveSyncTap {
       if !page.more { break }
     }
     // Without the account's key the sealed cookie sets can't be read: their absence here isn't a delete. Nor is a cookie
-    // set the server says it deleted (`cookiesLost`): its row stays, and it goes up again with its own time
+    // set the server says it deleted (`cookiesLost`), or one already going back (`restore`, taken out of `cookiesLost` by a
+    // cookie check, during this download or before it): its row stays, and it goes up again with its own time
     // (`LiveSyncEngine.restoreLostCookies`), not as a new set made now over a delete.
     let known = Set(ledger.state.base.keys).union(ledger.state.unapplied)
-    let gone = known.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true && !ledger.state.cookiesLost.contains($0) }
+    let gone = known.filter {
+      !present.contains($0) && ledger.state.pending[$0]?.create != true && ledger.state.pending[$0]?.restore != true
+        && !ledger.state.cookiesLost.contains($0)
+    }
       .filter { key in !(needsHistoryKey && LiveSyncRecords.sealedFields.keys.contains { key.hasPrefix($0 + "/") }) }
       .compactMap(LiveRecordKey.init(string:))
     let missing = gone.map { LiveRow(collection: $0.collection, id: $0.id, seq: 0, device: "", deleted: true, deletedAt: 0) }
