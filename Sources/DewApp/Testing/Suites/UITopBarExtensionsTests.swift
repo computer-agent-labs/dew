@@ -1275,7 +1275,7 @@ extension UISuites {
       }
     }
 
-    s.test("topbar page row: on the bar's move, buttons folding into the row's \u{2026}, the project button's words and dot (with errors and without) and the page's marker are covered and uncovered by an edge passing over them, never fading or drawn over the title",
+    s.test("topbar page row: on the bar's move, buttons folding into the row's \u{2026}, the project button's words (with errors and without) and the page's marker are covered and uncovered by an edge passing over them, never fading or drawn over the title",
            timeout: 300, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1376,7 +1376,7 @@ extension UISuites {
       }
 
       /// One move (`action`), sampled every 4 ms from before it until it's over: each of the main row's items (the
-      /// project button, its words and dot and errors count, copy link, the "…", the page's marker), how much of it
+      /// project button, its words and errors count, copy link, the "…", the page's marker), how much of it
       /// shows, at what opacity, and the title's end.
       @MainActor func sampled(_ name: String, _ action: () -> Void) async throws -> [PageRowSample] {
         let pill = try ctx.unwrap(mainPill(), "the main row")
@@ -1417,7 +1417,6 @@ extension UISuites {
                 add("words", layer, clip: inside)
               }
               if let ghost = field("wordsGhost", of: chip) as? CALayer { add("words", ghost, clip: inside) }
-              if let dot = field("dot", of: chip) as? CALayer { add("dot", dot, clip: inside) }
               if let badge = field("badge", of: chip) as? NSView, !badge.isHidden, let layer = badge.layer { add("errors", layer, clip: inside) }
               // Its icon as drawn: the mark's picture, centered in its view.
               if let mark = field("mark", of: chip) as? NSImageView, !mark.isHidden, let layer = mark.layer, let at = shownX(layer) {
@@ -1465,13 +1464,11 @@ extension UISuites {
 
       /// Kinds seen part way covered on some move (two samples or more), over the spec.
       var covered: [String: Int] = [:]
-      /// Whether the project button drew its dot in any sample.
-      var dotSeen = false
       /// Moves where the "…" came or went while copy link stayed in the row (slides across its place).
       var dotsBesideStayer = 0
       /// Every check of one move: nothing that comes, goes or is covered fades; what's part way covered is counted; what
       /// stands after the title is never drawn over it, and the words never under the errors count; the marker stands
-      /// still in its row while it's covered or uncovered, and the words and dot on screen (`holds`: not on a move
+      /// still in its row while it's covered or uncovered, and the words on screen (`holds`: not on a move
       /// turned back, where what was going goes from where it's drawn back to its place).
       @MainActor func checkMove(_ samples: [PageRowSample], _ name: String, holds: Bool = true, barMove: Bool = true) {
         // Not on a move turned back: the gap the first layout was taking them to is in neither its start nor its end.
@@ -1495,14 +1492,13 @@ extension UISuites {
           if let title = s.titleLaid, title.shown > title.laid + 0.5 {
             wordsCut.append("at \(at) s: the title shows \(title.shown) pt, laid out \(title.laid) pt wide")
           }
-          if let dot = s.items["dot"], dot.shownMaxX - dot.shownMinX > 0.5 { dotSeen = true }
           for (key, item) in s.items where key != "\u{2026}" {
             let width = item.shownMaxX - item.shownMinX
             if width > 0.5, item.opacity > 0.01, item.opacity < 0.99 { fades.append("at \(at) s: \(key) at opacity \(item.opacity)") }
             if width > 0.5, width < item.maxX - item.minX - 0.5 {
               partly[key, default: 0] += 1
               if key == "marker" { markerX.insert(Int(((item.minX - s.rowX) * 2).rounded())) }
-              if key == "words" || key == "dot" {
+              if key == "words" {
                 let was = heldX[key] ?? (item.minX, item.minX)
                 heldX[key] = (min(was.minX, item.minX), max(was.maxX, item.minX))
               }
@@ -1513,11 +1509,10 @@ extension UISuites {
               if item.shownMinX < end - 0.5 { overTitle.append("at \(at) s: \(key) drawn from \(item.shownMinX), the title to \(end)") }
             }
           }
-          // At its icon's width (no count), nothing of the words or dot shows: they're covered by then, not after.
+          // At its icon's width (no count), nothing of the words shows: they're covered by then, not after.
           if s.items["errors"] == nil, let button = s.items["project"], button.maxX - button.minX < Metrics.topBarButtonMaxWidth + 0.5 {
-            for key in ["words", "dot"] {
-              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
-              atIcon.append("at \(at) s: \(key) drawn \(part.shownMinX)-\(part.shownMaxX), the button \(button.maxX - button.minX) pt wide")
+            if let part = s.items["words"], part.shownMaxX - part.shownMinX > 0.5 {
+              atIcon.append("at \(at) s: words drawn \(part.shownMinX)-\(part.shownMaxX), the button \(button.maxX - button.minX) pt wide")
             }
           }
           // A "…" standing still as it comes or goes is cut by what stays beside it: never drawn where a button is.
@@ -1530,17 +1525,15 @@ extension UISuites {
           }
           // Nor under the button's icon: as the button's leading edge moves toward them, the icon covers them.
           if let icon = s.items["icon"], icon.opacity > 0.05, icon.shownMaxX - icon.shownMinX > 0.5 {
-            for key in ["words", "dot"] {
-              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
+            if let part = s.items["words"], part.shownMaxX - part.shownMinX > 0.5 {
               if min(part.shownMaxX, icon.shownMaxX) - max(part.shownMinX, icon.shownMinX) > 0.5 {
-                underIcon.append("at \(at) s: \(key) drawn \(part.shownMinX)-\(part.shownMaxX), the icon \(icon.shownMinX)-\(icon.shownMaxX)")
+                underIcon.append("at \(at) s: words drawn \(part.shownMinX)-\(part.shownMaxX), the icon \(icon.shownMinX)-\(icon.shownMaxX)")
               }
             }
           }
           if let count = s.items["errors"], count.opacity > 0.05 {
-            for key in ["words", "dot"] {
-              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
-              if part.shownMaxX > count.minX + 0.5 { underCount.append("at \(at) s: \(key) drawn to \(part.shownMaxX), the count from \(count.minX)") }
+            if let part = s.items["words"], part.shownMaxX - part.shownMinX > 0.5 {
+              if part.shownMaxX > count.minX + 0.5 { underCount.append("at \(at) s: words drawn to \(part.shownMaxX), the count from \(count.minX)") }
             }
           }
         }
@@ -1548,14 +1541,14 @@ extension UISuites {
         ctx.expect(overTitle.isEmpty, "\(name): nothing after the title is drawn over it", overTitle.prefix(4).joined(separator: "; "))
         ctx.expect(wordsCut.isEmpty, "\(name): the title's words are drawn as far as the title shows (laid out no narrower than it "
                    + "shows, which cuts them short of its end)", wordsCut.prefix(4).joined(separator: "; "))
-        ctx.expect(underCount.isEmpty, "\(name): the words and dot never show under the errors count", underCount.prefix(4).joined(separator: "; "))
-        ctx.expect(underIcon.isEmpty, "\(name): the words and dot never show under the project button's icon", underIcon.prefix(4).joined(separator: "; "))
-        ctx.expect(atIcon.isEmpty, "\(name): the words and dot are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
+        ctx.expect(underCount.isEmpty, "\(name): the words never show under the errors count", underCount.prefix(4).joined(separator: "; "))
+        ctx.expect(underIcon.isEmpty, "\(name): the words never show under the project button's icon", underIcon.prefix(4).joined(separator: "; "))
+        ctx.expect(atIcon.isEmpty, "\(name): the words are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
         ctx.expect(markerX.count <= 1, "\(name): the marker stands still in its row while it's covered or uncovered", "\(markerX.count) places")
         if holds {
           let moved = heldX.filter { $0.value.maxX - $0.value.minX > 1 }.sorted { $0.key < $1.key }
             .map { "\($0.key) drawn from \($0.value.minX) to \($0.value.maxX) while cut" }
-          ctx.expect(moved.isEmpty, "\(name): the words and dot hold still on screen while an edge covers or uncovers them",
+          ctx.expect(moved.isEmpty, "\(name): the words hold still on screen while an edge covers or uncovers them",
                      moved.joined(separator: "; "))
         }
         ctx.expect(overDots.isEmpty, "\(name): the \u{2026} is never drawn where a button beside it is", overDots.prefix(4).joined(separator: "; "))
@@ -1572,7 +1565,7 @@ extension UISuites {
         guard let pill = mainPill(), let chip = field("project", of: pill) as? NSView else { return }
         var left: [String] = []
         let parts: [(String, CALayer?)] = [("project", chip.layer), ("words", (field("words", of: chip) as? NSView)?.layer),
-                                            ("dot", field("dot", of: chip) as? CALayer), ("marker", field("focusIndicator", of: pill) as? CALayer)]
+                                            ("marker", field("focusIndicator", of: pill) as? CALayer)]
           + pill.subviews.compactMap { v in (v as? PillIconButton).map { ($0.symbol, $0.layer) } }
         for (name, layer) in parts {
           guard let layer else { continue }
@@ -1593,7 +1586,7 @@ extension UISuites {
         try await self.waitTopBarPillStill(ctx, what, in: w, panel: panel, app: app, timeout: timeout, pill: mainPill) { pill in
           guard let chip = field("project", of: pill) as? NSView else { return false }
           let parts: [CALayer?] = [chip.layer, (field("words", of: chip) as? NSView)?.layer,
-                                   field("dot", of: chip) as? CALayer, field("focusIndicator", of: pill) as? CALayer]
+                                   field("focusIndicator", of: pill) as? CALayer]
             + pill.subviews.compactMap { ($0 as? PillIconButton)?.layer }
           let clean = parts.allSatisfy { layer in
             guard let layer else { return true }
@@ -1603,7 +1596,7 @@ extension UISuites {
         }
       }
 
-      // A narrow side page: as it opens the main row runs short of room for the project's words and dot, and the page's
+      // A narrow side page: as it opens the main row runs short of room for the project's words, and the page's
       // marker comes after the title; closing, they come back and it goes. Then the same with the page's errors counted.
       var roomy: CGFloat?
       for width: CGFloat in [1100, 1250, 1400, 1560] {
@@ -1702,9 +1695,8 @@ extension UISuites {
         try await ctx.waitUntil("open", timeout: 3) { panel.showing }
         try await waitRowStill("side page reopened settled, \(tag)")
       }
-      // The dot shows only for a project with one (none here has a server running): checked when it's drawn.
-      ctx.expect((covered["words"] ?? 0) >= 2 && (dotSeen ? (covered["dot"] ?? 0) >= 1 : true),
-                 "the project's words (and dot, when it has one) show part way covered as they go and come", "\(covered), dot \(dotSeen ? "drawn" : "never drawn")")
+      ctx.expect((covered["words"] ?? 0) >= 2,
+                 "the project's words show part way covered as they go and come", "\(covered)")
       ctx.expect((covered["marker"] ?? 0) >= 1, "the page's marker shows part way covered or uncovered by the title's end", "\(covered)")
 
       // Focus moving between the pages hands the Extensions button between their rows on the layout's spring. The main

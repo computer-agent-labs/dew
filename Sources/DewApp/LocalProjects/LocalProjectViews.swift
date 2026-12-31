@@ -26,7 +26,6 @@ final class LocalProjectChip: NSView {
   private let plate = CALayer()
   private let mark = NSImageView()
   private let words = Label(labelWithString: "")
-  private let dot = CALayer()
   /// A server Dew runs for it: green while it runs, red once it ended with an error, before the mark.
   private let serverDot = ChipServerDot()
   private let badge = ErrorsBadge()
@@ -58,9 +57,6 @@ final class LocalProjectChip: NSView {
     // The button's name is the label: its glyph and words aren't elements of their own.
     mark.setAccessibilityElement(false)
     words.setAccessibilityElement(false)
-    dot.cornerRadius = 3
-    dot.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(dot)
     serverDot.isHidden = true
     addSubview(serverDot)
     badge.isHidden = true
@@ -124,12 +120,12 @@ final class LocalProjectChip: NSView {
     setAccessibilityLabel(label.map { LocalProjectButtonMetrics.accessibility($0, errors: errors) })
   }
 
-  /// The label, changed on `animation` (its row's move). Its words and changed-files dot going (the row short of room
+  /// The label, changed on `animation` (its row's move). Its words going (the row short of room
   /// for them, `ProjectFold.icon`) hold still on screen where they are, whole, while the button's trailing edge covers
   /// them as it narrows and moves with its row, and are gone once the move ends; coming back, they hold still at their
   /// places from the start and its edge uncovers them. The mark goes on with the button. One change: the two on one
   /// curve, no fade (design rule M14's cut). A red errors badge after them
-  /// moves to its new place on the same curve, and the words and dot are cut at its leading edge as it passes, so it's
+  /// moves to its new place on the same curve, and the words are cut at its leading edge as it passes, so it's
   /// the edge that covers and uncovers them and is never drawn over them (`layout`, `badgeMove`). Without an animation
   /// (or under Reduce Motion), at once, kept inside the button while its width still moves. Going, the words show as a
   /// picture of them (`wordsGhost`): AppKit draws a view only inside its superview's frame, which is already the narrow
@@ -137,8 +133,8 @@ final class LocalProjectChip: NSView {
   func setLabel(_ new: LocalProjectChipLabel?, animation: Animation?) {
     let old = label
     guard new != old else { return }
-    func parts(_ label: LocalProjectChipLabel?) -> Bool { label.map { $0.text != nil || $0.dot } ?? false }
-    // Turned back mid-move counts from what shows: the parts still leaving.
+    func parts(_ label: LocalProjectChipLabel?) -> Bool { label?.text != nil }
+    // Turned back mid-move counts from what shows: the words still leaving.
     let had = parts(old) || partsLeaving
     let going = old != nil && new != nil && had && !parts(new)
     let coming = old != nil && new != nil && (!parts(old) || partsLeaving) && parts(new)
@@ -164,7 +160,7 @@ final class LocalProjectChip: NSView {
     words.wantsLayer = true
     layer?.masksToBounds = true
     if going {
-      // The words (as their picture) and dot keep their places on screen (`layout` leaves them, `cutParts`), whole,
+      // The words (as their picture) keep their place on screen (`layout` leaves them, `cutParts`), whole,
       // while the edges cover them.
       partsTurnedBack = nil
       partsLeaving = true
@@ -177,7 +173,7 @@ final class LocalProjectChip: NSView {
     } else {
       // Coming back (or turned back while going): placed whole by the next layout, the edges uncovering them from where
       // they are now; turned back, from where they're drawn.
-      partsTurnedBack = partsLeaving ? .some(wordsGhost.map { ($0.presentation() ?? $0).frame.minX }) : nil
+      partsTurnedBack = partsLeaving ? wordsGhost.map { ($0.presentation() ?? $0).frame.minX } : nil
       dropGhost()
       partsLeaving = false
       label = new
@@ -189,19 +185,19 @@ final class LocalProjectChip: NSView {
       }
     }
   }
-  /// The words and dot going (`setLabel`): `layout` leaves them where they were until the move ends.
+  /// The words going (`setLabel`): `layout` leaves them where they were until the move ends.
   private var partsLeaving = false
   /// The words' picture while they're covered, in place of the (removed) words.
   private var wordsGhost: CALayer?
   /// A `setLabel` move's curve, for the next `layout`: the errors badge moves on it rather than at once.
   private var badgeMove: Animation?
-  /// A `setLabel` move turned back while the words and dot were going, for the `layout` that cuts them (`cutParts`):
-  /// where the words' picture was drawn in the button then (nil inside: no picture).
-  private var partsTurnedBack: CGFloat??
+  /// A `setLabel` move turned back while the words were going, for the `layout` that cuts them (`cutParts`):
+  /// where the words' picture was drawn in the button then.
+  private var partsTurnedBack: CGFloat?
   /// The row's moving together on this layout (`RowPush`) and this button's way in it (its row sets it before it lays
   /// the button out): its words' cut rides its edges' sampled ways rather than the move's curve. Nil when it doesn't.
   var push: (push: RowPush, way: RowPush.Way, edge: [CGFloat]?)?
-  /// A `setLabel` move's curve, for the `layout` that sees the button's new width: with no count, the words and dot are
+  /// A `setLabel` move's curve, for the `layout` that sees the button's new width: with no count, the words are
   /// cut on it at the button's content edge.
   private var partsMove: Animation?
 
@@ -235,7 +231,7 @@ final class LocalProjectChip: NSView {
     return ghost
   }
 
-  /// The picture gone, and the words back in the button (in their place, before the dot and badge).
+  /// The picture gone, and the words back in the button (in their place, before the badge).
   private func dropGhost() {
     wordsGhost?.removeFromSuperlayer()
     wordsGhost = nil
@@ -244,7 +240,7 @@ final class LocalProjectChip: NSView {
   /// Each `setLabel` move: only the last one's end puts things back.
   private var partsToken = 0
 
-  /// A words-and-dot move over (or cut short): they're placed by the label again, and nothing is cut.
+  /// A words' move over (or cut short): they're placed by the label again, and nothing is cut.
   private func endPartsMove() {
     partsToken &+= 1
     let wasLeaving = partsLeaving
@@ -252,11 +248,8 @@ final class LocalProjectChip: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     dropGhost()
-    if wasLeaving {
-      applyLabel()
-      if !(label?.dot ?? false) { dot.isHidden = true }
-    }
-    for part in [words.layer, dot].compactMap({ $0 }) {
+    if wasLeaving { applyLabel() }
+    if let part = words.layer {
       LayerMotion.set(part, "opacity", to: 1, animation: nil)
       part.mask = nil
       // Cut short, what held them still (`cutParts`) goes too, or they'd stay put while the button moves, then snap.
@@ -308,11 +301,9 @@ final class LocalProjectChip: NSView {
     // (`label.mark` is the button's mark; `label.server`'s dot is drawn by `serverDot`.)
     mark.image = NSImage(systemSymbolName: label.mark.rawValue, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     mark.contentTintColor = iconColor
-    let iconOnly = label.text == nil && label.server == nil && !label.dot && errors == 0
+    let iconOnly = label.text == nil && label.server == nil && errors == 0
     if iconOnly {
       serverDot.isHidden = true
-      // Going (`setLabel`), the dot stays as it was until it's covered.
-      if !partsLeaving { dot.isHidden = true }
       mark.frame = plateFrame
     } else {
       var x = plateFrame.minX + LocalProjectButtonMetrics.horizontalPadding
@@ -327,22 +318,16 @@ final class LocalProjectChip: NSView {
       if label.text != nil, !partsLeaving {
         x += LocalProjectButtonMetrics.spacing
         words.textColor = wordColor
-        let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - badgeWidth - x
+        let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - badgeWidth - x
         let size = words.intrinsicContentSize
         words.frame = CGRect(x: x - TitlePill.textInset, y: plateFrame.midY - ceil(size.height) / 2,
                              width: max(0, min(room, ceil(size.width))) + 2 * TitlePill.textInset, height: ceil(size.height))
         x += min(room, ceil(size.width) - 2 * TitlePill.textInset)
       }
-      if !partsLeaving { dot.isHidden = !label.dot }
-      if label.dot, !partsLeaving {
-        dot.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 3, width: 6, height: 6)
-        dot.backgroundColor = accent.cgColor(in: appearance)
-        x += LocalProjectButtonMetrics.dotRoom
-      }
       if errors > 0 {
         let frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
         if let motion = badgeMove, !badge.frame.isEmpty, badge.frame != frame {
-          // A `setLabel` move: on its curve, cutting the words and dot at its leading edge as it goes.
+          // A `setLabel` move: on its curve, cutting the words at its leading edge as it goes.
           badgeMove = nil
           let from = (badge.layer?.presentation()?.frame ?? badge.frame).minX
           // From where it's drawn now, on this curve alone, as the cut below: turned back part way, a move added to the
@@ -390,7 +375,7 @@ final class LocalProjectChip: NSView {
                                                    CATransform3DMakeTranslation(c.x, c.y, 0))
   }
 
-  /// The words and dot on a `setLabel` move, cut at `edge` (button points, as drawn now and where it goes: the button's
+  /// The words on a `setLabel` move, cut at `edge` (button points, as drawn now and where it goes: the button's
   /// trailing edge, or the count's leading edge) as it covers or uncovers them, and before the mark's trailing edge: when
   /// the button's leading edge moves toward them (Back taking the row's room while its end stays), the mark covers them
   /// rather than being drawn over them. They hold still on screen while the
@@ -401,59 +386,56 @@ final class LocalProjectChip: NSView {
     guard let layer else { return }
     let back = partsTurnedBack
     partsTurnedBack = nil
+    // Going, their picture; coming, the words themselves, turned back from where the picture was drawn.
+    let part: CALayer, view: NSView?, drawn: CGFloat?
+    if let wordsGhost {
+      (part, view, drawn) = (wordsGhost, nil, nil)
+    } else if words.superview != nil, let wordsLayer = words.layer {
+      (part, view, drawn) = (wordsLayer, words, back)
+    } else { return }
     // The button's x in its row, as drawn now and where it goes.
     let buttonNow = (layer.presentation() ?? layer).frame.minX
     let buttonEnd = frame.minX
     // The mark's drawn trailing edge (button points): it's at its place in the button from the start of the move.
     let markEnd = mark.frame.midX + (mark.image?.size.width ?? 0) / 2
-    var parts: [(layer: CALayer, view: NSView?, drawn: CGFloat?)] = []
-    if let wordsGhost {
-      parts.append((wordsGhost, nil, nil))
-    } else if words.superview != nil, let wordsLayer = words.layer {
-      parts.append((wordsLayer, words, back ?? nil))
+    // In its row's points: where it shows now and where it ends. Going, where it's drawn; coming, at its place (the
+    // label's) from the start, or turned back, from where it's drawn to there.
+    let place = view?.frame ?? part.frame
+    let now = partsLeaving ? buttonNow + (part.presentation() ?? part).frame.minX : drawn.map { buttonNow + $0 } ?? buttonEnd + place.minX
+    let end = partsLeaving ? now : buttonEnd + place.minX
+    let held = place.offsetBy(dx: now - buttonEnd - place.minX, dy: 0)
+    if let view {
+      LayerMotion.holdStill(view, in: layer, frame: held)
+      LayerMotion.set(view, frame: place, animation: motion)
+    } else {
+      LayerMotion.holdStill(part, in: layer, x: held.minX)
     }
-    parts.append((dot, nil, back != nil ? (dot.presentation() ?? dot).frame.minX : nil))
-    for (part, view, drawn) in parts {
-      // In its row's points: where it shows now and where it ends. Going, where it's drawn; coming, at its place (the
-      // label's) from the start, or turned back, from where it's drawn to there.
-      let place = view?.frame ?? part.frame
-      let now = partsLeaving ? buttonNow + (part.presentation() ?? part).frame.minX : drawn.map { buttonNow + $0 } ?? buttonEnd + place.minX
-      let end = partsLeaving ? now : buttonEnd + place.minX
-      let held = place.offsetBy(dx: now - buttonEnd - place.minX, dy: 0)
-      if let view {
-        LayerMotion.holdStill(view, in: layer, frame: held)
-        LayerMotion.set(view, frame: place, animation: motion)
-      } else {
-        LayerMotion.holdStill(part, in: layer, x: held.minX)
-        if !partsLeaving { LayerMotion.set(part, frame: place, animation: motion) }
-      }
-      if let (push, way, after) = push {
-        // Moving together: between the mark (with the button's leading edge) and the edge (the count's, else what comes
-        // after the button, the gap before it kept: nothing draws the button's own end, and the words are covered by the
-        // time the button is at its icon's width), each on its way, row points; the part stands still at `now`.
-        let width = push.left.indices.map { way.trail[$0] - way.lead[$0] }
-        let lead = push.left.indices.map { buttonEnd + markEnd + way.lead[$0] }
-        let own = push.left.indices.map { buttonEnd + edge.to + way.lead[$0] + width[$0] }
-        let trail = edgeWay.map { edgeWay in push.left.indices.map { buttonEnd + edge.to + way.lead[$0] + edgeWay[$0] } }
-          ?? after.flatMap { after in (after.last).flatMap { last in own.last.map { end in after.map { $0 - (last - end) } } } }
-          ?? own
-        push.cut(part, frame: CGRect(x: now, y: 0, width: place.width, height: place.height), from: lead, to: trail, going: false)
-        continue
-      }
-      let cut = CALayer()
-      cut.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
-      // Everything between the mark and the edge, in the part's own points with it drawn at `x` (row points). Both ride
-      // the button: the edge on its own curve from its place in it now to its place at the end, and both with the
-      // button's motions (an earlier one still running, turned back, included).
-      func shown(_ edge: CGFloat, _ x: CGFloat) -> CGRect {
-        let left = buttonEnd + markEnd - x
-        return CGRect(x: left, y: -40, width: max(0, edge - x - left), height: place.height + 80)
-      }
-      LayerMotion.set(cut, frame: shown(buttonEnd + edge.from, now), animation: nil)
-      part.mask = cut
-      LayerMotion.set(cut, frame: shown(buttonEnd + edge.to, end), animation: motion)
-      LayerMotion.follow(cut, motionsOf: layer)
+    if let (push, way, after) = push {
+      // Moving together: between the mark (with the button's leading edge) and the edge (the count's, else what comes
+      // after the button, the gap before it kept: nothing draws the button's own end, and the words are covered by the
+      // time the button is at its icon's width), each on its way, row points; the part stands still at `now`.
+      let width = push.left.indices.map { way.trail[$0] - way.lead[$0] }
+      let lead = push.left.indices.map { buttonEnd + markEnd + way.lead[$0] }
+      let own = push.left.indices.map { buttonEnd + edge.to + way.lead[$0] + width[$0] }
+      let trail = edgeWay.map { edgeWay in push.left.indices.map { buttonEnd + edge.to + way.lead[$0] + edgeWay[$0] } }
+        ?? after.flatMap { after in (after.last).flatMap { last in own.last.map { end in after.map { $0 - (last - end) } } } }
+        ?? own
+      push.cut(part, frame: CGRect(x: now, y: 0, width: place.width, height: place.height), from: lead, to: trail, going: false)
+      return
     }
+    let cut = CALayer()
+    cut.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
+    // Everything between the mark and the edge, in the part's own points with it drawn at `x` (row points). Both ride
+    // the button: the edge on its own curve from its place in it now to its place at the end, and both with the
+    // button's motions (an earlier one still running, turned back, included).
+    func shown(_ edge: CGFloat, _ x: CGFloat) -> CGRect {
+      let left = buttonEnd + markEnd - x
+      return CGRect(x: left, y: -40, width: max(0, edge - x - left), height: place.height + 80)
+    }
+    LayerMotion.set(cut, frame: shown(buttonEnd + edge.from, now), animation: nil)
+    part.mask = cut
+    LayerMotion.set(cut, frame: shown(buttonEnd + edge.to, end), animation: motion)
+    LayerMotion.follow(cut, motionsOf: layer)
   }
 
   override func updateTrackingAreas() {
@@ -830,7 +812,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     let project = found.project
     var branchChip: NSView?
     if let branch = project.branch {
-      let chip = BranchChip(app: app, text: found.changed.map { $0 > 0 ? "\(branch) · \($0) changed" : branch } ?? branch)
+      let chip = BranchChip(app: app, text: branch)
       chip.setAccessibilityIdentifier("localProject.branch")
       branchChip = chip
     }

@@ -68,13 +68,11 @@ final class LocalProjects {
   /// The refused page's port checks made (`ErrorPageView`), counted for tests: none with the switch off.
   @ObservationIgnored var portChecks = 0
   @ObservationIgnored private var installed = false
-  /// Changed-file counts by folder, for 30 s: a page that reloads on every save doesn't run git each time.
-  @ObservationIgnored private let changedCounts = ChangedCounts()
   /// A look again within this is answered from what's kept (an SPA's loads, several pages of one server).
   static let freshFor: TimeInterval = 3
   /// A look with no answer after this is given up: the next one starts afresh.
   static let stuckAfter: TimeInterval = 15
-  /// Every look and process read, one at a time, off the shared pool (`lsof` and git block while they run).
+  /// Every look and process read, one at a time, off the shared pool (`lsof` blocks while it runs).
   nonisolated static let queue = LookQueue()
   nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "localProjects")
 
@@ -173,7 +171,7 @@ final class LocalProjects {
     let kept = memory.project(for: address)
     let manual = kept.flatMap { $0.manual ? $0 : nil }
     let mayRead = memory.readFolders
-    let (table, files, counts) = (table, files, changedCounts)
+    let (table, files) = (table, files)
     looks[key]?.cancel()
     let generation = (lookGeneration[key] ?? 0) + 1
     lookGeneration[key] = generation
@@ -182,8 +180,7 @@ final class LocalProjects {
       // newer has looked at it.
       let found = await LocalProjectLook.trying({
         await Self.queue.run {
-          LocalProjectLook.find(address, manual: manual, remembered: kept, mayRead: mayRead, table: table, files: files,
-                                changedCount: { counts.count($0, fresh: force) })
+          LocalProjectLook.find(address, manual: manual, remembered: kept, mayRead: mayRead, table: table, files: files)
         }
       }, wanted: { [weak self] in
         guard let self, !Task.isCancelled, self.lookGeneration[key] == generation, self.isOn else { return false }
@@ -505,37 +502,12 @@ final class LocalProjects {
       let servers = servers
       Task { await servers.stopAll() }
       errors.turnOff()
-      changedCounts.clear()
       for tab in library.allTabs where tab.liveState.localProjectName != nil { tab.liveState.localProjectName = nil }
     }
   }
 }
 
-/// `ProjectGit.changedCount` by folder, kept 30 s (read off the main thread).
-final class ChangedCounts: @unchecked Sendable {
-  static let keepFor: TimeInterval = 30
-  private let lock = NSLock()
-  private var kept: [String: (count: Int?, at: Date)] = [:]
-
-  func count(_ folder: URL, fresh: Bool) -> Int? {
-    lock.lock()
-    if !fresh, let hit = kept[folder.path], Date().timeIntervalSince(hit.at) < Self.keepFor { lock.unlock(); return hit.count }
-    lock.unlock()
-    let count = ProjectGit.changedCount(in: folder)
-    lock.lock()
-    kept[folder.path] = (count, Date())
-    lock.unlock()
-    return count
-  }
-
-  func clear() {
-    lock.lock()
-    kept = [:]
-    lock.unlock()
-  }
-}
-
-/// One serial queue for every look (`LocalProjects.queue`): `lsof`, `proc_pidinfo`, file reads and git block while they
+/// One serial queue for every look (`LocalProjects.queue`): `lsof`, `proc_pidinfo` and file reads block while they
 /// run, so they stay off Swift's shared pool, one at a time. Each is bounded (`ProcessRun` times out).
 final class LookQueue: Sendable {
   private let queue = DispatchQueue(label: "dew.localProjects", qos: .utility)

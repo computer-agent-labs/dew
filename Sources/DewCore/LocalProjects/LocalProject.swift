@@ -217,33 +217,12 @@ public enum GuardedFolders {
   }
 }
 
-/// Changed files in a project, from a real git (Homebrew's, or Apple's developer tools' own binary: never
-/// `/usr/bin/git`, whose stub asks to install the tools). Nil without one, or when it takes over a second.
-public enum ProjectGit {
-  static let candidates = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git",
-                           "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
-
-  public static var binary: String? { candidates.first { FileManager.default.isExecutableFile(atPath: $0) } }
-
-  /// Changed files in the work tree at `root` (`git -C root status --porcelain`), nil without a real git or past
-  /// `timeout`.
-  public static func changedCount(in root: URL, timeout: TimeInterval = 1) -> Int? {
-    guard let binary,
-          let result = ProcessRun.run(binary, ["--no-optional-locks", "-C", root.path, "status", "--porcelain"], timeout: timeout,
-                                      environment: ["GIT_OPTIONAL_LOCKS": "0", "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]),
-          result.status == 0 else { return nil }
-    return String(decoding: result.output, as: UTF8.self).split(separator: "\n").count
-  }
-}
-
 /// A short command run to its end or killed at `timeout`, its output read as it comes (a full pipe would block it).
 public enum ProcessRun {
-  public static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval,
-                         environment: [String: String]? = nil) -> (status: Int32, output: Data)? {
+  public static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval) -> (status: Int32, output: Data)? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
-    if let environment { process.environment = environment }
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice

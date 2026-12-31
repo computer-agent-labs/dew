@@ -6,9 +6,10 @@ import DewCore
 enum LocalProjectButtonMetrics {
   static var font: NSFont { DewType.font(12, weight: .medium) }
   static let horizontalPadding: CGFloat = 6
+  /// The server's dot, before the mark.
   static let dotRoom: CGFloat = 11
   static let markRoom: CGFloat = 14
-  /// Between the mark, the words and the dot.
+  /// Between the mark and the words.
   static let spacing: CGFloat = 5
   /// Longest label before it's cut: the pill's title keeps its room.
   static let maxWidth: CGFloat = 200
@@ -18,7 +19,7 @@ enum LocalProjectButtonMetrics {
   /// The button's width in the pill, from its label (the pill adds up its buttons' room before laying them out).
   static func width(_ label: LocalProjectButton) -> CGFloat {
     let text = label.text.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + spacing } ?? 0
-    return max(Metrics.topBarButtonMaxWidth, min(maxWidth, markRoom + text + horizontalPadding * 2 + (label.dot ? dotRoom : 0)))
+    return max(Metrics.topBarButtonMaxWidth, min(maxWidth, markRoom + text + horizontalPadding * 2))
   }
 
   /// The button's width with the server Dew runs for it (its dot before the mark).
@@ -56,14 +57,12 @@ struct LocalProjectChipLabel: Equatable {
   var server: ServerMark?
   var mark: LocalProjectButton.Mark { button.mark }
   var text: String? { button.text }
-  var dot: Bool { button.dot }
   var help: String { button.help }
   var accessibility: String { button.accessibility }
-  /// Its mark alone (and the server's dot), for a pill short of room (`ProjectFold.icon`): no words, no changed-files dot.
+  /// Its mark alone (and the server's dot), for a pill short of room (`ProjectFold.icon`): no words.
   var iconOnly: LocalProjectChipLabel {
     var label = self
     label.button.text = nil
-    label.button.dot = false
     return label
   }
 

@@ -195,7 +195,7 @@ final class LocalProjectTests: XCTestCase {
     let tab = UUID()
     func found(guarded: String?) -> LocalProjectState {
       .found(LocalProjectFound(project: LocalProject(folder: folder, name: "shop"), tool: "vite", command: nil,
-                               allInterfaces: false, changed: nil, guardedPlace: guarded, manual: false))
+                               allInterfaces: false, guardedPlace: guarded, manual: false))
     }
     var reads = GuardedFirstReads()
     reads.begin(folder: folder.path, tab: tab, address: "localhost:5173")
@@ -234,38 +234,32 @@ final class LocalProjectTests: XCTestCase {
                           sockets: [PortListener(pid: 7, address: "127.0.0.1:5173")])
     let files = FakeFiles(["\(site)/package.json": #"{"name": "storefront", "scripts": {"dev": "vite"}}"#,
                            "\(site)/.git/HEAD": "ref: refs/heads/main\n"])
-    var gitRuns: [URL] = []
     let address = LocalAddress(host: "localhost", port: 5173)
-    let before = LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files, changedCount: { gitRuns.append($0); return 2 })
+    let before = LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files)
     guard case .found(let found)? = before else { return XCTFail("\(String(describing: before))") }
     XCTAssertEqual(files.touched, [], "nothing in Documents read")
     XCTAssertEqual(files.listed, [], "not even listed: macOS doesn't ask on a page's load")
-    XCTAssertEqual(gitRuns, [], "git not run there")
     XCTAssertEqual(found.guardedPlace, "Documents")
     XCTAssertEqual(found.project.name, "site", "the folder's name, from the process (no read)")
     XCTAssertEqual(found.command, "npx vite", "from the process only")
     XCTAssertFalse(found.project.filesRead)
 
-    let after = LocalProjectLook.find(address, manual: nil, mayRead: [site], table: table, files: files, changedCount: { gitRuns.append($0); return 2 })
+    let after = LocalProjectLook.find(address, manual: nil, mayRead: [site], table: table, files: files)
     guard case .found(let read)? = after else { return XCTFail("\(String(describing: after))") }
     XCTAssertEqual(read.project.name, "storefront")
     XCTAssertEqual(read.command, "npm run dev")
     XCTAssertNil(read.guardedPlace)
     XCTAssertNil(read.refusedPlace)
-    XCTAssertEqual(read.changed, 2)
     XCTAssertEqual(files.listed, [site], "listed once it may be read: that's when macOS asks")
 
     // Don't Allow: the card works without the details, nothing more in the folder is read, and it says where to allow it.
     let refusing = FakeFiles(["\(site)/package.json": #"{"name": "storefront"}"#])
     refusing.refusing = [site]
-    gitRuns = []
-    let refusedLook = LocalProjectLook.find(address, manual: nil, mayRead: [site], table: table, files: refusing,
-                                            changedCount: { gitRuns.append($0); return 2 })
+    let refusedLook = LocalProjectLook.find(address, manual: nil, mayRead: [site], table: table, files: refusing)
     guard case .found(let refused)? = refusedLook else { return XCTFail("\(String(describing: refusedLook))") }
     XCTAssertEqual(refused.refusedPlace, "Documents")
     XCTAssertNil(refused.guardedPlace, "not asking again")
     XCTAssertEqual(refusing.touched, [], "nothing read after the refusal")
-    XCTAssertEqual(gitRuns, [], "git not run there")
     XCTAssertEqual(refused.project.name, "site", "the folder's name, from the process")
     XCTAssertEqual(refused.command, "npx vite", "from the process only")
   }
@@ -282,34 +276,29 @@ final class LocalProjectTests: XCTestCase {
     XCTAssertEqual(ProjectReader.read(URL(fileURLWithPath: tree), files: files, allowGuarded: true).branch, "main")
   }
 
-  /// Git runs only in a work tree Dew found; nothing listening with a project remembered is it not running; a `.test`
-  /// name that resolves elsewhere isn't credited to what listens here.
-  func testGitNothingListeningAndTestNames() {
+  /// Nothing listening with a project remembered is it not running; a `.test` name that resolves elsewhere isn't credited
+  /// to what listens here.
+  func testNothingListeningAndTestNames() {
     let site = "\(code)/plain"
     let table = FakeTable(procs: [9: Proc(name: "python3", args: ["python3", "-m", "http.server"], cwd: site)],
                           sockets: [PortListener(pid: 9, address: "*:80"), PortListener(pid: 9, address: "*:8000")])
-    var gitRuns: [String] = []
     let files = FakeFiles(["\(site)/index.html": ""])
-    _ = LocalProjectLook.find(LocalAddress(host: "localhost", port: 8000), manual: nil, mayRead: [], table: table, files: files,
-                              changedCount: { gitRuns.append($0.path); return 1 })
-    XCTAssertEqual(gitRuns, [], "no .git: no git")
-
     let remembered = RememberedProject(folder: site, name: "plain", tool: "python3 -m http.server", command: nil, seen: Date())
     XCTAssertEqual(LocalProjectLook.find(LocalAddress(host: "localhost", port: 9999), manual: nil, remembered: remembered, mayRead: [],
-                                         table: table, files: files, changedCount: { _ in nil }), .notRunning(remembered))
+                                         table: table, files: files), .notRunning(remembered))
 
     let elsewhere = LocalProjectLook.find(LocalAddress(host: "shop.test", port: 80), manual: nil, mayRead: [], table: table, files: files,
-                                          resolvesHere: { _ in false }, changedCount: { _ in nil })
+                                          resolvesHere: { _ in false })
     XCTAssertEqual(elsewhere, .nothing)
     let here = LocalProjectLook.find(LocalAddress(host: "shop.test", port: 80), manual: nil, mayRead: [], table: table, files: files,
-                                     resolvesHere: { _ in true }, changedCount: { _ in nil })
+                                     resolvesHere: { _ in true })
     guard case .found? = here else { return XCTFail("\(String(describing: here))") }
 
     // `lsof` timing out on a busy Mac isn't "nothing listening": no answer, so what's shown stays.
     var busy = table
     busy.unreadable = true
     XCTAssertNil(LocalProjectLook.find(LocalAddress(host: "localhost", port: 8000), manual: nil, remembered: remembered, mayRead: [],
-                                       table: busy, files: files, changedCount: { _ in nil }))
+                                       table: busy, files: files))
     XCTAssertEqual(ServingProcesses.serving(port: 8000, table: busy), .unknown)
   }
 
@@ -338,7 +327,7 @@ final class LocalProjectTests: XCTestCase {
         var table = FakeTable(procs: [9: Proc(name: "python3", args: ["python3", "-m", "http.server"], cwd: site)],
                               sockets: [PortListener(pid: 9, address: "127.0.0.1:8000")])
         table.unreadable = looks.next() <= unanswered
-        return LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files, changedCount: { _ in nil })
+        return LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files)
       }
       var waits: [Duration] = []
       var heard: [Int] = []
@@ -356,10 +345,10 @@ final class LocalProjectTests: XCTestCase {
     let table = FakeTable(procs: [8: Proc(name: "com.docker.backend", args: [], cwd: "/")], sockets: [PortListener(pid: 8, address: "*:3000")])
     let files = FakeFiles(["\(site)/package.json": #"{"name": "api"}"#])
     let address = LocalAddress(host: "localhost", port: 3000)
-    XCTAssertEqual(LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files, changedCount: { _ in nil }),
+    XCTAssertEqual(LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files),
                    .cantTell(.forwarded("com.docker.backend")))
     let linked = RememberedProject(folder: site, name: "api", tool: "the server", command: nil, manual: true, seen: Date())
-    let state = LocalProjectLook.find(address, manual: linked, mayRead: [], table: table, files: files, changedCount: { _ in nil })
+    let state = LocalProjectLook.find(address, manual: linked, mayRead: [], table: table, files: files)
     guard case .found(let found)? = state else { return XCTFail("\(String(describing: state))") }
     XCTAssertTrue(found.manual)
     XCTAssertEqual(found.project.name, "api")
@@ -439,26 +428,24 @@ final class LocalProjectTests: XCTestCase {
 
   func testTheProjectButtonShowsStateNotName() {
     let folder = URL(fileURLWithPath: "/Users/dev/code/storefront")
-    func found(branch: String?, changed: Int?) -> LocalProjectState {
+    func found(branch: String?) -> LocalProjectState {
       .found(LocalProjectFound(project: LocalProject(folder: folder, name: "storefront", branch: branch), tool: "vite",
-                               command: "bun run dev", allInterfaces: false, changed: changed, guardedPlace: nil, manual: false))
+                               command: "bun run dev", allInterfaces: false, guardedPlace: nil, manual: false))
     }
     let remembered = RememberedProject(folder: folder.path, name: "storefront", tool: "vite", command: nil, seen: Date())
-    struct Row { var label: String; var state: LocalProjectState; var mark: LocalProjectButton.Mark?; var text: String?; var dot: Bool }
+    struct Row { var label: String; var state: LocalProjectState; var mark: LocalProjectButton.Mark?; var text: String? }
     let rows: [Row] = [
-      Row(label: "a branch", state: found(branch: "cart-drawer", changed: 0), mark: .branch, text: "cart-drawer", dot: false),
-      Row(label: "files changed", state: found(branch: "main", changed: 3), mark: .branch, text: "main", dot: true),
-      Row(label: "a detached HEAD", state: found(branch: "detached 1a2b3c4", changed: nil), mark: .branch, text: "1a2b3c4", dot: false),
-      Row(label: "no git: the mark alone", state: found(branch: nil, changed: nil), mark: .project, text: nil, dot: false),
-      Row(label: "not running", state: .notRunning(remembered), mark: .project, text: "not running", dot: false),
-      Row(label: "a container", state: .cantTell(.forwarded("Docker")), mark: .project, text: "Docker", dot: false),
-      Row(label: "looking", state: .looking, mark: nil, text: nil, dot: false),
+      Row(label: "a branch", state: found(branch: "cart-drawer"), mark: .branch, text: "cart-drawer"),
+      Row(label: "a detached HEAD", state: found(branch: "detached 1a2b3c4"), mark: .branch, text: "1a2b3c4"),
+      Row(label: "no git: the mark alone", state: found(branch: nil), mark: .project, text: nil),
+      Row(label: "not running", state: .notRunning(remembered), mark: .project, text: "not running"),
+      Row(label: "a container", state: .cantTell(.forwarded("Docker")), mark: .project, text: "Docker"),
+      Row(label: "looking", state: .looking, mark: nil, text: nil),
     ]
     for row in rows {
       let button = LocalProjectButton.make(row.state)
       XCTAssertEqual(button?.mark, row.mark, row.label)
       XCTAssertEqual(button?.text, row.text, row.label)
-      XCTAssertEqual(button?.dot ?? false, row.dot, row.label)
       XCTAssertFalse(button?.text?.contains("storefront") ?? false, "\(row.label): the name isn't on the button")
       if row.mark != nil, case .cantTell = row.state {} else if row.mark != nil {
         XCTAssertTrue(button?.help.contains("storefront") == true, "\(row.label): the tooltip names it")

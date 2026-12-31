@@ -2274,7 +2274,7 @@ final class TitlePill: NSView {
         project.accent = s.accent
         project.accentIcon = s.accentIcon
         let arriving = !project.isShown || project.frame.isEmpty
-        // Its words and dot are covered or uncovered on the row's move, as one change (`setLabel`); arriving, it shows as
+        // Its words are covered or uncovered on the row's move, as one change (`setLabel`); arriving, it shows as
         // it is.
         project.setLabel(step.project == .icon ? s.project?.iconOnly : s.project, animation: arriving ? nil : layoutMotion)
         project.errors = s.projectErrors

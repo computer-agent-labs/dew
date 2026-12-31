@@ -53,22 +53,20 @@ public enum LocalProjectCopy {
 
 /// The title pill's project button. One rule on every local page: a mark and the
 /// project's state, never its name, which the page's title already shows on a template-titled page and the card and
-/// tooltip carry. Found: the branch (`⑂ cart-drawer`, a dot while files are changed), or the project mark alone with no
+/// tooltip carry. Found: the branch (`⑂ cart-drawer`), or the project mark alone with no
 /// git. Not running: the mark and "not running". Can't tell: who serves it ("Docker", "AirPlay").
 public struct LocalProjectButton: Equatable, Sendable {
   public enum Mark: String, Sendable { case branch = "arrow.triangle.branch", project = "chevron.left.forwardslash.chevron.right" }
   public var mark: Mark
   /// Nil: the mark alone.
   public var text: String?
-  /// Files are changed in its work tree.
-  public var dot: Bool
   /// The tooltip, with the project's name.
   public var help: String
   /// What VoiceOver says.
   public var accessibility: String
 
-  public init(mark: Mark, text: String?, dot: Bool, help: String, accessibility: String) {
-    self.mark = mark; self.text = text; self.dot = dot; self.help = help; self.accessibility = accessibility
+  public init(mark: Mark, text: String?, help: String, accessibility: String) {
+    self.mark = mark; self.text = text; self.help = help; self.accessibility = accessibility
   }
 
   /// Nil: no button (looking, or nothing Dew can see).
@@ -77,14 +75,13 @@ public struct LocalProjectButton: Equatable, Sendable {
     case .found(let found):
       let name = found.project.name
       guard let raw = found.project.branch else {
-        return LocalProjectButton(mark: .project, text: nil, dot: false, help: "\(name): this page's project", accessibility: "Project \(name)")
+        return LocalProjectButton(mark: .project, text: nil, help: "\(name): this page's project", accessibility: "Project \(name)")
       }
       let branch = raw.hasPrefix("detached ") ? String(raw.dropFirst("detached ".count)) : raw
-      let changed = (found.changed ?? 0) > 0
-      return LocalProjectButton(mark: .branch, text: branch, dot: changed, help: "\(name) on \(branch): this page's project",
-                                accessibility: "Project \(name), branch \(branch)" + (changed ? ", files changed" : ""))
+      return LocalProjectButton(mark: .branch, text: branch, help: "\(name) on \(branch): this page's project",
+                                accessibility: "Project \(name), branch \(branch)")
     case .notRunning(let remembered):
-      return LocalProjectButton(mark: .project, text: "not running", dot: false, help: "\(remembered.name) isn't running",
+      return LocalProjectButton(mark: .project, text: "not running", help: "\(remembered.name) isn't running",
                                 accessibility: "Project \(remembered.name), not running")
     case .cantTell(let reason):
       let who: String
@@ -94,7 +91,7 @@ public struct LocalProjectButton: Equatable, Sendable {
       case .several: who = "Several apps"
       case .noProjectFolder(let tool), .hiddenFolder(let tool): who = tool
       }
-      return LocalProjectButton(mark: .project, text: who, dot: false, help: "Who serves this page", accessibility: "Served by \(who)")
+      return LocalProjectButton(mark: .project, text: who, help: "Who serves this page", accessibility: "Served by \(who)")
     case .looking, .nothing:
       return nil
     }
