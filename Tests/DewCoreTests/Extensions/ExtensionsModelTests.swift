@@ -958,6 +958,36 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(Set(model.installed.filter(\.isEnabled).map(\.id)), [onePassword, ubol])
   }
 
+  /// A switch tells an extension is going before Chrome hears it (its pages are freed first), and its pages in the
+  /// workspace left wait until Chrome matches that workspace again, also when the switch back comes while the extension
+  /// is still being turned off. One off in the page's own workspace is never waited for, nor one Chrome can't turn on.
+  func testPagesWaitForAnExtensionAWorkspaceSwitchTurnedOff() async {
+    let slow = SlowExtensionsController()
+    let model = ExtensionsModel(controller: slow, persistence: InMemoryExtensionSettingsPersistence())
+    model.move(ubol, to: .workspace(home), from: home)
+    var log: [String] = []
+    model.onTurningOff = { [home, work] id in
+      log.append("off \(id == self.ubol), still on in Chrome \(slow.installed.first { $0.id == id }!.isEnabled)")
+      XCTAssertTrue(model.waitsForChrome(id, in: home), "going: its page doesn't load")
+      XCTAssertFalse(model.waitsForChrome(id, in: work), "off in Work itself: nothing to wait for")
+    }
+    model.onChromeSynced = { log.append("synced, waits \(model.waitsForChrome(self.ubol, in: self.home))") }
+    XCTAssertFalse(model.waitsForChrome(ubol, in: home), "on: its page loads")
+
+    let away = Task { await model.syncChromeEnabledState(for: work) }
+    for _ in 0..<1000 where log.isEmpty { await Task.yield() }  // in the call turning it off
+    await model.syncChromeEnabledState(for: home)
+    await away.value
+    XCTAssertEqual(log, ["off true, still on in Chrome true", "synced, waits true", "synced, waits false"])
+
+    await model.syncChromeEnabledState(for: work)
+    XCTAssertTrue(model.waitsForChrome(ubol, in: home), "until the switch back")
+    XCTAssertFalse(model.waitsForChrome(onePassword, in: home), "on everywhere: never turned off")
+    slow.refusesEnabling = true
+    await model.syncChromeEnabledState(for: home)
+    XCTAssertFalse(model.waitsForChrome(ubol, in: home), "Chrome couldn't turn it on: its page loads, and says so")
+  }
+
   /// A Chrome call that never returns holds the next sync only for the timeout, not until a relaunch.
   func testAStuckChromeSyncLetsTheNextRunAfterTheTimeout() async {
     let slow = SlowExtensionsController()
@@ -1097,10 +1127,12 @@ private final class SlowExtensionsController: ExtensionsController {
   func refresh() async {}
   /// The first `setEnabled`'s delay (a stuck Chrome call); the rest take 60 ms.
   var firstCallDelay: UInt64 = 60_000_000
+  var refusesEnabling = false
   private var calls = 0
   func setEnabled(_ id: String, enabled: Bool) async throws {
     calls += 1
     try? await Task.sleep(nanoseconds: calls == 1 ? firstCallDelay : 60_000_000)
+    if enabled, refusesEnabling { throw CancellationError() }
     try await mock.setEnabled(id, enabled: enabled)
   }
   func acceptNewPermissions(_ id: String, version: String?) async throws { try await mock.acceptNewPermissions(id, version: version) }

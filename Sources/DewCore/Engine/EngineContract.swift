@@ -1348,6 +1348,9 @@ public struct ExtensionOpener: Equatable, Sendable {
   /// moved on meanwhile).
   func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)?
 
+  /// The extension whose own page this is was unloaded (it reloaded, or was turned off or removed), and the page with it.
+  /// True: the app closed or freed the page. False: it opens about:blank.
+  func browser(_ browser: any BrowserHandle, pageLostItsExtension id: String) -> Bool
   func browserDidRequestClose(_ browser: any BrowserHandle)   // window.close() from the page
   func browserDidClose(_ browser: any BrowserHandle)
 

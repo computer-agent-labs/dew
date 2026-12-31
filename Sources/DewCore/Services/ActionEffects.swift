@@ -328,6 +328,8 @@ public final class RecordingEffects: ActionEffects {
   /// Each registered step's scope, by its place in `undoStack`.
   public private(set) var undoScopes: [UndoScope] = []
   public private(set) var unloaded: [BrowserTab] = []
+  public private(set) var sidebarsShownAfterUnload: [Workspace] = []
+  public func showSidebarAfterUnload(in workspace: Workspace) { sidebarsShownAfterUnload.append(workspace) }
   public private(set) var profileChanges: [Workspace] = []
   public private(set) var deletedProfileData: [ProfileKind] = []
   public private(set) var splitScreenOpen: Bool?

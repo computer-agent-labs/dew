@@ -56,6 +56,9 @@ NS_SWIFT_UI_ACTOR
              userGesture:(BOOL)userGesture
               isRedirect:(BOOL)isRedirect
               transition:(NSString*)transition;
+/// The extension whose own page this is was unloaded (it reloaded, or was turned off or removed), and the page with it.
+/// YES: the app closed or freed the page; NO: it opens about:blank.
+- (BOOL)browser:(DewBrowser*)browser pageLostItsExtension:(NSString*)identifier;
 - (void)browserDidRequestClose:(DewBrowser*)browser;
 - (void)browserDidClose:(DewBrowser*)browser;
 - (void)browser:(DewBrowser*)browser requestsPermission:(DewPermissionRequest*)request;

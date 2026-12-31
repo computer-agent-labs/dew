@@ -273,6 +273,8 @@ final class ExtensionsSystem {
   @ObservationIgnored var personOpenedExtension: ((String) -> Bool)?
   /// Takes the windows an extension's popup or side panel opens (`TabRuntime.keepsWindow`, `extensionPageOpened`).
   @ObservationIgnored weak var runtime: TabRuntime?
+  /// A page shown waits for its extension (`keepPagesThroughSwitches`).
+  @ObservationIgnored private var pagesWait = false
 
   /// Other browsers' extensions from folders that imports found, for `dew://unpacked-extensions` (`UnpackedExtensionsPage`).
   @ObservationIgnored let unpackedStore: UnpackedExtensionsStore
@@ -583,6 +585,30 @@ final class ExtensionsSystem {
   }
 
   // MARK: Workspace / tab changes
+
+  /// An extension's own pages through a workspace switch that turns it off: freed before it goes, in their place in the
+  /// list, and loaded again when shown (`showPages`) once it's on. One whose extension is off in the page's own workspace
+  /// isn't kept: it goes as the extension does. A favorite shows in every workspace, so it's kept while any has it on.
+  func keepPagesThroughSwitches(showPages: @escaping () -> Void) {
+    model.onTurningOff = { [weak self] id in
+      self?.runtime?.freeExtensionPages(of: id) { [weak self] page in
+        guard let self else { return false }
+        return page.isFavorite ? model.isActiveSomewhere(id) : model.isActive(id, in: page.workspace?.id)
+      }
+    }
+    runtime?.waitsForExtension = { [weak self] page, url in
+      guard let self, let runtime, let id = ExtensionFrames.extensionID(of: url.absoluteString),
+            TabRuntime.followsWorkspace(runtime.expectedProfile(for: page)),
+            model.waitsForChrome(id, in: page.isFavorite ? currentWorkspaceID : page.workspace?.id) else { return false }
+      pagesWait = true
+      return true
+    }
+    model.onChromeSynced = { [weak self] in
+      guard let self, pagesWait else { return }
+      pagesWait = false
+      showPages()
+    }
+  }
 
   /// Workspace switch: docked popups go back to the manager, Chrome enable state follows the workspace scope.
   func workspaceDidChange() {
@@ -1394,6 +1420,13 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
 
   func browserDidRequestClose(_ browser: any BrowserHandle) {
     if isShown(browser) { system?.closePopup(returnToManager: true, refocusPage: true) }
+  }
+
+  /// Its extension reloaded, or was turned off or removed: the popup closes, as in Chrome.
+  func browser(_ browser: any BrowserHandle, pageLostItsExtension id: String) -> Bool {
+    guard isShown(browser) else { return false }
+    browserDidRequestClose(browser)
+    return true
   }
 
   func browserDidClose(_ browser: any BrowserHandle) { keptForWindows = nil }

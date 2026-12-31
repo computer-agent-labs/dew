@@ -803,25 +803,267 @@ extension UISuites {
       ctx.expect(onSite.tab.liveState.loadState.error == nil, "tabs.update 'chrome://newtab': no card")
 
       // An extension reloading with one of its own pages open (runtime.reload; a password manager does after a permission
-      // grant): Chrome sends that page's tab to the New Tab page, which opens Dew's blank page too.
-      let reloading = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-reload-\(UUID().uuidString)")
-      try FileManager.default.createDirectory(at: reloading, withIntermediateDirectories: true)
-      try #"{"manifest_version": 3, "name": "Dew E2E Reload", "version": "1.0"}"#
-        .write(to: reloading.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
-      try "<!doctype html><title>Reload</title>".write(to: reloading.appendingPathComponent("page.html"), atomically: true, encoding: .utf8)
-      let reloadingID = try await ctx.engine.extensions.loadUnpacked(at: reloading)
-      ctx.onCleanup {
-        _ = try? await ctx.engine.extensions.uninstall(reloadingID)
-        try? FileManager.default.removeItem(at: reloading)
-      }
-      let own = try ctx.unwrap(URL(string: "chrome-extension://\(reloadingID)/page.html"), "the extension's own page")
-      app.runtime.navigate(onSite.tab, to: own)
-      try await ctx.waitUntil("the extension's own page", timeout: 10) { onSite.browser.state.url == own && !onSite.browser.state.isLoading }
+      // grant): Chrome sends that page's tab, the only one of its window, to the New Tab page as it unloads. Dew closes it.
+      let ownPages = try await Self.ownPagesExtension(ctx)
+      app.runtime.navigate(onSite.tab, to: ownPages.page)
+      try await ctx.waitUntil("the extension's own page", timeout: 10) { onSite.browser.state.url == ownPages.page && !onSite.browser.state.isLoading }
       _ = try? await ctx.js(onSite.browser, "(setTimeout(() => chrome.runtime.reload(), 0), true)")
-      try await ctx.waitUntil("runtime.reload: its page's tab is about:blank, not a refused page", timeout: 15) {
-        onSite.browser.state.url?.absoluteString == "about:blank" && onSite.browser.state.lastError == nil && !onSite.browser.state.isLoading
+      let closed = await ctx.poll(timeout: 10) { app.library.tab(withID: onSite.tab.id) == nil }
+      ctx.expect(closed, "runtime.reload: its page closed", "title \(onSite.tab.title) document \(onSite.browser.state.url?.absoluteString ?? "nil")")
+    }
+
+    // Each way an extension with its own page open goes. An ordinary page closes and the next one shows; a pinned page
+    // and a favorite are freed in place and load again when opened; a switch to a workspace where the extension is off
+    // leaves the page, which loads again on the way back.
+    s.test("dew pages: an extension's own pages close as it goes, and stay freed when pinned, a favorite or left by a workspace switch",
+           timeout: 240, requires: [.shellDriver, .fixtures, .realEngine, .commandDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(E2ECommandDriver.system?.extensions, "extensions system")
+      let saved = system.model.settings
+      ctx.onCleanup {
+        system.model.replaceSettings(saved)
+        await system.model.syncChromeEnabledState(for: system.currentWorkspaceID)
       }
-      ctx.expect(onSite.tab.liveState.loadState.error == nil, "runtime.reload: no card")
+
+      let look = app.colorScheme
+      ctx.onCleanup { app.colorScheme = look }
+      app.colorScheme = .light
+
+      // The extension's page `row`, on screen.
+      @MainActor func open(_ row: String, _ own: URL) async throws -> BrowserTab {
+        let tab = try ctx.unwrap(UUID(uuidString: row).flatMap(app.library.tab(withID:)), "tab")
+        try await ctx.clickRow(d, w, row)
+        let b = try await ctx.readyBrowser(d, w, row)
+        app.runtime.navigate(tab, to: own)
+        try await ctx.waitUntil("the extension's own page", timeout: 15) { b.state.url == own && !b.state.isLoading && tab.title == "Own page" }
+        return tab
+      }
+      @MainActor func state(_ tab: BrowserTab) -> String {
+        "listed \(app.library.tab(withID: tab.id) != nil) loaded \(tab.liveState.hasBrowser) title '\(tab.title)' " +
+          "document \(app.runtime.browser(for: tab)?.state.documentURL?.scheme ?? "none")"
+      }
+      @MainActor func freed(_ tab: BrowserTab, _ own: URL) -> Bool {
+        app.library.tab(withID: tab.id) != nil && !tab.liveState.hasBrowser && tab.title == "Own page" && tab.url == own
+      }
+      @MainActor func loaded(_ what: String, _ tab: BrowserTab, _ own: URL) async {
+        let shown = await ctx.poll(timeout: 15) {
+          guard let b = app.runtime.browser(for: tab) else { return false }
+          return b.state.documentURL == own && !b.state.isLoading && b.state.lastError == nil && b.view.window === w
+        }
+        let text = shown ? (try? await ctx.js(app.runtime.browser(for: tab)!, "document.body.innerText"))?.string : nil
+        ctx.expect(text?.contains("Extension page") == true, what, state(tab))
+      }
+      @MainActor func reload(_ tab: BrowserTab, reopening: Bool = false) async throws {
+        let b = try ctx.unwrap(app.runtime.browser(for: tab), "its browser")
+        _ = try? await ctx.js(b, reopening ? "(chrome.storage.local.set({reopen: true}).then(() => chrome.runtime.reload()), true)"
+                                           : "(setTimeout(() => chrome.runtime.reload(), 0), true)")
+      }
+
+      for way in ["reloads", "reloads and opens its page again", "is turned off", "is removed"] {
+        let ext = try await Self.ownPagesExtension(ctx)
+        let tree = try await ctx.workspace(d, "Own", tree: [("before", []), ("page", []), ("after", [])])
+        let tab = try await open(tree["page"], ext.page)
+        switch way {
+        case "is turned off": try await ctx.engine.extensions.setEnabled(ext.id, enabled: false)
+        case "is removed": try await system.model.uninstall(ext.id)
+        default: try await reload(tab, reopening: way != "reloads")
+        }
+        _ = await ctx.poll(timeout: 8) { app.library.tab(withID: tab.id) == nil }
+        await ctx.sleep(1.5)
+        if way == "reloads" { ctx.capture(w, "extension-page-ordinary") }
+        ctx.expect(app.library.tab(withID: tab.id) == nil, "ordinary, its extension \(way): closed", state(tab))
+        let copies = app.library.workspaces.flatMap(\.tabs).filter { $0.url?.host() == ext.id }
+        if way == "reloads and opens its page again" {
+          ctx.expect(copies.count == 1 && copies.first?.title == "Own page", "one copy of it", copies.map(state).joined(separator: ", "))
+          for copy in copies { app.actions.removeTab(copy, canUndo: false) }
+        } else {
+          ctx.expect(copies.isEmpty && ctx.isDisplayed(d, w, tree["after"]), "\(way): the next page shows", copies.map(state).joined(separator: ", "))
+        }
+      }
+
+      // Freed on screen, a pinned page or a favorite leaves the pane empty: a hidden sidebar comes in then.
+      let layout = app.layout
+      let sidebar = (shown: layout.showLeftPanel, floating: layout.leftPanelFloatingEnabled)
+      @MainActor func sidebarBack() { app.setLeftPanel(showing: sidebar.shown, floating: sidebar.floating) }
+      ctx.onCleanup { sidebarBack() }
+      @MainActor func hideSidebar() async throws {
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+      }
+
+      let ext = try await Self.ownPagesExtension(ctx)
+      let tree = try await ctx.workspace(d, "Own pinned", tree: [("page", []), ("other", [])])
+      let pinned = try await open(tree["page"], ext.page)
+      app.actions.togglePin(pinned, notify: false)
+      try await hideSidebar()
+      try await reload(pinned)
+      _ = await ctx.poll(timeout: 8) { freed(pinned, ext.page) }
+      await ctx.sleep(1.5)
+      ctx.capture(w, "extension-page-pinned")
+      ctx.expect(freed(pinned, ext.page) && pinned.pinned, "pinned: freed, with its name and address", state(pinned))
+      ctx.expect(app.showsNoPage && layout.showLeftPanel, "pinned: the pane is empty, and the hidden sidebar came in")
+      sidebarBack()
+      try await ctx.clickRow(d, w, tree["page"])
+      await loaded("pinned: a click loads it", pinned, ext.page)
+      app.actions.togglePin(pinned, notify: false)
+
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free favorite place")
+      let favorites = try await ctx.workspace(d, "Own favorite", tree: [("page", []), ("other", [])])
+      let favorite = try await open(favorites["page"], ext.page)
+      ctx.expect(app.actions.makeFavorite(favorite), "a favorite")
+      ctx.onCleanup { if favorite.isFavorite { app.actions.unfavorite(favorite) } }
+      await ctx.sleep(1)
+      try await hideSidebar()
+      try await reload(favorite)
+      _ = await ctx.poll(timeout: 8) { freed(favorite, ext.page) }
+      await ctx.sleep(1.5)
+      ctx.capture(w, "extension-page-favorite")
+      ctx.expect(favorite.isFavorite && freed(favorite, ext.page), "favorite: freed, with its name and address", state(favorite))
+      ctx.expect(app.showsNoPage && layout.showLeftPanel, "favorite: the pane is empty, and the hidden sidebar came in")
+      sidebarBack()
+      @MainActor func clickFavorite() async throws {
+        let place = try ctx.unwrap(app.library.favorites(for: app.currentWorkspace).firstIndex(of: favorite), "its place")
+        let tile = try ctx.unwrap(E2EViewFrames.frame("applets.tile.\(place)", in: w), "its tile")
+        await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      }
+      try await clickFavorite()
+      await loaded("favorite: a click loads it", favorite, ext.page)
+
+      let away = try await ctx.workspace(d, "Own away", tree: [("o", [])])
+      let home = try await ctx.workspace(d, "Own home", tree: [("page", []), ("other", [])])
+      let page = try await open(home["page"], ext.page)
+      let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "home")
+      system.model.move(ext.id, to: .workspace(homeID), from: homeID)
+      await system.model.syncChromeEnabledState(for: homeID)
+      @MainActor func isOn() -> Bool { ctx.engine.extensions.installed.first { $0.id == ext.id }?.isEnabled == true }
+      ctx.expect(page.liveState.hasBrowser && isOn(), "on in its workspace alone: the page stays", state(page))
+      await d.e2eSelectWorkspace(id: away.ws)
+      try await ctx.waitUntil("off in the other workspace", timeout: 10) { !isOn() }
+      ctx.expect(await ctx.poll(timeout: 5) { freed(page, ext.page) }, "left by a switch: freed, with its name and address", state(page))
+      ctx.expect(favorite.isFavorite && freed(favorite, ext.page), "a favorite, on in another workspace: freed too", state(favorite))
+      await d.e2eSelectWorkspace(id: home.ws)
+      await loaded("back in its workspace: loaded again", page, ext.page)
+      await ctx.sleep(1)
+      ctx.capture(w, "extension-page-switch")
+      // Quick switches: back while the extension is still being turned off, or before that began.
+      for wait in [0, 0.01, 0.03, 0.1] {
+        await d.e2eSelectWorkspace(id: away.ws)
+        if wait > 0 { await ctx.sleep(wait) }
+        await d.e2eSelectWorkspace(id: home.ws)
+        await ctx.sleep(1.5)
+        ctx.expect(app.library.tab(withID: page.id) != nil && isOn(), "there and back after \(wait) s: the page is still listed", state(page))
+        await loaded("there and back after \(wait) s: loaded", page, ext.page)
+      }
+      try await clickFavorite()
+      await loaded("the favorite, back where its extension is on: a click loads it", favorite, ext.page)
+    }
+
+    // The rest of what an extension shows, as it goes: its popup and its side panel close, as in Chrome. A page of its own
+    // closes too when it was freed in place, and when another extension has the New Tab page (Chromium sends the page
+    // to that extension's instead).
+    s.test("dew pages: an extension's own popup and side panel close as it reloads, and so does a page freed in place or with another extension's New Tab page",
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine, .commandDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(E2ECommandDriver.system?.extensions, "extensions system")
+      let (saved, look) = (system.model.settings, app.colorScheme)
+      ctx.onCleanup {
+        system.closePopup()
+        system.sidePanels.closeShown()
+        app.colorScheme = look
+        system.model.replaceSettings(saved)
+        await system.model.syncChromeEnabledState(for: system.currentWorkspaceID)
+      }
+      app.colorScheme = .light
+      let tree = try await ctx.workspace(d, "Own views", tree: [("page", []), ("other", [])])
+      let workspace = try ctx.unwrap(UUID(uuidString: tree.ws), "workspace")
+      try await ctx.clickRow(d, w, tree["other"])
+      _ = try await ctx.readyBrowser(d, w, tree["other"])
+      @MainActor func everywhere(_ id: String) async {
+        system.model.move(id, to: .global, from: workspace)
+        await system.model.syncChromeEnabledState(for: workspace)
+        system.model.dismissNewExtension()
+      }
+
+      for what in ["popup", "side panel"] {
+        let panel = what == "side panel"
+        let ext = try await Self.ownPagesExtension(ctx, adding: panel
+          ? ["action": [:], "side_panel": ["default_path": "page.html"], "permissions": ["storage", "sidePanel"]]
+          : ["action": ["default_popup": "page.html"]])
+        await everywhere(ext.id)
+        if panel {
+          guard system.controller.supportsSidePanels else { try ctx.envBlocked("an engine without side panels") }
+          let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap(app.library.tab(withID:)), "tab")
+          try await ctx.clickRow(d, w, tree["page"])
+          let b = try await ctx.readyBrowser(d, w, tree["page"])
+          app.runtime.navigate(tab, to: ext.page)
+          try await ctx.waitForJS(b, "!!(window.chrome && chrome.sidePanel)")
+          _ = try await ctx.js(b, "chrome.sidePanel.setPanelBehavior({openPanelOnActionClick: true}).then(() => true)")
+          app.runtime.navigate(tab, to: try ctx.fixture("/tab", ["n": "own-views"]))
+          try await ctx.waitUntil("a website again", timeout: 10) { b.state.url?.scheme == "http" && !b.state.isLoading }
+        }
+        @MainActor func shown() -> (any BrowserHandle)? {
+          panel ? system.sidePanels.shownSession(ext.id)?.handle : system.popup?.handle
+        }
+        system.togglePopup(ext.id)
+        try await ctx.waitUntil("its \(what)", timeout: 15) { shown()?.state.isLoading == false && shown()?.state.documentURL == ext.page }
+        let view = try ctx.unwrap(shown(), "its \(what)")
+        try await ctx.waitForJS(view, "document.body.innerText.includes('Extension page')")
+        await ctx.sleep(0.5)
+        ctx.capture(w, "extension-\(what.replacingOccurrences(of: " ", with: "-"))-open")
+        _ = try? await ctx.js(view, "(setTimeout(() => chrome.runtime.reload(), 0), true)")
+        let closed = await ctx.poll(timeout: 8) { shown() == nil }
+        await ctx.sleep(1.5)
+        ctx.capture(w, "extension-\(what.replacingOccurrences(of: " ", with: "-"))-reloaded")
+        ctx.expect(closed && shown() == nil, "its \(what), as it reloads: closed",
+                   "document \(shown()?.state.documentURL?.absoluteString ?? "none")")
+        system.closePopup()
+        system.sidePanels.closeShown()
+      }
+
+      // An extension's own page, in `row` (the row above may have just closed).
+      @MainActor func open(_ row: String, _ own: URL) async throws -> BrowserTab {
+        let tab = try ctx.unwrap(UUID(uuidString: row).flatMap(app.library.tab(withID:)), "tab")
+        try await ctx.clickSettledRow(d, w, row)
+        let b = try await ctx.readyBrowser(d, w, row)
+        app.runtime.navigate(tab, to: own)
+        try await ctx.waitUntil("the extension's own page", timeout: 15) { b.state.url == own && !b.state.isLoading && tab.title == "Own page" }
+        return tab
+      }
+      @MainActor func closes(_ tab: BrowserTab, _ what: String) async {
+        let closed = await ctx.poll(timeout: 8) { app.library.tab(withID: tab.id) == nil }
+        ctx.expect(closed, "\(what): closed", "title \(tab.title ?? "-") freed \(tab.liveState.isDiscarded) document " +
+          "\(app.runtime.browser(for: tab)?.state.documentURL?.absoluteString ?? "none")")
+      }
+      let freed = try await Self.ownPagesExtension(ctx)
+      let rows = try await ctx.workspace(d, "Own freed", tree: [("page", []), ("own", []), ("taken", []), ("refused", []), ("other", [])])
+      let page = try await open(rows["page"], freed.page)
+      try await ctx.clickRow(d, w, rows["other"])
+      _ = try await ctx.readyBrowser(d, w, rows["other"])
+      let discarded = await ctx.poll(timeout: 8, interval: 0.3) { app.runtime.discard(page) }
+      try ctx.require(discarded, "freed in place")
+      try await ctx.engine.extensions.setEnabled(freed.id, enabled: false)
+      await closes(page, "freed in place, its extension turned off")
+
+      let newTabs = try await Self.ownPagesExtension(ctx, adding: ["name": "Dew E2E New Tab", "chrome_url_overrides": ["newtab": "page.html"]])
+      let ext = try await Self.ownPagesExtension(ctx)
+      // Its page went on to one of an extension that's off, which can't load: Reload there isn't this extension going.
+      let refused = try await open(rows["refused"], ext.page)
+      let stays = try ctx.unwrap(app.runtime.browser(for: refused), "its browser")
+      app.runtime.navigate(refused, to: freed.page)
+      try await ctx.waitUntil("the page can't load", timeout: 10) { stays.state.lastError != nil && !stays.state.isLoading }
+      app.runtime.reload(refused)
+      let gone = await ctx.poll(timeout: 3) { app.library.tab(withID: refused.id) == nil || stays.state.url != freed.page }
+      ctx.expect(!gone, "Reload on another extension's page that can't load: it stays", "address \(stays.state.url?.absoluteString ?? "none")")
+
+      for (row, own, what) in [("own", newTabs.page, "its own New Tab page"), ("taken", ext.page, "another extension's New Tab page")] {
+        let tab = try await open(rows[row], own)
+        _ = try? await ctx.js(try ctx.unwrap(app.runtime.browser(for: tab), "its browser"), "(setTimeout(() => chrome.runtime.reload(), 0), true)")
+        await closes(tab, "with \(what)")
+        // On again, with the New Tab page back, for the next one.
+        try await ctx.waitUntil("on again", timeout: 10) { ctx.engine.extensions.installed.first { $0.id == newTabs.id }?.isEnabled == true }
+      }
     }
 
     // Chromium patch 0089: an extension can't pull a Dew page out of its window, or put a tab in with it. Without the
@@ -1116,5 +1358,29 @@ extension UISuites {
       app.runtime.navigate(tab, to: after)
       try await ctx.waitUntil("Dew still loads pages", timeout: 8) { b.state.url == after && b.state.lastError == nil && !b.state.isLoading }
     }
+  }
+
+  /// An unpacked extension with a page of its own, uninstalled at the end. It opens the page again as it starts when the
+  /// page asked for that (`reopen` in its storage). `adding`: manifest keys on top.
+  @MainActor
+  static func ownPagesExtension(_ ctx: E2EContext, adding: [String: Any] = [:]) async throws -> (id: String, page: URL) {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-own-page-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let reopen = "chrome.storage.local.get('reopen').then(async ({reopen}) => { if (!reopen) return; " +
+      "await chrome.storage.local.remove('reopen'); chrome.tabs.create({url: chrome.runtime.getURL('page.html')}) })"
+    let manifest: [String: Any] = ["manifest_version": 3, "name": "Dew E2E Own Page", "version": "1.0", "permissions": ["storage"],
+                                   "background": ["service_worker": "sw.js"]]
+    try JSONSerialization.data(withJSONObject: manifest.merging(adding) { $1 }).write(to: folder.appendingPathComponent("manifest.json"))
+    for (name, text) in [
+      "sw.js": reopen,
+      "page.html": "<!doctype html><title>Own page</title><h1>Extension page</h1>",
+    ] { try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+    let id = try await ctx.engine.extensions.loadUnpacked(at: folder)
+    ctx.onCleanup {
+      _ = try? await ctx.engine.extensions.uninstall(id)
+      try? FileManager.default.removeItem(at: folder)
+    }
+    await ctx.engine.extensions.refresh()
+    return (id, try ctx.unwrap(URL(string: "chrome-extension://\(id)/page.html"), "the extension's own page"))
   }
 }

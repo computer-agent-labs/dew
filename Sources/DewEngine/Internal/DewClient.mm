@@ -655,6 +655,31 @@ bool IsWebScheme(NSString* scheme) {
   return [web containsObject:scheme.lowercaseString];
 }
 
+/// The extension whose own page `url` is, or nil.
+NSString* ExtensionOfPage(NSURL* url) {
+  return [url.scheme.lowercaseString isEqualToString:@"chrome-extension"] && url.host.length ? url.host.lowercaseString : nil;
+}
+
+/// The extension of `b`'s page, when this load is Chromium's for the page's extension unloading (it reloads itself, is
+/// turned off or is removed): the only tab of its window, the page is sent to the New Tab page, or to the page of
+/// another extension that took it over. It comes as a reload, which otherwise keeps the page's address (an extension's
+/// own tabs.update has another transition). The page is known by its document: freed in place, its frame has no address.
+/// A reload of an address the tab is already on, which failed to load over the extension's page, isn't one.
+NSString* ExtensionUnloading(DewBrowser* b, NSURL* url, cef_transition_type_t transition) {
+  if ((transition & TT_SOURCE_MASK) != TT_RELOAD || (transition & TT_FORWARD_BACK_FLAG) != 0) {
+    return nil;
+  }
+  NSString* extension = ExtensionOfPage(b.documentURL);
+  if (!extension) {
+    return nil;
+  }
+  if (IsEngineNewTabPage(url)) {
+    return IsEngineNewTabPage(b.url) ? nil : extension;
+  }
+  NSString* other = ExtensionOfPage(url);
+  return other && ![other isEqualToString:extension] && ![other isEqualToString:ExtensionOfPage(b.url)] ? extension : nil;
+}
+
 }  // namespace
 
 bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
@@ -683,12 +708,25 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     return false;
   }
   const bool post = request->GetMethod().ToString() == "POST";
+  // The page's extension unloaded: the app closes the page or frees it. One it doesn't take opens about:blank.
+  if (NSString* extension = main && !is_redirect ? ExtensionUnloading(b, url, request->GetTransitionType()) : nil) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (b.isClosed) {
+        return;
+      }
+      const bool taken = [b.delegate browser:b pageLostItsExtension:extension];
+      Log("tab %ld: its extension unloaded: %s", (long)b.handleIdentifier, taken ? "the app took the page away" : "opens about:blank");
+      if (!taken) {
+        [b loadURL:[NSURL URLWithString:@"about:blank"]];
+      }
+    });
+    return true;
+  }
   // A Chromium page or DevTools' front end reached some other way than Dew's own load (an extension's tabs.update, a
   // tab Chrome made): what opens a stand-in opens that instead, and a New Tab page opens about:blank
   // (`DewBlockedPages.h`): in a tab Chrome made, and in any tab sent there by something other than Dew's own load, a
   // back or forward, a redirect, or a load of the New Tab page the tab is already on (a reload; a freed page shown
-  // again): an extension's tabs.update, or Chrome's, for an extension's own page as the extension reloads (that one
-  // comes as a reload, from the extension's page). Dew's own load is one of those last: `loadURL:` gives the tab its
+  // again): an extension's tabs.update. Dew's own load is one of those last: `loadURL:` gives the tab its
   // address before the load starts, so typed, it fails as a refused page. Dew's own DevTools never comes here (its
   // client resolves no page), and nothing but Dew reaches chrome-untrusted://.
   NSString* lowerScheme = url.scheme.lowercaseString;

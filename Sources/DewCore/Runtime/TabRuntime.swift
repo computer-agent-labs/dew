@@ -233,6 +233,9 @@ public final class TabRuntime {
   /// and `load(url)` run, so visible panes can attach `browser.view` into their window before `CreateBrowserView`
   /// builds the ghost window at `(0, 0)`.
   public var onBrowserBeforeLoad: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
+  /// Whether `tab`, about to load `url`, an extension's own page, waits: a workspace switch turned the extension off and
+  /// it isn't on again yet. The app shows its pages again once it is.
+  public var waitsForExtension: (@MainActor (_ tab: BrowserTab, _ url: URL) -> Bool)?
   /// A browser was registered for a tab (made, adopted, or a spare taken). Set only while developer mode's Slow motion
   /// is (`DeveloperSlowMotion`): nil otherwise.
   public var onBrowserAttached: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
@@ -920,6 +923,8 @@ public final class TabRuntime {
     // An Agents thread's page whose sign-ins are gone loads nothing, in no other profile either: its pane stays
     // empty until they're replaced. A page whose browser is recreated for it (`recreateBrowser`) is only unloaded.
     if tab.workspace?.browsingBlocked(forPage: tab.id) == true { return nil }
+    // Its extension is off for another workspace: it loads once that's on again (`freeExtensionPages`).
+    if waitsForExtension?(tab, url) == true { return nil }
     // WebKit routing (off: Chromium, nothing asked): a page on the DRM list opens in a WebKit page.
     let pageEngine = webKitRouting.isOn ? webKitRouting.initialEngine(for: tab, url: url) : .chromium
     let profile = expectedProfile(for: tab)
@@ -5169,6 +5174,47 @@ public final class TabRuntime {
     removeReturningToOpener(tab, opener: tab.liveState.opener)
   }
 
+  // MARK: An extension's own pages
+
+  /// A page's extension reloaded, or was turned off or removed: the page closes, as in Chrome, the way one closing itself
+  /// does (`requestClose`). A pinned page or a favorite is freed and stays in its list. Neither loads again by itself, so
+  /// an extension that opens its page again leaves one loaded. A workspace switch turning the extension off never gets
+  /// here: it freed the pages first (`freeExtensionPages`). False for a browser that's no page or pop-up of Dew's.
+  fileprivate func pageLostItsExtension(_ browser: any BrowserHandle) -> Bool {
+    if popups[registeredID(of: browser)] != nil {
+      requestClose(browser)
+      return true
+    }
+    guard let tab = tab(for: browser) else { return false }
+    // A favorite isn't `pinned` unless it was a pinned page before.
+    if tab.pinned || tab.isFavorite {
+      actions.unloadByHand([tab], byPerson: false)
+      return true
+    }
+    removeReturningToOpener(tab, opener: tab.liveState.opener)
+    return tab.liveState.pendingDeletion
+  }
+
+  /// A workspace switch is about to turn extension `id` off: its loaded pages that `keeps` says stay are unloaded where
+  /// they are, before Chrome unloads the extension. They load again when shown, once it's on (`waitsForExtension`).
+  /// Pages of a profile of its own aren't part of it: extensions there don't follow the workspace.
+  public func freeExtensionPages(of id: String, where keeps: (BrowserTab) -> Bool) {
+    let pages = browsers.compactMap { tabID, browser -> BrowserTab? in
+      guard Self.followsWorkspace(browser.profile), let shown = browser.state.documentURL ?? browser.state.url,
+            ExtensionFrames.extensionID(of: shown.absoluteString) == id, let tab = findTab(tabID), keeps(tab) else { return nil }
+      return tab
+    }
+    for page in pages { unload(page) }
+  }
+
+  /// Whether the extensions of `profile` are the shared profile's, which a workspace switch turns on and off.
+  public static func followsWorkspace(_ profile: ProfileKind) -> Bool {
+    switch profile {
+    case .shared, .incognito(id: _, parent: nil): true
+    default: false
+    }
+  }
+
   fileprivate func didClose(_ browser: any BrowserHandle) {
     if spareBrowser?.handle === browser {
       spareBrowser = nil
@@ -6461,6 +6507,7 @@ public final class TabRuntime {
     func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)? {
       runtime?.webKitRouting.workBeforeRequest(of: request, in: browser)
     }
+    func browser(_ browser: any BrowserHandle, pageLostItsExtension id: String) -> Bool { runtime?.pageLostItsExtension(browser) ?? false }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }
     func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,

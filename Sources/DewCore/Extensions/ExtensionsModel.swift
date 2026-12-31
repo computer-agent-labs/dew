@@ -1176,6 +1176,23 @@ public final class ExtensionsModel {
   /// page's evaluate has no timeout) before it runs anyway.
   @ObservationIgnored var chromeSyncTimeout: Duration = .seconds(10)
 
+  /// Told before Chrome turns an extension off to match a workspace: its pages that stay are freed first.
+  @ObservationIgnored public var onTurningOff: (@MainActor (String) -> Void)?
+  /// Told once Chrome matches a workspace: pages that waited for an extension (`waitsForChrome`) can load.
+  @ObservationIgnored public var onChromeSynced: (@MainActor () -> Void)?
+  /// Turned off by a sync, and not on again since: `installed` says so only as the sync ends.
+  @ObservationIgnored private var turnedOff: Set<String> = []
+  /// The workspace the last sync made Chrome match; none while one changes something.
+  @ObservationIgnored private var syncedWorkspace: UUID??
+
+  /// Whether `id`, on in `workspace`, is off in Chrome only because Chrome still matches another workspace. Not once
+  /// `workspace`'s own sync ended: one that couldn't turn it on leaves its pages to load and say so.
+  public func waitsForChrome(_ id: String, in workspace: UUID?) -> Bool {
+    guard mapsWorkspaceScopeToChrome, syncedWorkspace != .some(workspace), isActive(id, in: workspace),
+          let info = installed.first(where: { $0.id == id }), !info.needsPermissionApproval else { return false }
+    return turnedOff.contains(id) || !info.isEnabled
+  }
+
   /// Enables/disables extensions in Chrome to match the current workspace (call on workspace switch and after edits).
   /// One at a time: each switch and edit starts its own, and two running at once (two quick workspace switches) each
   /// worked from the list as it was before the other's changes, so the older one could finish last and leave Chrome
@@ -1191,7 +1208,9 @@ public final class ExtensionsModel {
       try? await Task.sleep(for: timeout)
       guard !Task.isCancelled, let self, chromeSyncHolder == sync else { return }
       Self.log.error("extensions: a Chrome enable sync is still running after \(timeout, privacy: .public); the next runs")
+      let last = chromeSyncWaiters.isEmpty
       releaseChromeSync(sync)
+      if last { chromeMatches(workspace) }  // nothing else would let its pages load
     }
     defer { releaseChromeSync(sync) }
     let wanted = chromeEnabledIDs(for: workspace)
@@ -1201,16 +1220,23 @@ public final class ExtensionsModel {
       guard info.isEnabled != shouldEnable, !(info.needsPermissionApproval && !info.isEnabled) else { return nil }
       return (info.id, shouldEnable)
     }
+    if !changes.isEmpty { syncedWorkspace = nil }
     var changedAny = false
     for (index, change) in changes.enumerated() {
       // Passed over by the watchdog: the rest of this plan is an old workspace's, and the next sync has the list now.
       // (The call in flight when it fired can still land late; stopping it would need canceling Chrome's calls.)
       guard chromeSyncHolder == sync else { return }
       let isLast = index == changes.count - 1
+      if !change.enabled {
+        turnedOff.insert(change.id)
+        onTurningOff?(change.id)
+      }
       do {
         try await controller.setEnabled(change.id, enabled: change.enabled, refresh: isLast)
         changedAny = true
+        if change.enabled { turnedOff.remove(change.id) }
       } catch {
+        if !change.enabled { turnedOff.remove(change.id) }
         // If the last call failed after earlier deferred calls succeeded, still refresh once so Chrome's state lands.
         if isLast, changedAny, chromeSyncHolder == sync {
           await controller.refresh()
@@ -1220,7 +1246,13 @@ public final class ExtensionsModel {
     if chromeSyncHolder == sync {
       let updated = Self.withDisplayNames(controller.installed)
       if updated != installed { installed = updated }
+      chromeMatches(workspace)
     }
+  }
+
+  private func chromeMatches(_ workspace: UUID?) {
+    syncedWorkspace = .some(workspace)
+    onChromeSynced?()
   }
 
   /// Ends `sync`'s turn (once: finishing after its watchdog let the next one run does nothing).

@@ -15,9 +15,11 @@ extension BrowserActions {
   /// `undoable`: one Undo step puts the pages that left a pane back in it, loaded again (`putBack`); none when no pane
   /// changed (pages freed from the list only stay unloaded). Not Task Manager's, which asked on its card. `stackUndo`
   /// joins the step before (a selection's pages marked as done, with its pinned ones freed). True when it registered one.
+  /// `byPerson`: off, the page was taken away (its extension unloaded): no Undo, and a favorite keeps the address and name
+  /// it had.
   @discardableResult
   public func unloadByHand(_ pages: [BrowserTab], sideGoes: (BrowserTab) -> Bool = { _ in true }, undoable: Bool = true,
-                           stackUndo: Bool = false) -> Bool {
+                           stackUndo: Bool = false, byPerson: Bool = true) -> Bool {
     let keyboard = keyboardPage()
     var unloads: [BrowserTab] = []
     var spots: [FreedSpot] = []
@@ -32,14 +34,14 @@ extension BrowserActions {
     }
     for page in unloads {
       fx.unload(page)
-      sendFavoriteHome(page)
+      if byPerson { sendFavoriteHome(page) }
     }
     var sidebarWorkspaces: [Workspace] = []
     for spot in spots where !sidebarWorkspaces.contains(where: { $0 === spot.workspace }) {
       sidebarWorkspaces.append(spot.workspace)
     }
     for workspace in sidebarWorkspaces { fx.showSidebarAfterUnload(in: workspace) }
-    guard undoable, !spots.isEmpty else { return false }
+    guard undoable, byPerson, !spots.isEmpty else { return false }
     // The page that had the keyboard goes back last, so it has it again.
     let ordered = spots.filter { $0.page !== keyboard } + spots.filter { $0.page === keyboard }
     let one = unloads.count == 1

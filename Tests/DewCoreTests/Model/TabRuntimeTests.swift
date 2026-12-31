@@ -1489,6 +1489,75 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(ws.tabs.contains(tab), "window.close() from a page marks its tab done")
   }
 
+  /// An extension's own page as the extension unloads: an ordinary one closes with an Undo, a pinned one and a favorite
+  /// are freed and keep their place, name and address. None is left blank. A pop-up closes too.
+  func testAPageWhoseExtensionUnloadedClosesOrIsFreedWhenPinned() async throws {
+    let own = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/page.html#/start"
+    let next = openTab("https://next.test")
+    let page = openTab(own)
+    mock(page).simulateExtensionUnload()
+    XCTAssertFalse(ws.tabs.contains(page), "closed, as in Chrome")
+    XCTAssertTrue(ws.primaryTab === next, "the next page shows")
+    effects.undoStack.last?.undo()
+    XCTAssertTrue(ws.tabs.contains(page), "Undo brings it back")
+    XCTAssertEqual(page.url?.absoluteString, own)
+
+    let steps = effects.undoStack.count
+    let pinned = pinnedTab(own)
+    pinned.title = "Own page"
+    mock(pinned).simulateExtensionUnload()
+    XCTAssertNil(ws.primaryTab, "nothing takes its place")
+    XCTAssertEqual(effects.sidebarsShownAfterUnload.count, 1, "a hidden sidebar comes in, as when freed by hand")
+    XCTAssertTrue(ws.tabs.contains(pinned) && pinned.pinned)
+    XCTAssertTrue(effects.unloaded.contains { $0 === pinned }, "freed")
+    XCTAssertEqual(pinned.title, "Own page")
+    XCTAssertEqual(pinned.url?.absoluteString, own)
+
+    // Open, and away from its home address: it isn't sent back there.
+    let favorite = openTab("chrome-extension://abcdefghijklmnopabcdefghijklmnop/home.html")
+    XCTAssertTrue(actions.makeFavorite(favorite))
+    XCTAssertFalse(favorite.pinned)
+    favorite.url = URL(string: own)
+    favorite.title = "Own page"
+    mock(favorite).simulateExtensionUnload()
+    XCTAssertTrue(favorite.isFavorite)
+    XCTAssertTrue(effects.unloaded.contains { $0 === favorite }, "freed")
+    XCTAssertNil(library.activeFavorite, "it leaves the pane")
+    XCTAssertEqual(favorite.title, "Own page")
+    XCTAssertEqual(favorite.url?.absoluteString, own)
+    XCTAssertEqual(effects.undoStack.count, steps, "nobody freed them: no Undo")
+    XCTAssertEqual(effects.sidebarsShownAfterUnload.count, 2, "a hidden sidebar comes in for the favorite too")
+
+    mock(next).simulateWindowOpen(url: URL(string: own)!, disposition: .newPopup, features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let popup = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
+    popup.simulateExtensionUnload()
+    XCTAssertTrue(popup.isClosed)
+  }
+
+  /// A workspace switch turning an extension off frees its pages that stay before Chrome unloads it: only that
+  /// extension's, and not those of a profile whose extensions don't follow the workspace. A page waiting for its
+  /// extension loads once it's on.
+  func testAWorkspaceSwitchFreesAnExtensionsPagesAndTheyWaitForIt() {
+    let id = "abcdefghijklmnopabcdefghijklmnop"
+    let own = "chrome-extension://\(id)/page.html"
+    let kept = openTab(own), leaving = openTab(own), site = openTab("https://a.test")
+    let other = openTab("chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/page.html")
+    runtime.freeExtensionPages(of: id) { $0 !== leaving }
+    XCTAssertNil(runtime.browser(for: kept))
+    XCTAssertTrue(ws.tabs.contains(kept))
+    XCTAssertEqual(kept.url?.absoluteString, own)
+    for tab in [leaving, site, other] { XCTAssertNotNil(runtime.browser(for: tab), "\(tab.url?.absoluteString ?? "")") }
+
+    var isOff = true
+    runtime.waitsForExtension = { _, url in isOff && ExtensionFrames.extensionID(of: url.absoluteString) == id }
+    XCTAssertNil(runtime.ensureBrowser(for: kept), "its extension is off: nothing loads")
+    isOff = false
+    XCTAssertNotNil(runtime.ensureBrowser(for: kept))
+    XCTAssertTrue(TabRuntime.followsWorkspace(.shared) && TabRuntime.followsWorkspace(.incognito(id: "p")))
+    XCTAssertFalse(TabRuntime.followsWorkspace(.isolated(id: "x")) || TabRuntime.followsWorkspace(.incognito(id: "p", parent: "x")))
+  }
+
   /// A pop-up popped out from a page shown in a mini-window (its card's button or command) is the page's subpage and
   /// leaves the main window alone, as any pop-out does: Main and Side keep their pages, the split screen isn't opened and
   /// the focus stays, also as the mini-windows' pages take the keyboard. A Main page and a Side page. (It became the main

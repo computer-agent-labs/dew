@@ -761,6 +761,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
 
+  func browser(_ browser: DewBrowser, pageLostItsExtension identifier: String) -> Bool {
+    delegate?.browser(self, pageLostItsExtension: identifier) ?? false
+  }
+
   func browserDidRequestClose(_ browser: DewBrowser) { delegate?.browserDidRequestClose(self) }
 
   func browserDidClose(_ browser: DewBrowser) {

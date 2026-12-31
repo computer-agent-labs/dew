@@ -368,6 +368,13 @@ final class SidePanelPageDelegate: BrowserHandleDelegate {
     panels.refresh()
   }
 
+  /// Its extension reloaded, or was turned off or removed: the panel closes, as in Chrome.
+  func browser(_ browser: any BrowserHandle, pageLostItsExtension id: String) -> Bool {
+    guard panels != nil, session != nil else { return false }
+    browserDidRequestClose(browser)
+    return true
+  }
+
   func browserDidClose(_ browser: any BrowserHandle) {
     guard let panels, let session, session.handle === browser else { return }
     panels.close(session)

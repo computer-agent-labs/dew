@@ -1025,6 +1025,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+
+  /// Its extension unloaded: as the engine does, about:blank unless the app takes the page away.
+  public func simulateExtensionUnload() {
+    guard let id = (state.documentURL ?? state.url)?.host(), delegate?.browser(self, pageLostItsExtension: id) != true else { return }
+    load(URL(string: "about:blank")!)
+  }
   /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
   /// `stillLoading`: the error comes while the failed load still loads, as Chromium's does (it commits its error page,
   /// then stops loading). `httpsFirst`: the engine turned an http address away (the insecure-site warning).

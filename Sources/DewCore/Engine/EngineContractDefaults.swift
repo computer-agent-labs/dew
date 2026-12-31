@@ -14,6 +14,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
   func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings { PageSiteSettings() }
   func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)? { nil }
+  func browser(_ browser: any BrowserHandle, pageLostItsExtension id: String) -> Bool { false }
   func browserDidRequestClose(_ browser: any BrowserHandle) {}
   func browserDidClose(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.dismissUnseen() }
