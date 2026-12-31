@@ -615,7 +615,7 @@ final class SitePreferencesView: NSView {
   private enum Item {
     case section(NSTextField)
     case row(NSTextField, NSView, CGFloat)
-    /// A page tweak: its emoji in 16 pt, its name (13 pt, one line) over "Stopped working" (11 pt, secondary) 1 pt apart,
+    /// A page tweak: its emoji in 16 pt, its name (13 pt, one line) over "Can't find it" (11 pt, secondary) 1 pt apart,
     /// its switch at the end; 8 pt apart.
     case tweak(emoji: NSTextField, name: NSTextField, note: NSTextField?, toggle: NSSwitch, id: UUID)
     /// A line of words across the row ("Tweaks are off in incognito").
@@ -675,7 +675,7 @@ final class SitePreferencesView: NSView {
       _ = self.editor.revision
       _ = self.editor.preference
       if let library = self.tweakLibrary, let host = self.editor.host {
-        let tweaks = library.pageTweaks(forHost: host)
+        let tweaks = library.siteTweaks(forHost: host)
         _ = library.tweaksAllOff
         for tweak in tweaks { _ = library.tweakShowsOn(tweak) }
       }
@@ -694,7 +694,7 @@ final class SitePreferencesView: NSView {
   private func changed() {
     canReset = editor.canReset
     needsLayout = true
-    let ids = tweakLibrary.flatMap { library in editor.host.map { library.pageTweaks(forHost: $0).map(\.id) } } ?? []
+    let ids = tweakLibrary.flatMap { library in editor.host.map { library.siteTweaks(forHost: $0).map(\.id) } } ?? []
     let grants = showsThirdPartyCookies ? editor.storageAccessGrants.map(\.site) : []
     guard (ids != shownTweaks && !editor.isPrivate) || grants != shownGrants else { refresh(); return }
     defer { heightChanged?() }
@@ -770,7 +770,7 @@ final class SitePreferencesView: NSView {
       shownTweaks = []
       return
     }
-    let tweaks = library.pageTweaks(forHost: host)
+    let tweaks = library.siteTweaks(forHost: host)
     shownTweaks = tweaks.map(\.id)
     let site = TweakCheck.site(host) ?? host
     section(tweaks.isEmpty ? "Tweaks" : "\(tweaks.count) \("tweak".pluralize(count: tweaks.count)) on \(site)")
@@ -1155,7 +1155,7 @@ final class SitePreferencesView: NSView {
     let agents: [String?] = [nil] + SiteUserAgent.titles.map { $0 as String? }
     if let library = tweakLibrary {
       for item in items {
-        guard case let .tweak(_, _, _, toggle, id) = item, let tweak = library.pageTweaks(forHost: editor.host ?? "").first(where: { $0.id == id }) else { continue }
+        guard case let .tweak(_, _, _, toggle, id) = item, let tweak = library.siteTweaks(forHost: editor.host ?? "").first(where: { $0.id == id }) else { continue }
         toggle.state = library.tweakShowsOn(tweak) ? .on : .off
         toggle.isEnabled = !library.tweaksAllOff
       }

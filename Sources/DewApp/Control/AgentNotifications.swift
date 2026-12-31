@@ -73,11 +73,17 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unc
     let thread = (userInfo[Self.dewAgentChatKey] as? String).flatMap(UUID.init(uuidString:))
     let tab = (userInfo["tab"] as? String).flatMap(UUID.init(uuidString:))
     let heldAsk = userInfo[Self.heldAskKey] as? String
+    let pageNeed = (userInfo[PageNeedNotification.key] as? String).flatMap(UUID.init(uuidString:))
     let target = AgentNotificationTarget(heldAsk: heldAsk, outsideThread: outside, dewAgentChat: thread, tab: tab)
     // macOS only needs to know the response was taken; Dew acts on it on the main actor.
     completionHandler()
     Task { @MainActor in
       lastOwnResponseForTesting = identifier
+      // A page a rule tweak told of.
+      if let pageNeed {
+        (NSApp.delegate as? AppDelegate)?.appState?.services.needsYou.goToPage(id: pageNeed)
+        return
+      }
       AppExtras.notifications?.open(target)
     }
   }

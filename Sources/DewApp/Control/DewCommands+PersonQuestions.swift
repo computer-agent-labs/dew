@@ -48,6 +48,7 @@ extension DewCommands {
       // A hidden page's question: neutral words, never its page's title (a private window's page is the person's).
       let message = card.kind == .waitingPage
         ? "that's on a card for a site's question waiting on a page not shown: only the person answers it, on its page in Dew"
+        : card.kind == .pageRule ? "that's on a card telling the person about a page: it's theirs"
         : "that's on a card where an agent needs the person (\(card.title)): only they answer it, in Dew"
       throw Failure(message, code: DewPermissionPrompts.personOnlyCode)
     }

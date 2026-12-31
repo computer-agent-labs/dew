@@ -1315,6 +1315,15 @@ extension AppState: CommandContext {
       if after == nil { tab.overriddenTitleAddress = nil } else { tab.overriddenTitleFromVisit = fromVisit }
     }
   }
+  func pressOnPage(_ target: PageTweakTarget, name: String, tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    services.pageTweaks.press(target, on: tab) { [weak self] outcome in
+      guard outcome != .pressed else { return }
+      self?.showToast(ToastRequest(id: "tweak.press", title: "Couldn't press “\(target.name ?? name)”",
+                                   subtitle: outcome == .several ? "Found more than one on this page" : "Not found on this page",
+                                   icon: "exclamationmark.triangle.fill", sentiment: .negative))
+    }
+  }
   func startHidePick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: true, in: self)

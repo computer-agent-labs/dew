@@ -347,6 +347,7 @@ public final class PreviewCommandContext: CommandContext {
   public private(set) var pagesActedOn: [UUID] = []
   public func exportShelves() { record("exportShelves") }
   public func runAICommand(_ prompt: String, tabID: UUID?) { record("runAICommand(\(prompt))") }
+  public func pressOnPage(_ target: PageTweakTarget, name: String, tabID: UUID) { record("press(\(target.name ?? target.selector ?? ""))") }
   /// Whether the app takes a question from Lazy Search (tests: false is a refusal, signed out or the like).
   public var acceptsDewAgentQuestions = true
   public func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool, notTyped: Bool) -> Bool {

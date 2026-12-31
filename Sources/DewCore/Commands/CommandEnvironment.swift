@@ -203,13 +203,13 @@ public final class CommandEnvironment {
 
   public func definition(_ id: CommandID) -> CommandDefinition? {
     registry[id] ?? WorkspaceCommands.definition(for: id, in: context.tweakLibrary)
-      ?? UserCommands.definition(for: id, in: context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+      ?? UserCommands.definition(for: id, in: context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn, host: context.activeSiteHost)
   }
 
   /// The person's own commands (`UserCommands`), after Dew's: the workspace in front's, and no AI one while Ask Dew is
   /// off.
   public func userCommands() -> [CommandDefinition] {
-    UserCommands.definitions(context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+    UserCommands.definitions(context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn, host: context.activeSiteHost)
   }
 
   private var askDewOn: Bool { backend?.ai.isOn(.chat) ?? true }
@@ -221,7 +221,8 @@ public final class CommandEnvironment {
   /// Runs on every key (`KeyEventPipeline`), so the ids are kept (`userCommandIDs`) for as long as everything they are
   /// worked out from stays the same: the library (`tweakLibrary`, and its `tweaksRevision`, bumped by every change to
   /// the tweaks, whether added, edited, removed, restored or synced in, all through `tweaks`' didSet, and by their
-  /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front and Ask Dew.
+  /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front, Ask Dew, and, only when one of them presses
+  /// something on a page, the site in front.
   /// Those are read fresh on each call, so the result is the one a fresh build gives.
   /// `DEW_KEY_PATH_FULL=1`: builds them every time, as before.
   ///
@@ -236,11 +237,14 @@ public final class CommandEnvironment {
     guard cachesUserCommandIDs else { return userCommands().map(\.id) }
     let library = context.tweakLibrary
     let key = UserCommandIDsKey(revision: library?.tweaksRevision ?? 0, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
-    if let kept = keptUserCommandIDs, kept.key == key, kept.library === library, (kept.library == nil) == kept.hadNoLibrary {
+    if let kept = keptUserCommandIDs, kept.key == key, kept.library === library, (kept.library == nil) == kept.hadNoLibrary,
+       !kept.siteMatters || kept.host == context.activeSiteHost {
       return kept.ids
     }
-    let ids = UserCommands.definitions(library, workspaceID: key.workspaceID, askDewOn: key.askDewOn).map(\.id)
-    keptUserCommandIDs = KeptUserCommandIDs(library: library, hadNoLibrary: library == nil, key: key, ids: ids)
+    let siteMatters = library?.activeTweaks.contains { $0.recipe.pressesPage } == true
+    let host = siteMatters ? context.activeSiteHost : nil
+    let ids = UserCommands.definitions(library, workspaceID: key.workspaceID, askDewOn: key.askDewOn, host: host).map(\.id)
+    keptUserCommandIDs = KeptUserCommandIDs(library: library, hadNoLibrary: library == nil, key: key, siteMatters: siteMatters, host: host, ids: ids)
     return ids
   }
 
@@ -259,6 +263,8 @@ public final class CommandEnvironment {
     weak var library: BrowserLibrary?
     var hadNoLibrary: Bool
     var key: UserCommandIDsKey
+    var siteMatters: Bool
+    var host: String?
     var ids: [CommandID]
   }
 

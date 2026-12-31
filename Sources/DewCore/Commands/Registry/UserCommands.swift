@@ -17,15 +17,17 @@ public enum UserCommands {
   }
 
   /// The active command tweaks as commands, in the library's order: those for the workspace in front (one with no
-  /// workspace is for all; a site doesn't limit a command), and no AI command while Ask Dew is off (Settings › AI), as
-  /// Dew's own AI commands' rows go.
-  public static func definitions(_ library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool = true) -> [CommandDefinition] {
-    (library?.activeTweaks ?? []).filter { shows($0, workspaceID: workspaceID, askDewOn: askDewOn) }.map(definition)
+  /// workspace is for all), one that presses something on a page only while `host` (the page in front's) is its site's (a
+  /// site doesn't limit any other), and no AI command while Ask Dew is off (Settings › AI), as Dew's own AI commands' rows
+  /// go.
+  public static func definitions(_ library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool = true, host: String? = nil) -> [CommandDefinition] {
+    (library?.activeTweaks ?? []).filter { shows($0, workspaceID: workspaceID, askDewOn: askDewOn, host: host) }.map(definition)
   }
 
-  public static func definition(for id: CommandID, in library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool = true) -> CommandDefinition? {
+  public static func definition(for id: CommandID, in library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool = true,
+                                host: String? = nil) -> CommandDefinition? {
     guard let tweakID = tweakID(of: id), let tweak = library?.tweak(withID: tweakID), library?.isTweakActive(tweak) == true,
-          shows(tweak, workspaceID: workspaceID, askDewOn: askDewOn) else { return nil }
+          shows(tweak, workspaceID: workspaceID, askDewOn: askDewOn, host: host) else { return nil }
     return definition(tweak)
   }
 
@@ -38,7 +40,7 @@ public enum UserCommands {
 
   /// Why a command tweak isn't a command here now, in a few words after "Shown" ("while it's on", "only in Work"), or nil
   /// when it is (or isn't a command tweak).
-  public static func whyHidden(_ id: CommandID, in library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool) -> String? {
+  public static func whyHidden(_ id: CommandID, in library: BrowserLibrary?, workspaceID: UUID?, askDewOn: Bool, host: String? = nil) -> String? {
     guard let tweakID = tweakID(of: id), let library else { return nil }
     guard let tweak = library.tweak(withID: tweakID) else { return "once its command is back" }
     if let only = tweak.recipe.scope.workspaceID, only != workspaceID {
@@ -47,12 +49,14 @@ public enum UserCommands {
     }
     if !tweak.isOn || library.tweaksAllOff { return "while it's on" }
     if tweak.recipe.isAICommand, !askDewOn { return "while Ask Dew is on" }
-    return definition(for: id, in: library, workspaceID: workspaceID, askDewOn: askDewOn) == nil ? "when it can run here" : nil
+    if tweak.recipe.pressesPage, let site = tweak.recipe.scope.site, !PageTweakPlan.covers(site, host: host) { return "on \(site)" }
+    return definition(for: id, in: library, workspaceID: workspaceID, askDewOn: askDewOn, host: host) == nil ? "when it can run here" : nil
   }
 
-  static func shows(_ tweak: Tweak, workspaceID: UUID?, askDewOn: Bool) -> Bool {
+  static func shows(_ tweak: Tweak, workspaceID: UUID?, askDewOn: Bool, host: String?) -> Bool {
     guard tweak.recipe.knownKind == .command else { return false }
     if let only = tweak.recipe.scope.workspaceID, only != workspaceID { return false }
+    if tweak.recipe.pressesPage, !PageTweakPlan.covers(tweak.recipe.scope.site, host: host) { return false }
     return askDewOn || !tweak.recipe.isAICommand
   }
 
@@ -69,6 +73,7 @@ public enum UserCommands {
     if recipe.isAICommand { return "Ask Dew" }
     let opens = steps.filter { if case .open = $0 { true } else { false } }.count
     if opens == steps.count { return "Opens \(opens) \("page".pluralize(count: opens))" }
+    if steps.count == 1, case .press = steps[0], let site = recipe.scope.site { return "On \(site)" }
     return "\(steps.count) \("step".pluralize(count: steps.count))"
   }
 
@@ -92,6 +97,9 @@ public enum UserCommands {
         // Checked again here: only what `runnable` lists, whatever the recipe says.
         guard CommandTweakStep.runnable.contains(id), !DewAgentPolicy.isPersonOnly(id) else { continue }
         inv.env.run(id, keyboardShortcut: inv.keyboardShortcut)
+      case .press(let target):
+        guard let tabID = context.activeTabID, PageTweakPlan.covers(recipe.scope.site, host: context.activeSiteHost) else { return }
+        context.pressOnPage(target, name: recipe.name, tabID: tabID)
       case .ask(let prompt):
         context.runAICommand(prompt, tabID: inv.tabID(.activeTab))
       }
@@ -116,7 +124,7 @@ public enum UserCommands {
   /// remappable, so a shortcut set for one (Settings › Shortcuts) is matched, and one that isn't a command here lets go
   /// of its key, which goes to the page or to whatever has it otherwise. Kept current as tweaks, switches and workspaces
   /// change (`BrowserLibrary.tweaksDidChange`, called at once), and at each key press (`KeyEventPipeline`), which covers
-  /// the workspace in front, the window and Settings › AI.
+  /// the workspace in front, the page in front, the window and Settings › AI.
   public static func follow(_ library: BrowserLibrary, env: CommandEnvironment) {
     env.followUserCommands()
     library.tweaksDidChange.append { [weak env] in env?.followUserCommands() }

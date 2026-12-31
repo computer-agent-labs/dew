@@ -24,6 +24,46 @@ public enum PageTweakScript {
   /// in a row, this tweak's part of them too, so the page isn't watched any more).
   public static let report = "self.__dewTweaks ? self.__dewTweaks.report() : {}"
 
+  /// Finds the one control a command tweak's `press` step names and, when `click`, clicks it: `{found: n}`. The exact name
+  /// first, then a name that starts with it ("Next episode" finds "Next episode: The Storm"), then the selector. One that's
+  /// on screen wins over one that isn't, which still counts: a player hides its buttons while the pointer rests. Copies of
+  /// one link are one. More than one thing left: `found` says how many and nothing is clicked. `host`: the page it's for;
+  /// one that has gone to another by the time this runs has nothing.
+  public static func press(_ target: PageTweakTarget, click: Bool, host: String? = nil) -> String {
+    let json = (try? JSONSerialization.data(withJSONObject: target.plan, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    return """
+    (() => {
+      if (\(host.map { "location.hostname !== \(quoted($0))" } ?? "false")) return {found: 0};
+      \(PageTweakNaming.source)
+      const target = \(json), want = tweakFlat(target.name);
+      const works = el => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+      const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+      const pick = list => {
+        const able = list.filter(works), seen = able.filter(shown), from = seen.length ? seen : able, links = new Set();
+        return from.filter(el => !from.some(other => other !== el && other.contains(el)))
+          .filter(el => { const to = el.localName === 'a' && el.href; if (!to) return true; if (links.has(to)) return false; links.add(to); return true; });
+      };
+      const named = target.role && want
+        ? [...document.querySelectorAll(tweakCandidates(target.role))].filter(el => tweakRoleOf(el) === target.role).map(el => [el, tweakNameOf(el, target.role)]) : [];
+      let hits = pick(named.filter(([, name]) => name === want).map(([el]) => el));
+      if (!hits.length && want) hits = pick(named.filter(([, name]) => name.startsWith(want) && !/[\\p{L}\\p{N}]/u.test(name[want.length] || '')).map(([el]) => el));
+      if (!hits.length && target.selector) hits = pick([...document.querySelectorAll(target.selector)]);
+      if (\(click) && hits.length === 1) hits[0].click();
+      return {found: hits.length};
+    })()
+    """
+  }
+
+  private static func quoted(_ text: String) -> String {
+    (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+  }
+
+  /// The keys a page says it uses (`accesskey`, `aria-keyshortcuts`), as written there: at most 100.
+  public static let declaredKeys = """
+    [...document.querySelectorAll('[accesskey],[aria-keyshortcuts]')].slice(0, 100)
+      .flatMap(el => [el.getAttribute('accesskey'), el.getAttribute('aria-keyshortcuts')]).filter(Boolean).map(String)
+    """
+
   static let source = #"""
   self.__dewTweaks || (self.__dewTweaks = (() => {
     \#(PageTweakNaming.source)

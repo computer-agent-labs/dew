@@ -27,7 +27,7 @@ public enum TweaksSettingsText {
     guard !problems.isEmpty, !problems.contains(where: { if case .unknownKind = $0 { true } else { false } }) else { return nil }
     let stepProblem = problems.contains { problem in
       switch problem {
-      case .badStep, .pageStep, .commandStep, .noSteps, .tooManySteps: true
+      case .badStep, .pageStep, .commandStep, .ruleStep, .noSteps, .tooManySteps: true
       default: false
       }
     }
@@ -40,7 +40,7 @@ public enum TweaksSettingsText {
     guard tweak.isOn else { return nil }
     if library.tweaksPausedHere.contains(tweak.id) { return "Paused on this Mac" }
     switch library.tweakTrouble[tweak.id] {
-    case .stoppedMatching: return "Stopped working"
+    case .stoppedMatching: return "Can't find it"
     case .tooSlow: return "Too slow on a page"
     case nil: return nil
     }

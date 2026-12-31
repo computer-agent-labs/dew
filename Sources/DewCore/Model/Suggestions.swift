@@ -225,6 +225,9 @@ public final class Suggestions {
     save()
   }
 
+  /// Whether a suggestion of `kind`, whose id is its kind, can still be made: suggestions on, not taken or turned down.
+  public func mayOffer(_ kind: String) -> Bool { isOn() && !memory.done.contains(kind) && !memory.neverKinds.contains(kind) }
+
   /// The one suggestion for a place now, if any: suggestions on, no agent acting, not dismissed or taken, its kind not
   /// turned off, and (the day's one) either nothing shown today or this one. Dew's own show in the command bar; a site's
   /// in its site menu, and once as a toast (`toast(for:)`).

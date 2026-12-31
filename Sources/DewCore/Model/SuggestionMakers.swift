@@ -130,3 +130,38 @@ public final class ZoomSuggestions: SuggestionMaker {
     }
   }
 }
+
+/// "Mark merged pull requests as done?" (a rule tweak): back on a pull request's page Dew saw open, then merged.
+/// Nothing about the pull request is logged. Turned down, it isn't asked again for another one.
+@MainActor
+public final class GitHubRuleSuggestions: SuggestionMaker {
+  public static let kind = "github-pr-close-rule"
+  /// The rule it offers.
+  public static let recipe = TweakRecipe.githubPullRequestClose(scope: TweakInferredScope(target: .site, whereToApply: TweakWhere(site: "github.com")))!
+  public let kinds = [kind]
+  private weak var library: BrowserLibrary?
+  let currentPage: () -> BrowserTab?
+  let saw: (RuleTrigger, BrowserTab) -> Bool
+  let perform: @MainActor @Sendable () -> Void
+
+  public init(library: BrowserLibrary, currentPage: @escaping () -> BrowserTab?, saw: @escaping (RuleTrigger, BrowserTab) -> Bool,
+              perform: @escaping @MainActor @Sendable () -> Void) {
+    self.library = library
+    self.currentPage = currentPage
+    self.saw = saw
+    self.perform = perform
+  }
+
+  public func suggestions(from log: SuggestionLog, at date: Date) -> [Suggestion] {
+    guard let library, !library.tweaksAllOff, let tab = currentPage(), let offered = Self.recipe.trigger, saw(offered, tab) else { return [] }
+    // Any rule about what this page now says, whatever its shape, on or off: they've had this one.
+    let covered = library.tweaks.contains { tweak in
+      guard let trigger = tweak.recipe.trigger, tweak.recipe.scope.site == "github.com" else { return false }
+      return trigger.has == offered.has && trigger.thing(tab.url) != nil
+    }
+    guard !covered else { return [] }
+    return [Suggestion(id: Self.kind, kind: Self.kind, title: "Mark merged pull requests as done?",
+                       detail: "Dew waits 5 seconds after you leave one on github.com, in every workspace", actionTitle: "Keep tweak",
+                       icon: "checkmark.circle", place: .site("github.com"), perform: perform)]
+  }
+}

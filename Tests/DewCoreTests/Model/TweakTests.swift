@@ -60,7 +60,7 @@ final class TweakTests: XCTestCase {
     for e in ["🩳", "☀️", "1️⃣", "👩‍💻", "🇫🇷", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "👍🏽", "✨"] { XCTAssertTrue(ok(e), e) }
     for e in ["\u{202E}", "\u{FEFF}", "é", "中", "1", "©", "A", "🩳🩳", "\u{FE0F}", "\u{20E3}", "\u{200D}"] { XCTAssertFalse(ok(e), e.debugDescription) }
     // A zero-width space is trimmed away like a space: the default takes its place.
-    XCTAssertEqual(TweakCheck.check(TweakRecipe(name: "A", emoji: "\u{200B}", kind: .command, steps: recipe("A").steps)).recipe.emoji, "✨")
+    XCTAssertEqual(TweakCheck.check(TweakRecipe(name: "A", emoji: "\u{200B}", kind: .command, steps: recipe("A").steps)).recipe.emoji, "🎚️")
   }
 
   func testWhatASiteMayBe() {
@@ -75,6 +75,116 @@ final class TweakTests: XCTestCase {
                 "dew://settings", "ftp://example.com", "file:///etc", "exa mple.com", String(repeating: "a", count: 64) + ".com"] {
       XCTAssertNil(TweakCheck.site(bad), bad)
     }
+  }
+
+  func testRuleStepsHaveATypedVocabulary() throws {
+    func json(_ text: String) throws -> [LiveValue] { try JSONDecoder().decode([LiveValue].self, from: Data(text.utf8)) }
+    func problems(_ text: String, site: String? = "shop.example") throws -> [TweakCheck.Problem] {
+      TweakCheck.check(TweakRecipe(name: "Close it", kind: .rule, scope: TweakWhere(site: site), steps: try json(text))).problems
+    }
+    let close = #"{"close-after-leaving": {"seconds": 5}}"#
+    for when in [##"{"has": {"selector": "#state", "text": "Delivered"}}"##, ##"{"has": {"selector": ".order .state", "text": ["Delivered", "Picked up"]}}"##,
+                 #"{"had": {"role": "status", "name": "Order", "text": "Open"}, "has": {"role": "status", "name": "Order", "text": "Delivered"}, "pages": "/*/orders/#"}"#,
+                 #"{"has": {"selector": "[data-state=done]"}, "url": "https://www.shop.example/orders/7"}"#] {
+      XCTAssertEqual(try problems("[{\"when\": \(when)}, \(close)]"), [], when)
+      let step = try XCTUnwrap(RuleTweakStep(try json("[{\"when\": \(when)}]")[0]), when)
+      XCTAssertEqual(RuleTweakStep(step.value), step, "kept and read back: \(when)")
+    }
+    // Nothing to look for, the same thing twice, an address that isn't one, and anything this Dew doesn't know: refused
+    // whole, never run as something wider.
+    let done = ##"{"selector": "#state", "text": "Done"}"##
+    for when in ["{}", "{\"had\": \(done)}", "{\"had\": \(done), \"has\": \(done)}", ##"{"has": {"selector": "#state", "text": []}}"##,
+                 #"{"has": {"role": "status", "text": "x"}}"#, "{\"has\": \(done), \"pages\": \"orders\"}", "{\"has\": \(done), \"pages\": \"/a b\"}",
+                 "{\"has\": \(done), \"unless\": \"Late\"}", ##"{"has": {"selector": "#state", "text": "Done", "within": "main"}}"##,
+                 "{\"has\": \(done), \"pages\": \"/orders/#\", \"url\": \"https://shop.example/help\"}"] {
+      XCTAssertNil(RuleTweakStep(try json("[{\"when\": \(when)}]")[0]), when)
+    }
+    // Words with no one spot on the page to say them: anywhere, or the whole page.
+    for has in [#""Done""#, #"{"text": "Done"}"#, #"{"role": "main", "name": "Shop", "text": "Done"}"#, #"{"selector": "body.shop", "text": "Done"}"#,
+                ##"{"selector": "div > span", "text": "Done"}"##, ##"{"selector": "#state, p", "text": "Done"}"##] {
+      XCTAssertNil(RuleTweakStep(try json("[{\"when\": {\"has\": \(has)}}]")[0]), has)
+      XCTAssertNil(RuleTweakStep(try json("[{\"when\": {\"had\": \(has), \"has\": {\"selector\": \"#state\"}}}]")[0]), has)
+      XCTAssertEqual(TweakRecipe(name: "Close it", kind: .rule, steps: try json("[{\"when\": {\"has\": \(has)}}, \(close)]")).wordsWithoutAPlace, ["Done"], has)
+    }
+    let when = ##"{"when": {"has": {"selector": "#state", "text": "Delivered"}}}"##
+    for steps in ["[\(when)]", "[\(close)]", "[\(close), \(when)]", "[\(when), \(when), \(close)]", "[\(when), \(close), \(close)]",
+                  "[\(when), {\"javascript\": \"alert(1)\"}]", "[\(when), {\"close-after-leaving\": {\"seconds\": 5.5}}]"] {
+      XCTAssertFalse(try problems(steps).isEmpty, steps)
+    }
+    let work = UUID().uuidString
+    for act in [#"{"needs-you": {}}"#, #"{"move-after-leaving": {"seconds": 5, "folder": "Done"}}"#, "{\"move-after-leaving\": {\"seconds\": 5, \"workspace\": \"\(work)\"}}",
+                "{\"move-after-leaving\": {\"seconds\": 60, \"workspace\": \"\(work)\", \"folder\": \"Done\"}}"] {
+      XCTAssertEqual(try problems("[\(when), \(act)]"), [], act)
+      let step = try XCTUnwrap(RuleTweakStep(try json("[\(act)]")[0]), act)
+      XCTAssertEqual(RuleTweakStep(step.value), step, "kept and read back: \(act)")
+      XCTAssertFalse(try problems("[\(when), \(act), \(close)]").isEmpty, "one thing only: \(act)")
+      XCTAssertFalse(try problems("[\(act)]").isEmpty, act)
+    }
+    for act in [#"{"needs-you": {"say": "Look"}}"#, #"{"move-after-leaving": {"seconds": 5}}"#, #"{"move-after-leaving": {"folder": "Done"}}"#,
+                #"{"move-after-leaving": {"seconds": 5, "workspace": "Work"}}"#, #"{"move-after-leaving": {"seconds": 5, "folder": "  "}}"#,
+                #"{"move-after-leaving": {"seconds": 5, "folder": "Done", "pin": true}}"#] {
+      XCTAssertFalse(try problems("[\(when), \(act)]").isEmpty, act)
+    }
+    XCTAssertEqual(try problems("[\(when), \(close)]", site: nil), [.needsSite])
+    XCTAssertFalse(try problems(#"[{"when": {"has": \#(done), "url": "https://other.example/"}}, \#(close)]"#).isEmpty, "a page of another site")
+  }
+
+  func testScopeInferenceDefaultsToEveryWorkspaceAndNarrowsWhenAsked() throws {
+    let workspace = UUID()
+    let url = URL(string: "https://github.com/acme/app/pull/42")!
+    let repeated = try XCTUnwrap(TweakScopeInference.infer(
+      request: "When my PR is merged, close it after I leave",
+      site: url.absoluteString,
+      currentWorkspaceID: workspace,
+      currentWorkspaceTitle: "Work",
+      currentPageURL: url
+    ))
+    XCTAssertEqual(repeated.target, .site)
+    XCTAssertNil(repeated.whereToApply.workspaceID)
+
+    let local = try XCTUnwrap(TweakScopeInference.infer(
+      request: "When my PR is merged, close it here",
+      site: url.absoluteString,
+      currentWorkspaceID: workspace,
+      currentWorkspaceTitle: "Work",
+      currentPageURL: url
+    ))
+    XCTAssertEqual(local.whereToApply.workspaceID, workspace)
+
+    let one = try XCTUnwrap(TweakScopeInference.infer(
+      request: "Close only this page after it merges",
+      site: url.absoluteString,
+      currentWorkspaceID: workspace,
+      currentWorkspaceTitle: "Work",
+      currentPageURL: url
+    ))
+    XCTAssertEqual(one.target, .page)
+    XCTAssertEqual(one.pageURL, url)
+    XCTAssertNil(one.whereToApply.workspaceID)
+    // Drafted with the words alone, it's still for this page only.
+    let when = LiveValue.object(["had": .object(["text": .string("Open")]), "has": .object(["text": .string("Merged")]), "pages": .string("/*/*/pull/#")])
+    let drafted = [LiveValue.object(["when": when]), RuleTweakStep.closeAfterLeaving(seconds: 5).value]
+    let steps = try XCTUnwrap(RuleTweakCheck.steps(drafted, onlyFor: url))
+    let kept = GitHubPullRequests.readingTheLabel(TweakRecipe(name: "x", kind: .rule, scope: one.whereToApply, steps: steps))
+    XCTAssertEqual(kept.trigger?.only, url)
+    XCTAssertNil(RuleTweakCheck.steps([], onlyFor: url))
+  }
+
+  func testGitHubPresetUsesTheInferredScope() throws {
+    let workspace = UUID()
+    let inferred = try XCTUnwrap(TweakScopeInference.infer(
+      request: "When my PR is merged, close it after I leave",
+      site: "github.com",
+      currentWorkspaceID: workspace,
+      currentWorkspaceTitle: "Work"
+    ))
+    let recipe = try XCTUnwrap(TweakRecipe.githubPullRequestClose(scope: inferred))
+    XCTAssertEqual(recipe.name, "Close merged pull requests")
+    XCTAssertEqual(recipe.scope, TweakWhere(site: "github.com"))
+    XCTAssertEqual(recipe.steps.count, 2)
+    XCTAssertEqual(TweakCheck.check(recipe).problems, [])
+    XCTAssertEqual(recipe.trigger, GitHubPullRequests.merged())
+    XCTAssertEqual(RuleTweakStep(recipe.steps[1]), .closeAfterLeaving(seconds: 5))
   }
 
   func testOnlyARecipeThatPassesTheCheckRuns() throws {

@@ -112,6 +112,35 @@ final class LeavingPages {
     return !(run === openRun && run.action == action)
   }
 
+  /// Pages Dew asks for itself (`leavesQuietly`): one that would ask the person is told Stay, and nothing shows.
+  private var quiet: Set<ObjectIdentifier> = []
+
+  /// Whether the page can be left without asking the person, for a close they didn't ask for: its handlers run, and one
+  /// that would ask, doesn't answer in time, or is being asked for something else says no. Having a handler says little
+  /// (many sites always have one, only to note that they're being left).
+  func leavesQuietly(_ handle: any BrowserHandle) async -> Bool {
+    let id = ObjectIdentifier(handle)
+    guard runs[id] == nil, !unanswered.contains(id), !quiet.contains(id) else { return false }
+    guard handle.mayAskBeforeLeaving else { return true }
+    return await withCheckedContinuation { continuation in
+      let answer = QuietAnswer(continuation)
+      quiet.insert(id)
+      let asked = handle.askBeforeLeaving { [weak self] leave in
+        self?.quiet.remove(id)
+        self?.unanswered.remove(id)
+        answer.say(leave)
+      }
+      guard asked else {
+        quiet.remove(id)
+        answer.say(false)
+        return
+      }
+      // Quiet until the engine answers, however late: its dialog is still told Stay.
+      if quiet.contains(id) { unanswered.insert(id) }
+      afterAnswerWait { answer.say(false) }
+    }
+  }
+
   func start(_ pages: [(tab: BrowserTab, handle: any BrowserHandle)], action: LeaveAction, go: @escaping @MainActor () -> Void) {
     let run: Run
     if let open = openRun, open.action == action, !open.finished {
@@ -177,6 +206,10 @@ final class LeavingPages {
   /// A page's "Leave site?" dialog: held for its action's question when the page is being asked. False otherwise (a
   /// reload or a navigation's, shown over the page as before).
   func claim(_ dialog: any JSDialogRequest, from handle: any BrowserHandle) -> Bool {
+    if dialog.kind == .beforeUnload, !dialog.isReload, quiet.contains(ObjectIdentifier(handle)) {
+      dialog.respond(accept: false, text: nil)
+      return true
+    }
     guard dialog.kind == .beforeUnload, !dialog.isReload, let run = runs[ObjectIdentifier(handle)], !run.finished else { return false }
     let id = ObjectIdentifier(handle)
     guard let tab = run.waiting.removeValue(forKey: id) else {
@@ -244,6 +277,17 @@ final class LeavingPages {
     let go = run.go
     run.go = []
     if leave { for action in go { action() } }
+  }
+}
+
+/// `leavesQuietly`'s one answer: the page's, or no once it has had long enough.
+@MainActor
+private final class QuietAnswer {
+  private var continuation: CheckedContinuation<Bool, Never>?
+  init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+  func say(_ leave: Bool) {
+    continuation?.resume(returning: leave)
+    continuation = nil
   }
 }
 

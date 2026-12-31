@@ -414,6 +414,9 @@ public protocol CommandContext: AnyObject {
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
   func runAICommand(_ prompt: String, tabID: UUID?)
+  /// A command tweak's press (`CommandTweakStep.press`): clicks `target` on the tab's page, or says it isn't there.
+  /// `name`: the tweak's. Default: nothing.
+  func pressOnPage(_ target: PageTweakTarget, name: String, tabID: UUID)
   /// Lazy Search's Ask Dew row: the typed text as a question about `tabID`'s page (the one in front when nil), as typed
   /// (no placeholders); `byAgent` when another agent typed it or chose the row; `notTyped` when the person didn't type it
   /// all (what the bar opened with, then added to: a job it plans waits for Start). False when it's refused here (Ask
@@ -637,6 +640,7 @@ public extension CommandContext {
   func updateLinkRule(_ rule: LinkRule) {}
   func removeLinkRule(id: UUID) {}
   var tweakLibrary: BrowserLibrary? { nil }
+  func pressOnPage(_ target: PageTweakTarget, name: String, tabID: UUID) {}
   var shelfLibrary: BrowserLibrary? { nil }
   func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     shelfLibrary?.removeShelfItems(ids)
@@ -850,6 +854,11 @@ public extension CommandContext {
     case .secondary: return secondaryTabID
     case .app: return primaryTabID ?? (chrome.rightPanelShowing && chrome.sideView == nil ? secondaryTabID : nil)
     }
+  }
+  /// The active page's site host, for the commands that press something there; nil on a private page, where no tweak runs.
+  var activeSiteHost: String? {
+    guard let tab = activeTabID.flatMap(tab), !tab.isPrivate else { return nil }
+    return SiteMatching.host(of: tab.url)
   }
   /// The key mini-window's tab, else the main tab.
   var miniWindowOrPrimaryTabID: UUID? { miniWindowTabID ?? primaryTabID }

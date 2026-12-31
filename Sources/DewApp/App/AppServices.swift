@@ -90,6 +90,8 @@ final class AppServices {
   @ObservationIgnored private(set) var developer: DeveloperTools!
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
+  /// Rule tweaks (`RuleTweakRuntime`), installed with the page ones.
+  @ObservationIgnored private(set) var ruleTweaks: RuleTweakRuntime!
   /// What extensions open by themselves, and "From folders on your Mac", wait for the tour after Set Up
   /// (`ExtensionPagesAfterTour`).
   @ObservationIgnored private(set) var extensionPagesAfterTour: ExtensionPagesAfterTour!
@@ -357,6 +359,7 @@ final class AppServices {
     extensionPagesAfterTour.folderPageWaits = { [weak self] in self?.extensions?.opensUnpackedPageAfterSetup ?? false }
     extensionPagesAfterTour.openFolderPage = { [weak self] in self?.extensions?.openUnpackedExtensionsPageAfterSetup() }
     pageTweaks = PageTweakRuntime(services: self)
+    ruleTweaks = RuleTweakRuntime(services: self)
     localProjects = LocalProjects(defaults: self.machineDefaults, preferences: preferences, library: library, runtime: runtime)
     developer = DeveloperTools(services: self)
     autoPictureInPicture = AutoPictureInPictureController(services: self)

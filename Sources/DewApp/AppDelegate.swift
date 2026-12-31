@@ -816,6 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
       later.add("pageTweaks") { [weak services] in
         services?.pageTweaks.install()
+        services?.ruleTweaks.install()
         LaunchMarks.mark("after.pageTweaksInstalled")
       }
       // Local pages' projects: chains the load hooks too, then looks at the local pages already loaded.

@@ -332,7 +332,7 @@ extension Commands {
 
       CommandDefinition(.turnOffAllTweaks, row: { env in
         guard let library = env.context.tweakLibrary, !library.tweaks.isEmpty else { return nil }
-        return CommandRow(title: library.tweaksAllOff ? "Turn tweaks back on" : "Turn off all tweaks", icon: .symbol("wand.and.stars.inverse"),
+        return CommandRow(title: library.tweaksAllOff ? "Turn tweaks back on" : "Turn off all tweaks", icon: .symbol("slider.horizontal.3"),
                           category: .settingsPrivacy, keywords: "settings tweaks disable pause stop", priority: .low)
       }) { inv in
         guard let library = inv.context.tweakLibrary, !library.tweaks.isEmpty else { return }

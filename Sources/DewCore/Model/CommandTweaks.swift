@@ -9,12 +9,15 @@ import Foundation
 /// - `workspace`: go to a workspace (its name, or id).
 /// - `run`: one of Dew's commands from `CommandTweakStep.runnable` (split, focus, lock, zoom, panels…): none that deletes,
 ///   closes, clears, shares, signs in or out, or changes a setting.
+/// - `press`: a control of the page (a target, as `hide` takes: a role and name, a selector as the fallback), clicked as the
+///   person's own click. The tweak names its site, and the command is there only while a page of that site is in front.
 /// - `ask`: a Dew Agent prompt (AI command), with `{page}`, `{selection}`, `{url}` filled in when run (`fill`). An AI
 ///   command has this one step.
 public enum CommandTweakStep: Equatable, Sendable {
   case open(URL, workspace: String?, side: Bool)
   case workspace(String)
   case run(CommandID)
+  case press(PageTweakTarget)
   case ask(String)
 
   public static let maxSteps = 20
@@ -44,6 +47,7 @@ public enum CommandTweakStep: Equatable, Sendable {
       return .object(["open": .object(o)])
     case .workspace(let ws): return .object(["workspace": .string(ws)])
     case .run(let id): return .object(["run": .string(id.rawValue)])
+    case .press(let target): return .object(["press": .object(target.value)])
     case .ask(let prompt): return .object(["ask": .string(prompt)])
     }
   }
@@ -63,6 +67,11 @@ extension TweakRecipe {
   public var isAICommand: Bool {
     guard knownKind == .command, steps.count == 1, case .ask = steps.first.flatMap(CommandTweakStep.init) else { return false }
     return true
+  }
+
+  /// A command that presses something on the page, so it's a command only on its site.
+  public var pressesPage: Bool {
+    knownKind == .command && steps.contains { if case .press = CommandTweakStep($0) { true } else { false } }
   }
 }
 
@@ -107,6 +116,8 @@ public enum CommandTweakCheck {
       let id = CommandID(raw)
       guard CommandTweakStep.runnable.contains(id), !DewAgentPolicy.isPersonOnly(id) else { return .problem("can't run “\(raw)”") }
       return .ok(.run(id))
+    case "press":
+      return PageTweakCheck.target(args).map { .ok(.press($0)) } ?? .problem("needs a role and name, or a selector, to press")
     case "ask":
       // Line ends and tabs as plain spaces and newlines first: a prompt pasted from elsewhere has them.
       let normal = args.string.map { $0.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -122,10 +133,11 @@ public enum CommandTweakCheck {
   }
 
   /// A website's address (http or https), at most 2,048 characters.
+  /// None with a user name: "apple.com@evil.example" reads as another site.
   static func webURL(_ text: String) -> URL? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard t.count <= 2048, let url = URL(string: t), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-          url.host() != nil else { return nil }
+          url.host() != nil, url.user() == nil else { return nil }
     return url
   }
 }

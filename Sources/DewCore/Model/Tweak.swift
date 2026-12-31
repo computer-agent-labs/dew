@@ -102,7 +102,7 @@ public struct TweakRecipe: Hashable, Sendable, Codable {
     self.steps = steps
   }
 
-  public static let defaultEmoji = "✨"
+  public static let defaultEmoji = "🎚️"
 
   public var knownKind: Kind? { Kind(rawValue: kind) }
 
@@ -213,6 +213,7 @@ public enum TweakCheck {
     case pageStep(Int, String)
     /// A step of a command tweak that isn't in its vocabulary (`CommandTweakCheck`), and why.
     case commandStep(Int, String)
+    case ruleStep(Int, String)
 
     public var description: String {
       switch self {
@@ -225,10 +226,11 @@ public enum TweakCheck {
       case .tooManySteps: "A tweak has at most \(maxSteps) steps."
       case .badStep(let i): "Step \(i + 1) isn't one step: each is {\"step\": …}."
       case .site(let site): "“\(site)” isn't a website."
-      case .needsSite: "A page tweak applies to one site."
+      case .needsSite: "A tweak that acts on pages applies to one site."
       case .tooLarge: "A tweak is at most \(maxRecipeBytes / 1024) KB."
       case .pageStep(let i, let why): "Step \(i + 1) \(why)."
       case .commandStep(let i, let why): "Step \(i + 1) \(why)."
+      case .ruleStep(let i, let why): "Step \(i + 1) \(why)."
       }
     }
   }
@@ -251,7 +253,7 @@ public enum TweakCheck {
     for (i, step) in r.steps.enumerated() where !isStep(step) { problems.append(.badStep(i)); break }
     if let site = r.scope.site {
       if let tidy = self.site(site) { r.scope.site = tidy } else { problems.append(.site(site)) }
-    } else if r.knownKind == .page {
+    } else if r.knownKind == .page || r.knownKind == .rule || r.pressesPage {
       problems.append(.needsSite)
     }
     if r.knownKind == .page, !problems.contains(where: { if case .badStep = $0 { true } else { false } }) {
@@ -259,6 +261,10 @@ public enum TweakCheck {
     }
     if r.knownKind == .command, !problems.contains(where: { if case .badStep = $0 { true } else { false } }) {
       problems += CommandTweakCheck.problems(r.steps).map { .commandStep($0.index, $0.why) }
+    }
+    if r.knownKind == .rule, !problems.contains(where: { if case .badStep = $0 { true } else { false } }) {
+      problems += RuleTweakCheck.problems(r.steps).map { .ruleStep($0.index, $0.why) }
+      if let page = r.trigger?.only, !PageTweakPlan.covers(r.scope.site, host: page.host()) { problems.append(.ruleStep(0, "is about a page of another site")) }
     }
     if bytes(r) > maxRecipeBytes { problems.append(.tooLarge) }
     return (r, problems)

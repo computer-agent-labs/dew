@@ -60,7 +60,7 @@ public enum PageTweakStep: Equatable, Sendable {
 }
 
 /// What a `hide` or `style` step acts on.
-public struct PageTweakTarget: Equatable, Sendable {
+public struct PageTweakTarget: Hashable, Sendable {
   public var role: String?
   public var name: String?
   public var selector: String?
@@ -228,7 +228,12 @@ public enum PageTweakPlan {
 
   /// The page tweaks among `tweaks` that apply on `host`: the tweak's site or a subdomain of it.
   public static func applies(_ tweak: Tweak, toHost host: String?) -> Bool {
-    guard tweak.recipe.knownKind == .page, let site = tweak.recipe.scope.site, var host = host?.lowercased() else { return false }
+    tweak.recipe.knownKind == .page && covers(tweak.recipe.scope.site, host: host)
+  }
+
+  /// Whether `host` is `site` or a subdomain of it.
+  public static func covers(_ site: String?, host: String?) -> Bool {
+    guard let site, var host = host?.lowercased() else { return false }
     if host.hasPrefix("www.") { host.removeFirst(4) }
     // A platform's own site (substack.com) isn't its people's sites (alice.substack.com): its own host only.
     if TweakCheck.personalSiteSuffixes.contains(site) { return host == site }

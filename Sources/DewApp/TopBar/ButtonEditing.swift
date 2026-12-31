@@ -453,7 +453,7 @@ struct WhenNeededButton: Identifiable, Hashable {
     case .command(let id):
       guard !BarButtons.runs(id, app: app) else { return nil }
       return UserCommands.whyHidden(id, in: app.library, workspaceID: app.currentWorkspace?.id,
-                                    askDewOn: app.backend?.ai.isOn(.chat) != false) ?? "when it can run here"
+                                    askDewOn: app.backend?.ai.isOn(.chat) != false, host: app.activeSiteHost) ?? "when it can run here"
     case .builtIn(let b):
       switch (b, place) {
       case (.backForward, _):

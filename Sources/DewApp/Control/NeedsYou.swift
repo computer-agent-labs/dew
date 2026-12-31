@@ -39,6 +39,8 @@ final class NeedsYou {
     /// A site's question asked while its page showed nowhere (`PageCards.unseenQuestions`): the page named, what it asks,
     /// and Go to it only; its own card over the page answers it.
     case waitingPage
+    /// A page a rule tweak told of (`PageNeeds`): what it says now and its site, over its name. Go to page only; seeing the page ends it.
+    case pageRule
     /// Another device asking for the account's key:
     /// Show numbers, the digits and Allow, answered on its card only.
     case keyRequest
@@ -90,7 +92,7 @@ final class NeedsYou {
     var allowsReply = false
     /// A T3 Code thread's box (`t3Box`): its name is the task, "Waiting for you in T3 Code" the need.
     var t3Box: SourceValue?
-    /// Its own title in place of "<agent> needs you" (another device's key request says what it wants).
+    /// Its own title in place of "<agent> needs you" (another device's key request says what it wants, a rule's page what it says now).
     var heading: String?
 
     var title: String { heading ?? "\(agent) needs you" }
@@ -363,6 +365,13 @@ final class NeedsYou {
                          need: "\(Self.asker(modal, tab: tab, extensions: services.extensions)) wants \(Self.wants(modal))", site: tab.url, tabID: tabID),
                    Reach(isOnScreen: { false }, goTo: { [weak self] in self?.showPage(tab) })))
     }
+    // A page a rule told of.
+    for need in services.ruleTweaks?.needs.open ?? [] {
+      guard let tab = need.tab else { continue }
+      asks.append((Entry(id: Self.pageNeedID(need), kind: .pageRule, created: need.created, agent: tab.url.map(PromptCopy.host) ?? "A page",
+                         task: tab.drawnRowTitle, need: "", site: tab.url, tabID: tab.id, heading: Self.pageNews(need, tab)),
+                   Reach(isOnScreen: { false }, goTo: { [weak self] in self?.showPage(tab) })))
+    }
     // Another device asking for the account's key, while this Mac has it: its card is the only place it's answered (the
     // sidebar's card went). Its stage is in its words, so a new stage makes the card again.
     if let approval = app.keyRequestShown {
@@ -536,7 +545,7 @@ final class NeedsYou {
 
   /// A waiting page question's Go to it: its page in front, where its own card answers it (its mini-window, else a
   /// window's pane, its workspace shown).
-  private func showPage(_ tab: BrowserTab) {
+  func showPage(_ tab: BrowserTab) {
     guard let services else { return }
     if let mini = services.miniWindows.window(for: tab.id) {
       if mini.isMiniaturized { mini.deminiaturize(nil) }
@@ -916,6 +925,7 @@ final class NeedsYou {
     // The agents' asks (`NeedsYouAgentExtras`).
     ids += AppExtras.needsYouAgents?.askIDs(self) ?? []
     ids += pageAskIDs()
+    ids += services?.ruleTweaks?.needs.open.map(Self.pageNeedID) ?? []
     // Encrypted sync's cards: another device's key request, and this Mac's own ask (gone while the recovery code page
     // shows, which says the same).
     if let app = services?.windows?.active ?? services?.windows?.open.first {
@@ -960,8 +970,10 @@ final class NeedsYou {
     let betweenChats = services.flatMap { AppExtras.needsYouAgents?.openAskIDs(services: $0) } ?? []
     let liveIDs = Set(liveAsks().map(\.entry.id)).union(betweenChats).union(openKeyRequestIDs())
     firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
-    closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
+    let waiting = Set(services?.ruleTweaks?.needs.standing.map(Self.pageNeedID) ?? [])
+    closedByPerson = closedByPerson.filter { liveIDs.contains($0) || waiting.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
     if !problems.isEmpty { problems = problems.filter { liveIDs.contains($0.key) } }
+    PageNeedNotification.remove(except: liveIDs.subtracting(closedByPerson))
     // What's on screen changed what shows (M): the cards are worked out again only then, not on every window notification.
     let shown = shownNow()
     if shown != shownSignature {

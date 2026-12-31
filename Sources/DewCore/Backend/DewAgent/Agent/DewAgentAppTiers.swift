@@ -158,6 +158,12 @@ public enum DewAgentAppUndo: Codable, Equatable, Sendable {
   case removeWorkspace(UUID)
   /// The buttons as they were (`ButtonLayout.storage`), while they're still as the step left them.
   case buttons(from: [String: [String]], to: [String: [String]])
+  /// The tweak the step made goes.
+  case removeTweak(UUID)
+  /// The tweak back at the version it had, while it's still at the one the step made.
+  case restoreTweak(UUID, version: Int, from: Int)
+  /// The tweak's switch back, while it's still as the step left it.
+  case switchTweak(UUID, on: Bool)
 }
 
 /// What a step left, checked before its Undo runs.

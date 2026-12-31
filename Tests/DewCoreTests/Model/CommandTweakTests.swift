@@ -138,6 +138,117 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertEqual(context.log.last, "runAICommand(Summarize {page} as 3 bullets)", "filled when run, by the app")
   }
 
+  private func next(site: String? = "crunchyroll.com") -> TweakRecipe {
+    TweakRecipe(name: "Next episode", kind: .command, scope: TweakWhere(site: site),
+                steps: [step("press", .object(["role": .string("link"), "name": .string("Next Episode")]))])
+  }
+
+  /// A command that presses something on a page is one only while a page of its site is in front: elsewhere it has no row
+  /// and its key is the page's.
+  func testACommandThatPressesIsOnlyOnItsSite() throws {
+    let library = BrowserLibrary()
+    let home = WorkspaceSummary(title: "Home")
+    let (env, context) = environment(library, workspaces: [home])
+    env.cachesUserCommandIDs = true
+    let show = TabSummary(workspaceID: home.id, title: "Show", url: URL(string: "https://www.crunchyroll.com/watch/1"))
+    let other = TabSummary(workspaceID: home.id, title: "Other", url: URL(string: "https://crunchyroll.com.evil.test/"))
+    context.tabs = [show, other]
+    context.primaryTabID = other.id
+    let t = try library.addTweak(next()).get(), id = UserCommands.id(t.id), key = Shortcut("n", [.option])
+    UserCommands.follow(library, env: env)
+    env.shortcuts.setShortcuts([key], for: id)
+    XCTAssertNil(env.definition(id))
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [])
+    context.primaryTabID = show.id
+    env.followUserCommands()
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [key], "the kept ids follow the page in front")
+    XCTAssertEqual(env.row(id)?.subtitle, "On crunchyroll.com")
+    env.run(id)
+    XCTAssertEqual(context.log.last, "press(Next Episode)")
+    context.primaryTabID = other.id
+    env.followUserCommands()
+    XCTAssertEqual(env.shortcuts.shortcuts(for: id), [])
+    XCTAssertEqual(UserCommands.whyHidden(id, in: library, workspaceID: home.id, askDewOn: true, host: "example.com"), "on crunchyroll.com")
+    XCTAssertEqual(library.siteTweaks(forHost: "www.crunchyroll.com").map(\.id), [t.id], "and the site menu lists it")
+  }
+
+  func testACommandThatPressesNamesItsSiteAndItsTarget() {
+    XCTAssertEqual(TweakCheck.check(next()).problems, [])
+    XCTAssertEqual(TweakCheck.check(next(site: nil)).problems, [.needsSite])
+    let bare = TweakRecipe(name: "Any button", kind: .command, scope: TweakWhere(site: "example.com"), steps: [step("press", .object(["role": .string("button")]))])
+    XCTAssertFalse(TweakCheck.check(bare).problems.isEmpty, "a role alone could press anything")
+  }
+
+  func testWhatATweakDoesInDewsWords() {
+    let recipe = TweakRecipe(name: "x", kind: .page, scope: TweakWhere(site: "example.com"), steps: [
+      step("hide", .object(["role": .string("region"), "name": .string("Shorts")])), step("zoom", .number(1.25)), step("dark", .object([:])),
+    ])
+    XCTAssertEqual(TweakWords.lines(recipe) { _ in nil }, ["Hides “Shorts”", "Shows pages at 125%", "Shows pages in dark colors"])
+    XCTAssertEqual(TweakWords.lines(next()) { _ in nil }, ["Presses “Next Episode”"])
+    let more = TweakRecipe(name: "x", kind: .page, scope: TweakWhere(site: "example.com"), steps: [
+      step("hide", .object(["name": .string("Ads"), "selector": .string("#buy")])),
+      step("style", .object(["role": .string("region"), "name": .string("News"), "set": .object(["font-size": .string("18px"), "color": .string("red")])])),
+    ])
+    XCTAssertEqual(TweakWords.lines(more) { _ in nil }, ["Hides one part of the page", "Changes the color (red), font size (18px) of “News”"], "a name that isn't looked for isn't said")
+    let opens = ["https://example.com/", "https://example.com/orders/1?tab=2", "http://example.com:8080/#/a"].map { step("open", .object(["url": .string($0)])) }
+    XCTAssertEqual(TweakWords.lines(TweakRecipe(name: "x", kind: .command, steps: opens)) { _ in nil }, ["Opens example.com", "Opens example.com/orders/1?tab=2", "Opens http://example.com:8080/#/a"])
+    XCTAssertNil(CommandTweakCheck.webURL("https://apple.com@evil.example/"), "it reads as another site")
+    let both = PageTweakTarget(role: "button", name: "Next", selector: "#delete"), only = PageTweakTarget(role: "button", name: "Next")
+    let drafted = TweakRecipe(name: "x", kind: .command, scope: TweakWhere(site: "example.com"), steps: [CommandTweakStep.press(both).value])
+    XCTAssertEqual(drafted.byNameAlone.steps, [CommandTweakStep.press(only).value], "what the card names, and nothing else")
+    let waits = RuleTrigger(had: PageCondition(part: both, text: ["a"]), has: PageCondition(part: both, text: ["b"]))
+    XCTAssertEqual(TweakRecipe(name: "x", kind: .rule, scope: TweakWhere(site: "example.com"), steps: [RuleTweakStep.when(waits).value, RuleTweakStep.needsYou.value]).byNameAlone.trigger,
+                   RuleTrigger(had: PageCondition(part: only, text: ["a"]), has: PageCondition(part: only, text: ["b"])))
+    XCTAssertEqual(TweakWords.place(recipe.scope, workspaceTitle: nil), "On example.com, in every workspace")
+    XCTAssertEqual(TweakWords.place(TweakWhere(site: "example.com", workspaceID: UUID()), workspaceTitle: "Work"), "On example.com, only in Work")
+    let rule = TweakRecipe.githubPullRequestClose(scope: TweakInferredScope(target: .site, whereToApply: TweakWhere(site: "github.com")))!
+    XCTAssertEqual(TweakWords.lines(rule) { _ in nil }, ["When a pull request's own label changes from “Open” or “Draft” to “Merged”",
+                                                             "Marks the page as done, 5 seconds after you leave it"])
+    let work = UUID()
+    func says(_ step: RuleTweakStep) -> String? {
+      let rule = TweakRecipe(name: "x", kind: .rule, scope: TweakWhere(site: "example.com"), steps: [step.value])
+      return TweakWords.lines(rule, workspaceTitle: { $0 == work ? "Work" : nil }) { _ in nil }.first
+    }
+    XCTAssertEqual(says(.moveAfterLeaving(seconds: 5, to: RulePlace(workspaceID: work, folder: "Done"))), "Moves the page to the “Done” folder in Work, 5 seconds after you leave it")
+    XCTAssertEqual(says(.moveAfterLeaving(seconds: 1, to: RulePlace(folder: "Done"))), "Moves the page to the “Done” folder, 1 second after you leave it")
+    XCTAssertEqual(says(.moveAfterLeaving(seconds: 5, to: RulePlace(workspaceID: UUID()))), "Moves the page to a workspace that's gone, 5 seconds after you leave it")
+    XCTAssertEqual(says(.needsYou), "Shows a card in Dew, or a Mac notification while you're in another app")
+    let status = PageTweakTarget(role: "region", name: "Order status"), track = PageTweakTarget(role: "button", name: "Track order")
+    let spot = PageTweakTarget(selector: "#state"), page = URL(string: "https://example.com/orders/1")!
+    func words(_ part: PageTweakTarget?, _ text: String...) -> PageCondition { PageCondition(part: part, text: text) }
+    let rules: [(RuleTrigger, String)] = [
+      (RuleTrigger(had: words(status, "Shipped"), has: words(status, "Delivered"), pages: "/orders/*"), "When “Order status” changes from “Shipped” to “Delivered” on pages like /orders/"),
+      (RuleTrigger(had: words(status, "Shipped"), has: words(status, "Delivered")), "When “Order status” changes from “Shipped” to “Delivered” on a page"),
+      (RuleTrigger(has: words(status, "Closed"), pages: "/*/*/issues/#"), "When “Order status” says “Closed” on pages like /…/…/issues/123"),
+      (RuleTrigger(has: words(status, "Sold out")), "When “Order status” says “Sold out” on a page"),
+      (RuleTrigger(has: words(spot, "Sold out", "Closed"), only: page), "When one spot says “Sold out” or “Closed” on this page"),
+      (RuleTrigger(has: PageCondition(part: track)), "When “Track order” is on a page"),
+      (RuleTrigger(had: PageCondition(part: track), has: words(status, "Delivered")), "When a page that has “Track order” now says “Delivered” in “Order status”"),
+      (GitHubPullRequests.merged(only: URL(string: "https://github.com/acme/app/pull/42")!), "When this pull request's own label changes from “Open” or “Draft” to “Merged”"),
+    ]
+    for (trigger, words) in rules { XCTAssertEqual(says(.when(trigger)), words) }
+    let changes = RuleTrigger(has: words(status, "Changes requested")), either = RuleTrigger(has: words(status, "Approved", "Closed"))
+    XCTAssertEqual(TweakWords.news(changes, site: "github.com"), "“Changes requested” on github.com")
+    XCTAssertEqual(TweakWords.news(either, site: "github.com"), "“Approved” or “Closed” on github.com")
+    XCTAssertEqual(TweakWords.news(RuleTrigger(has: PageCondition(part: spot)), site: "github.com"), "What you wait for on github.com")
+    XCTAssertEqual(TweakWords.reason(changes, page: "Fix the login bug"), "“Fix the login bug” says “Changes requested”")
+    XCTAssertEqual(TweakWords.reason(either, page: "Fix the login bug"), "“Fix the login bug” says what you wait for")
+    XCTAssertTrue(TweakWords.reason(changes, page: String(repeating: "a", count: 300)).hasSuffix("…” says “Changes requested”"), "a long title never hides why")
+  }
+
+  func testWhetherAPageSeemsToUseAKey() {
+    let said: [(String, String, ShortcutModifiers, Bool)] = [
+      ("n", "n", [.control, .option], true), ("n", "n", [], true), ("Shift+N Control+K", "k", [.control], true),
+      ("Shift+N", "n", [], false), ("Alt+N", "n", [.option], true), ("next", "n", [], false),
+    ]
+    for (written, key, held, uses) in said { XCTAssertEqual(PageKeys.declares(written, key: key, modifiers: held), uses, written) }
+    let code: [(String, Bool)] = [
+      ("e => { if (e.key === 'n') next() }", true), ("e=>{e.code==\"KeyN\"&&next()}", true), ("function(e){if(e.keyCode===78)go()}", true),
+      ("e => { if (e.keyCode === 781) go() }", false), ("e => listen(e)", false), ("const name = 'next'", false),
+    ]
+    for (source, names) in code { XCTAssertEqual(PageKeys.names(source, key: "n"), names, source) }
+  }
+
   func testAnAICommandIsHiddenWithAskDewOff() throws {
     let library = BrowserLibrary()
     let ask = try library.addTweak(TweakRecipe(name: "Bullets", kind: .command, steps: [step("ask", .string("Summarize {page}"))])).get()

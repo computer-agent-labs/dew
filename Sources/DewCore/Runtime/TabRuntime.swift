@@ -450,6 +450,8 @@ public final class TabRuntime {
   /// Chained hook notified whenever the visible tabs set updates (used e.g. by Dew Agent's page rewording to defer
   /// page-language detection until a background tab is actually shown).
   public var onVisibleTabsChanged: (@MainActor ([BrowserTab]) -> Void)?
+  /// A rule tweak waits for news on this page (`PageRules`): kept loaded as if the person had chosen "Keep loaded".
+  var staysForRule: @MainActor (UUID) -> Bool = { _ in false }
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
   public private(set) lazy var comebacks = PageComebacks(runtime: self)
   private var lastRecordedURL: [UUID: (url: URL, documentGeneration: Int)] = [:]
@@ -1042,6 +1044,8 @@ public final class TabRuntime {
   /// A page by its id: a workspace's or a favorite, or one that belongs to none while it has a browser (a link's
   /// mini-window, a popup kept as a page).
   public func anyTab(withID id: UUID) -> BrowserTab? { findTab(id) }
+  /// The pages with a browser now.
+  var loadedTabs: [BrowserTab] { browsers.keys.compactMap(findTab) }
   /// Tabs not (yet/any more) in a workspace list but still owning a browser (popup adoption, limbo).
   private var pendingTabs: [UUID: BrowserTab] = [:]
 
@@ -2612,8 +2616,21 @@ public final class TabRuntime {
                                isNextUp: loadsPageAfterClosing && nextUpTabIDs.contains(tab.id),
                                // Not for a card closed with its ✕: nothing is left to play it again from.
                                pausedMediaSince: tab.liveState.mediaSession == nil || tab.liveState.mediaDismissed ? nil : tab.liveState.mediaPausedAt,
-                               keepLoaded: tab.keepLoaded)
+                               keepLoaded: tab.keepLoaded || staysForRule(tab.id))
   }
+
+  /// Why a page whose work is done stays open anyway (`PageRules`): as under memory pressure, but for what was
+  /// typed. `typedTabs` holds a page from its first key until its browser goes, a comment sent long ago included: who
+  /// asks reads the page's text boxes itself.
+  func finishedPageKeepReason(_ tab: BrowserTab) -> SuspensionPolicy.KeepReason? {
+    var page = candidate(for: tab)
+    page.hasEdits = false
+    page.keepLoaded = tab.keepLoaded
+    return SuspensionPolicy.pressureKeepReason(page, level: .warning)
+  }
+
+  /// Whether the person typed in this page since its browser was made.
+  func wasTypedIn(_ tab: BrowserTab) -> Bool { typedTabs.contains(tab.id) }
 
   /// A hidden loaded page's place in the automatic pass: kept (a favorite, or its `StayReason`), or else, with
   /// "Unload unused pages" off, kept for that (no pass runs); with it on, due (the pass frees it now) or waiting.

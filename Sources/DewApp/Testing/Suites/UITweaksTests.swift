@@ -91,7 +91,9 @@ extension UISuites {
         held = app.toasts.visibleToasts.first { $0.title == "Tweaks are off for now" }
         return held != nil
       }
-      ctx.expectEqual(held?.action?.title, "Turn back on", "its button")
+      ctx.expectEqual(held?.action?.title, "Turn on", "its button")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "tweaks-held-toast")
       held?.action?.perform()
       try await ctx.waitUntil("the toast's button ends the hold", timeout: 3) { !library.tweaksHeldThisLaunch }
       // And Settings' button does too.
@@ -241,6 +243,172 @@ extension UISuites {
 
     // Hide This, pointing at what to hide on a page (the agents' picker): their tests.
     s.addTests(at: "tweaks.hideThis")
+
+    s.test("tweaks: a command that presses something on a page clicks it, holds its key only on its site, and says so when it isn't there; a tweak shown before it's kept goes without a trace",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let library = app.library, services = app.services
+      let before = Set(library.tweaks.map(\.id))
+      ctx.onCleanup {
+        services.pageTweaks.preview = nil
+        for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) }
+      }
+      var parts = try ctx.unwrap(URLComponents(url: try ctx.fixture("/tweaks/page.html"), resolvingAgainstBaseURL: false), "fixture URL")
+      parts.host = "tweaks.localhost"
+      let url = try ctx.unwrap(parts.url, "fixture URL"), site = try ctx.unwrap(TweakCheck.site("tweaks.localhost"), "its site")
+      let t = try await ctx.workspace(d, "Tweak press", tree: [("page", []), ("other", [])], urls: [url, try ctx.fixture("/nav/a.html")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      try await ctx.clickRow(d, w, t["page"])
+      let b = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      @MainActor func js(_ script: String) async -> String? {
+        guard let json = (try? await b.evaluateJavaScript(script, userGesture: false)) ?? nil else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])) as? String ?? json
+      }
+      let target = LiveValue.object(["role": .string("button"), "name": .string("Next episode")])
+      let next = try library.addTweak(TweakRecipe(name: "Next episode", emoji: "⏭️", kind: .command, scope: TweakWhere(site: site),
+                                                  steps: [.object(["press": target])])).get()
+      let id = UserCommands.id(next.id), key = Shortcut("n", [.option])
+      env.shortcuts.setShortcuts([key], for: id)
+      ctx.onCleanup { env.shortcuts.resetToDefault(id) }
+      env.followUserCommands()
+      ctx.expect(env.shortcuts.appMapping[id]?.contains(key) == true, "it holds its key on its site")
+      env.run(id, keyboardShortcut: true)
+      try await ctx.waitUntil("pressed once", timeout: 5) { await js("document.body.dataset.next || ''") == "1" }
+      _ = await js("document.getElementById('next').remove()")
+      env.run(id)
+      try await ctx.waitUntil("it says it isn't there", timeout: 5) { app.toasts.visibleToasts.contains { $0.title == "Couldn't press “Next episode”" } }
+      await ctx.sleep(0.6)
+      ctx.capture(w, "tweak-press-missing")
+
+      // Shown before it's kept: on the page, nowhere else, and gone with the card.
+      let page = try ctx.unwrap(UUID(uuidString: t["page"]), "the page's id")
+      services.pageTweaks.preview = (page, Tweak(recipe: TweakRecipe(name: "No news", kind: .page, scope: TweakWhere(site: site), steps: [
+        .object(["hide": .object(["role": .string("region"), "name": .string("News")])])])))
+      try await ctx.waitUntil("News hidden while it's shown", timeout: 5) { await js("getComputedStyle(document.getElementById('news')).display") == "none" }
+      ctx.expect(!library.tweaks.contains { $0.recipe.name == "No news" }, "not kept")
+      services.pageTweaks.preview = nil
+      try await ctx.waitUntil("and back", timeout: 5) { await js("getComputedStyle(document.getElementById('news')).display") == "block" }
+
+      try await ctx.clickRow(d, w, t["other"])
+      try await ctx.waitUntil("on another site its key is the page's", timeout: 5) {
+        env.followUserCommands()
+        return env.definition(id) == nil && env.shortcuts.appMapping[id]?.contains(key) != true
+      }
+    }
+
+    s.test("tweaks: a rule closes a page of any site once it said one thing, now says another and is left, with Undo; one that said it from the start stays",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let library = app.library
+      let status = PageTweakTarget(role: "region", name: "News")
+      let trigger = RuleTrigger(had: PageCondition(part: status, text: ["The news"]), has: PageCondition(part: status, text: ["Delivered"]), pages: "/tweaks/page.html")
+      let rule = try library.addTweak(TweakRecipe(name: "Close delivered orders", kind: .rule, scope: TweakWhere(site: "tweaks.localhost"),
+                                                  steps: [RuleTweakStep.when(trigger).value, RuleTweakStep.closeAfterLeaving(seconds: 2).value])).get()
+      ctx.onCleanup { library.removeTweak(id: rule.id) }
+      var parts = try ctx.unwrap(URLComponents(url: try ctx.fixture("/tweaks/page.html"), resolvingAgainstBaseURL: false), "fixture URL")
+      parts.host = "tweaks.localhost"
+      let page = try ctx.unwrap(parts.url, "URL")
+      let t = try await ctx.workspace(d, "Rules", tree: [("home", []), ("order", []), ("other", [])], urls: [try ctx.fixture("/nav/a.html"), page, page])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      @MainActor func tab(_ id: String) -> BrowserTab? { UUID(uuidString: t[id]).flatMap { app.runtime.anyTab(withID: $0) } }
+      @MainActor func closed(_ id: String) -> Bool { tab(id).map { $0.liveState.pendingDeletion } ?? true }
+      @MainActor func says(_ words: String, _ b: any BrowserHandle) async {
+        _ = try? await b.evaluateJavaScript("document.querySelector('#news p').textContent = '\(words)'", userGesture: false)
+      }
+      @MainActor func reads(_ b: any BrowserHandle) async -> PageReading.Answer? { await RuleTweakRuntime.read(b, [PageQuestion(trigger)])?.answers.first }
+
+      try await ctx.clickRow(d, w, t["other"])
+      let other = try await ctx.readyBrowser(d, w, t["other"], fixtureReady: false)
+      try await ctx.waitUntil("Dew saw the first words on the other page", timeout: 10) { await reads(other)?.had == true }
+      try await ctx.clickRow(d, w, t["order"])
+      let order = try await ctx.readyBrowser(d, w, t["order"], fixtureReady: false)
+      try await ctx.waitUntil("and on this one", timeout: 10) { await reads(order)?.had == true }
+      await ctx.sleep(1)
+      await says("Delivered today", order)
+      ctx.expectEqual(await reads(order), .init(had: false, has: true), "what the page says now")
+      await ctx.sleep(3)
+      ctx.expect(!closed("order"), "never while it's shown")
+      try await ctx.clickRow(d, w, t["home"])
+      try await ctx.waitUntil("closed once left", timeout: 15) { closed("order") }
+      let toast = try ctx.unwrap(app.toasts.visibleToasts.last { $0.title == "Page marked as done" }, "its toast")
+      ctx.expect(toast.text.contains("” says “Delivered”"), "the toast says why", toast.text)
+      await ctx.sleep(0.6)
+      ctx.capture(w, "tweak-rule-closed")
+      ctx.expect(!closed("other"), "the page that still says the first words stays")
+      toast.action?.perform()
+      try await ctx.waitUntil("Undo brings it back", timeout: 5) { !closed("order") }
+    }
+
+    // In the foreground: the needs-you cards show only while Dew is the active app.
+    s.test("tweaks: a rule tells of a page in the background with a needs-you card (Go to page shows the page and ends it), and moves one to a folder in another workspace once it's left, with Undo",
+           timeout: 200, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let library = app.library, needsYou = app.services.needsYou
+      let status = PageTweakTarget(role: "region", name: "News")
+      func says(_ words: String) -> PageCondition { PageCondition(part: status, text: [words]) }
+      var parts = try ctx.unwrap(URLComponents(url: try ctx.fixture("/tweaks/page.html"), resolvingAgainstBaseURL: false), "fixture URL")
+      parts.host = "tweaks.localhost"
+      let page = try ctx.unwrap(parts.url, "URL")
+      let work = try await ctx.workspace(d, "Work", tree: [("work", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let t = try await ctx.workspace(d, "Telling", tree: [("home", []), ("order", [])], urls: [try ctx.fixture("/nav/a.html"), page])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: work.ws) }
+      let workID = try ctx.unwrap(UUID(uuidString: work.ws), "the other workspace")
+      @MainActor func add(_ name: String, _ words: String, _ action: RuleTweakStep) throws -> Tweak {
+        let trigger = RuleTrigger(had: says("The news"), has: says(words))
+        let rule = try library.addTweak(TweakRecipe(name: name, kind: .rule, scope: TweakWhere(site: "tweaks.localhost"),
+                                                    steps: [RuleTweakStep.when(trigger).value, action.value])).get()
+        ctx.onCleanup { library.removeTweak(id: rule.id) }
+        return rule
+      }
+      _ = try add("Tell me", "Changes requested", .needsYou)
+      _ = try add("File it", "Delivered", .moveAfterLeaving(seconds: 2, to: RulePlace(workspaceID: workID, folder: "Done")))
+      let orderID = try ctx.unwrap(UUID(uuidString: t["order"]), "the page")
+      let order = try ctx.unwrap(app.runtime.anyTab(withID: orderID), "its page")
+      @MainActor func now(_ words: String, _ b: any BrowserHandle) async {
+        _ = try? await b.evaluateJavaScript("document.querySelector('#news p').textContent = '\(words)'", userGesture: false)
+      }
+      @MainActor func card() -> NeedsYou.Entry? { needsYou.cards(for: needsYou.host(of: app)).first { $0.kind == .pageRule && $0.tabID == orderID } }
+
+      try await ctx.clickRow(d, w, t["order"])
+      let b = try await ctx.readyBrowser(d, w, t["order"], fixtureReady: false)
+      await ctx.sleep(1)
+      try await ctx.clickRow(d, w, t["home"])
+      try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["home"]) }
+      await ctx.sleep(1)
+      ctx.expect(card() == nil, "nothing to tell yet")
+      await now("Changes requested", b)
+      // Nobody touches anything: Dew's own look, about once a minute.
+      try await ctx.waitUntil("its card", timeout: 80) { card().flatMap { E2EViewFrames.frame("needsYou.card.\($0.id)", in: w) } != nil }
+      let entry = try ctx.unwrap(card(), "the card")
+      ctx.expectEqual(entry.title, "“Changes requested” on tweaks.localhost", "what it says, and the site")
+      ctx.expectEqual(entry.line, order.drawnRowTitle, "the page")
+      ctx.expectEqual(needsYou.gateLog.last { $0.id == entry.id }?.posts, false, "a card, so no notification")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "tweak-rule-needs-you")
+      let goTo = try ctx.unwrap(E2EViewFrames.frame("needsYou.goTo.\(entry.id)", in: w), "its Go to page")
+      await E2EInput.click(at: NSPoint(x: goTo.midX, y: goTo.midY), in: w)
+      try await ctx.waitUntil("the page shows and its card is gone", timeout: 5) { ctx.isDisplayed(d, w, t["order"]) && card() == nil }
+
+      await now("Delivered", b)
+      try await ctx.clickRow(d, w, t["home"])
+      try await ctx.waitUntil("moved once left", timeout: 15) { order.workspace?.id == workID }
+      ctx.expectEqual(order.folderID.flatMap { order.workspace?.folder(withID: $0)?.name }, "Done", "in its folder")
+      let toast = try ctx.unwrap(app.toasts.visibleToasts.last { $0.title.hasPrefix("Page moved to “Done” in") }, "its toast")
+      await ctx.sleep(0.6)
+      ctx.capture(w, "tweak-rule-moved")
+      toast.action?.perform()
+      try await ctx.waitUntil("Undo brings it back", timeout: 5) { order.workspace?.id.uuidString == t.ws && order.folderID == nil }
+      ctx.expect(library.workspace(withID: workID)?.folders.isEmpty == true, "and takes the folder it made away")
+      ctx.expect(ctx.isDisplayed(d, w, t["home"]), "without going to it")
+    }
 
     s.test("tweaks: a user command is a command under Yours; run, it goes to its workspace and opens its pages there, then runs Dew's command; a shortcut set for it is matched; off, it's gone",
            timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in

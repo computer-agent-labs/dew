@@ -31,6 +31,15 @@ extension AppServices {
                                          subtitle: "From other apps. It's in Settings › Pages & Links.", icon: "arrow.triangle.branch",
                                          sentiment: .positive, showsUndo: true))
     })
+    suggestions.add(GitHubRuleSuggestions(library: library, currentPage: { [weak self] in self?.windows.active?.focusedTab },
+                                          saw: { [weak self] in self?.ruleTweaks.saw($0, on: $1) == true }) { [weak self] in
+      guard let self,
+            case .success(let tweak) = library.addTweak(GitHubRuleSuggestions.recipe, source: TweakSource(by: "Dew", whileReading: "github.com")) else { return }
+      windows.registerUndo(title: "Close merged pull requests", menuName: "Tweak", stack: false, scope: .none,
+                           undo: { [weak library] in library?.removeTweak(id: tweak.id) }, cleanup: nil)
+      windows.present(toast: ActionToast(title: "Dew will mark merged pull requests as done", subtitle: "Change it in Settings › Tweaks",
+                                         icon: "checkmark.circle", sentiment: .positive, showsUndo: true))
+    })
     suggestions.add(ZoomSuggestions(pageZoom: { [weak self] host in self?.frontPageZoom(host) },
                                     siteZoom: { [weak self] host in self?.siteZoomEditor(host)?.zoomPercent ?? 100 },
                                     defaultZoom: { [weak self] in self?.windows.active?.commandSystem?.sitePreferenceEditor(host: nil, privateProfile: nil)?.zoomPercent ?? 100 },

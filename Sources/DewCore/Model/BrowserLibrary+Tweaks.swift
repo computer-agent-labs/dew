@@ -121,6 +121,14 @@ extension BrowserLibrary {
   public func pageTweaks(forHost host: String?) -> [Tweak] {
     tweaks.filter { PageTweakPlan.applies($0, toHost: host) }
   }
+
+  /// Every tweak that does something on `host`'s pages (the site menu): the page ones, commands that press something
+  /// there, and rules about them.
+  public func siteTweaks(forHost host: String?) -> [Tweak] {
+    tweaks.filter { t in
+      (t.recipe.knownKind == .page || t.recipe.knownKind == .rule || t.recipe.pressesPage) && PageTweakPlan.covers(t.recipe.scope.site, host: host)
+    }
+  }
 }
 
 /// What went wrong with a page tweak on this Mac (`BrowserLibrary.tweakTrouble`).

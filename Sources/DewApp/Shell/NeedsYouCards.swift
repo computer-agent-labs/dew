@@ -589,7 +589,7 @@ enum CornerCards {
     let arrow = here && !t3 && !key && !passwords ? NeedsYouGoToArrow(app: app, id: "needsYou.goTo.\(entry.id)") { [weak needsYou] in needsYou?.goTo(entry) } : nil
     let card = CornerCard(app: app, id: entry.id, icon: .symbol(key ? "lock.fill" : passwords ? "key.fill" : "hand.raised.fill"),
                               title: question.map { AgentPermissionModalView.question($0) } ?? entry.title,
-                              titleLines: key || passwords || permission ? 2 : 1,
+                              titleLines: key || passwords || permission || entry.kind == .pageRule ? 2 : 1,
                               body: key ? nil : t3 || permission ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line,
                               bodyLines: split || permission ? 1 : here ? 3 : 2,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below, accessory: arrow) { [weak needsYou] in
@@ -737,7 +737,7 @@ final class NeedsYouBelow: NSView, CornerPart {
       }
       // Its one main button, trailing, filled, at least 128 (design rule K3).
       parts.append(CornerButtonRow(app: app, buttons: [
-        PromptCard.Button(title: "Go to it", role: .mainAction, testID: "needsYou.goTo.\(entry.id)", shortcutEnabled: false) { [weak needsYou] in
+        PromptCard.Button(title: entry.kind == .pageRule ? "Go to page" : "Go to it", role: .mainAction, testID: "needsYou.goTo.\(entry.id)", shortcutEnabled: false) { [weak needsYou] in
           guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
           needsYou.goTo(entry)
         },

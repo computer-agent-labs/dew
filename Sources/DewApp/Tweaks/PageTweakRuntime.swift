@@ -34,6 +34,10 @@ final class PageTweakRuntime {
   /// Whether the tweaks still find what they act on (`PageTweakHealth`).
   private var health = PageTweakHealth()
   private var installed = false
+  /// A tweak shown on one page before the person keeps it (or in place of the one it changes): never saved, gone with nil.
+  var preview: (page: UUID, tweak: Tweak)? {
+    didSet { for id in Set([oldValue?.page, preview?.page].compactMap { $0 }) { update(id) } }
+  }
 
   init(services: AppServices) {
     self.services = services
@@ -82,7 +86,9 @@ final class PageTweakRuntime {
     guard let library, let runtime, let tab = page(id) else { return ("[]", []) }
     // Dew Agent's rule too (`dewAgentIsOff`): an incognito page, and a favorite while an incognito workspace is in front.
     let isPrivate = runtime.dewAgentIsOff(on: tab) || tab.workspace?.isPrivate == true
-    let plan = PageTweakPlan.plan(library.activeTweaks, host: SiteMatching.host(of: tab.url), workspaceID: tab.workspace?.id,
+    var tweaks = library.activeTweaks
+    if let preview, preview.page == id { tweaks = tweaks.filter { $0.id != preview.tweak.id } + [preview.tweak] }
+    let plan = PageTweakPlan.plan(tweaks, host: SiteMatching.host(of: tab.url), workspaceID: tab.workspace?.id,
                                   isPrivate: isPrivate)
     return (PageTweakPlan.json(plan), Set(plan.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) }))
   }
@@ -200,37 +206,113 @@ final class PageTweakRuntime {
     guard !tweaks.isEmpty else { return }
     for t in tweaks { library.tweaksPausedHere.insert(t.id) }
     let site = SiteMatching.host(of: url).map { SiteMatching.site(of: $0) } ?? tweaks[0].recipe.scope.site ?? "The page"
-    let title = tweaks.count == 1 ? "Paused \(tweaks[0].recipe.name)" : "Paused \(tweaks.count) tweaks"
+    let title = tweaks.count == 1 ? "Paused “\(tweaks[0].recipe.name)”" : "Paused \(tweaks.count) tweaks"
     let ids = tweaks.map(\.id)
-    services?.windows.present(toast: ActionToast(title: title, subtitle: "\(site) crashed with \(tweaks.count == 1 ? "it" : "them") on, on this Mac",
-                                                 icon: "wand.and.stars", sentiment: .negative, actionTitle: "Turn back on",
+    services?.windows.present(toast: ActionToast(title: title, subtitle: "\(site) crashed while \(tweaks.count == 1 ? "it was" : "they were") active on this Mac",
+                                                 icon: "pause.circle", sentiment: .negative, actionTitle: "Turn on",
                                                  action: { [weak library] in for id in ids { library?.tweaksPausedHere.remove(id) } }))
   }
 
-  /// "Tweaks are off for now", with Turn back on: at launch, when Dew opened with ⌥ held.
+  /// "Tweaks are off for now", with Turn on: at launch, when Dew opened with ⌥ held.
   func showHeldToast() {
     Task { @MainActor [weak self] in
       // Once a window is up to show it.
       try? await Task.sleep(for: .seconds(1))
       guard let self, let library, library.tweaksHeldThisLaunch else { return }
-      services?.windows.present(toast: ActionToast(title: "Tweaks are off for now", subtitle: "You held ⌥ as Dew opened",
-                                                   icon: "wand.and.stars", actionTitle: "Turn back on",
+      services?.windows.present(toast: ActionToast(title: "Tweaks are off for now", subtitle: "You held ⌥ when Dew opened",
+                                                   icon: "pause.circle", actionTitle: "Turn on",
                                                    action: { [weak library] in library?.setAllTweaksOff(false) }))
     }
   }
+
+  // MARK: Pressing something on the page
+
+  enum PressOutcome { case pressed, missing, several }
+
+  /// Clicks the one thing `target` names on `tab`'s page, as the person's own click.
+  func press(_ target: PageTweakTarget, on tab: BrowserTab, then: @escaping @MainActor (PressOutcome) -> Void) {
+    guard let runtime, !runtime.dewAgentIsOff(on: tab), let browser = runtime.browser(for: tab) else { return }
+    Task { @MainActor in
+      let found = await Self.find(target, in: browser, click: true)
+      then(found == 1 ? .pressed : found == 0 ? .missing : .several)
+    }
+  }
+
+  /// How many things `target` names on the page, clicking it when `click` and there's one. The page itself first, then its
+  /// frames of the same site (a player's).
+  static func find(_ target: PageTweakTarget, in browser: any BrowserHandle, click: Bool) async -> Int {
+    guard let tree = try? await browser.devToolsMethod("Page.getFrameTree", params: [:]) else { return 0 }
+    for (frame, host) in sameSiteFrames(object(tree)) {
+      let script = PageTweakScript.press(target, click: click, host: host)
+      let answer = try? await evaluate(browser, script, frame: frame, asPerson: click) as? [String: Any]
+      if let found = (answer?["found"] as? NSNumber)?.intValue, found > 0 { return found }
+    }
+    return 0
+  }
+
+  /// The main frame and every frame of its site under it, the page's first, each with its host.
+  static func sameSiteFrames(_ answer: [String: Any]) -> [(id: String, host: String)] {
+    func url(_ node: [String: Any]) -> URL? { ((node["frame"] as? [String: Any])?["url"] as? String).flatMap(URL.init(string:)) }
+    func site(_ node: [String: Any]) -> String? { url(node).flatMap { SiteMatching.host(of: $0) }.map { SiteMatching.site(of: $0) } }
+    guard let root = answer["frameTree"] as? [String: Any], let own = site(root) else { return [] }
+    var out: [(id: String, host: String)] = [], waiting = [root]
+    while !waiting.isEmpty, out.count < 20 {
+      let node = waiting.removeFirst()
+      if site(node) == own, let id = (node["frame"] as? [String: Any])?["id"] as? String, let host = url(node)?.host() { out.append((id, host.lowercased())) }
+      waiting += node["childFrames"] as? [[String: Any]] ?? []
+    }
+    return out
+  }
+
+  /// What `tweak` finds on the page it's previewed on: how many things its steps act on, and nil when it acts on the whole
+  /// page (or can't be read).
+  static func found(by tweak: Tweak, in browser: any BrowserHandle) async -> Int? {
+    guard let report = try? await evaluate(browser, PageTweakScript.report) as? [String: Any],
+          let own = report[tweak.id.uuidString] as? [String: Any], own["targeted"] as? Bool == true else { return nil }
+    return (own["found"] as? NSNumber)?.intValue
+  }
+
+  /// Whether the page seems to use `shortcut` itself: it says so (`accesskey`, `aria-keyshortcuts`), or a key listener on
+  /// the window, document or body names the key. A site that keeps its keys elsewhere can't be told.
+  static func seemsUsed(_ shortcut: Shortcut, in browser: any BrowserHandle) async -> Bool {
+    let key = String(shortcut.key.character).lowercased()
+    if let said = try? await evaluate(browser, PageTweakScript.declaredKeys) as? [String],
+       said.contains(where: { PageKeys.declares($0, key: key, modifiers: shortcut.modifiers) }) { return true }
+    var named = false
+    for owner in ["window", "document", "document.body"] where !named {
+      guard let answer = try? await browser.devToolsMethod("Runtime.evaluate", params: ["expression": owner, "objectGroup": Self.keysGroup]),
+            let id = (object(answer)["result"] as? [String: Any])?["objectId"] as? String,
+            let heard = try? await browser.devToolsMethod("DOMDebugger.getEventListeners", params: ["objectId": id]) else { continue }
+      let listeners = object(heard)["listeners"] as? [[String: Any]] ?? []
+      named = listeners.contains { listener in
+        guard ["keydown", "keyup", "keypress"].contains(listener["type"] as? String ?? ""),
+              let source = (listener["handler"] as? [String: Any])?["description"] as? String else { return false }
+        return PageKeys.names(source, key: key)
+      }
+    }
+    _ = try? await browser.devToolsMethod("Runtime.releaseObjectGroup", params: ["objectGroup": Self.keysGroup])
+    return named
+  }
+  private static let keysGroup = "dew-tweak-keys"
 
   // MARK: Dew's world for tweaks
 
   static func object(_ json: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:] }
 
-  /// Runs `script` in the tweaks' isolated world of the page's main frame; its result as JSON gives it.
-  static func evaluate(_ browser: any BrowserHandle, _ script: String) async throws -> Any? {
+  /// Runs `script` in the tweaks' isolated world of the page's main frame; its result as JSON gives it. `awaitsPromise`:
+  /// the script's promise is waited for. `asPerson`: it runs as the person's own act (a click may start a video).
+  static func evaluate(_ browser: any BrowserHandle, _ script: String, awaitsPromise: Bool = false, asPerson: Bool = false) async throws -> Any? {
     let tree = object(try await browser.devToolsMethod("Page.getFrameTree", params: [:]))
     guard let frame = ((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String else { return nil }
+    return try await evaluate(browser, script, frame: frame, awaitsPromise: awaitsPromise, asPerson: asPerson)
+  }
+
+  private static func evaluate(_ browser: any BrowserHandle, _ script: String, frame: String, awaitsPromise: Bool = false,
+                               asPerson: Bool) async throws -> Any? {
     let isolated = object(try await browser.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": frame, "worldName": Self.world]))
     guard let context = (isolated["executionContextId"] as? NSNumber)?.intValue else { return nil }
     let answer = object(try await browser.devToolsMethod("Runtime.evaluate", params: [
-      "expression": script, "contextId": context, "returnByValue": true,
+      "expression": script, "contextId": context, "returnByValue": true, "awaitPromise": awaitsPromise, "userGesture": asPerson,
     ]))
     return (answer["result"] as? [String: Any])?["value"]
   }

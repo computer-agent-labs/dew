@@ -151,6 +151,38 @@ final class PageTweakTests: XCTestCase {
     }
   }
 
+  /// The press script on real pages: what it clicks, and when it clicks nothing.
+  func testAPressFindsTheOneThingItNames() async throws {
+    let next = PageTweakTarget(role: "button", name: "Next")
+    let hit = #"onclick="document.body.dataset.hits = Number(document.body.dataset.hits || 0) + 1""#
+    let cases: [(String, PageTweakTarget, String, found: Int, hits: Int)] = [
+      ("its name", next, "<button \(hit)>Next</button><button>Next season</button>", 1, 1),
+      ("the start of its name", PageTweakTarget(role: "link", name: "Next Episode"),
+       ##"<a href="#a" \##(hit)>Next Episode: The Storm</a><a href="#b">Next Episodes</a>"##, 1, 1),
+      ("a player's, hidden while the pointer rests", next, #"<div style="visibility: hidden"><button aria-label="Next" \#(hit)>x</button></div>"#, 1, 1),
+      ("the one on screen", next, #"<button style="display: none">Next</button><button \#(hit)>Next</button>"#, 1, 1),
+      ("one link drawn twice", PageTweakTarget(role: "link", name: "Next"), ##"<a href="#n" \##(hit)>Next</a><a href="#n" \##(hit)>Next</a>"##, 1, 1),
+      ("its selector", PageTweakTarget(role: "button", name: "Gone", selector: "[data-t=next]"), "<div data-t=next \(hit)>go</div>", 1, 1),
+      ("its longer name before its selector", PageTweakTarget(role: "button", name: "Next episode", selector: "#delete"),
+       "<button \(hit)>Next episode: The Storm</button><button id=delete onclick='document.body.dataset.hits = 9'>Delete</button>", 1, 1),
+      ("two of them", next, "<button \(hit)>Next</button><button \(hit)>Next</button>", 2, 0),
+      ("off", next, "<button disabled \(hit)>Next</button>", 0, 0),
+      ("nothing", next, "<p>Next</p>", 0, 0),
+    ]
+    let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+    try await DOMTestWebViewPool.shared.withView(frame: frame) { view in
+      for (what, target, html, found, hits) in cases {
+        try await view.load(html: "<body>\(html)</body>", baseURL: URL(string: "https://example.com/")!, frame: frame, sources: []) { _ in }
+        let looked = try await view.evalJS(PageTweakScript.press(target, click: false)) as? [String: Any]
+        XCTAssertEqual(looked?["found"] as? Int, found, "\(what): looking")
+        _ = try await view.evalJS(PageTweakScript.press(target, click: true, host: "another.example"))
+        _ = try await view.evalJS(PageTweakScript.press(target, click: true, host: "example.com"))
+        let clicks = try await view.evalJS("Number(document.body.dataset.hits || 0)") as? Int
+        XCTAssertEqual(clicks, hits, "\(what): clicks")
+      }
+    }
+  }
+
   func testWhatCountsAsAnchored() {
     for s in ["#promo", "section#news", "[data-testid=\"shelf\"]", "div[aria-label=\"Ads\"]", "#feed > div[data-ad]"] {
       XCTAssertTrue(PageTweakCheck.isAnchored(s), s)
