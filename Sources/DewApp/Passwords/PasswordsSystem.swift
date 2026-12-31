@@ -186,6 +186,7 @@ final class PasswordsSystem {
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
     // A touch on the list's highlighted row: its proof is the yes, so the fill asks nothing more.
     controller.onTouchedRowAction = { [weak self] tabID, action, proof in self?.perform(action, tabID: tabID, proof: proof) }
+    controller.offersUnsureLogins = true
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
     controller.onSavedThroughPanel = { Analytics.capture(.passwordSaved) }
     controller.onSavedStrongPassword = { [weak self] _ in
@@ -454,18 +455,26 @@ final class PasswordsSystem {
 
   // MARK: Title bar
 
-  /// The key button shows when login fields are found, or a save is pending.
+  /// The key button shows when login fields are found, or there's a login to save.
   func showsKeyButton(tabID: UUID) -> Bool {
-    controller.isActive && (controller.tabsWithLoginFields.contains(tabID) || controller.pendingSaves[tabID] != nil)
+    controller.isActive && (controller.tabsWithLoginFields.contains(tabID) || offersSave(tabID: tabID))
   }
+
+  /// The key button offers to save a login: a prompt left unanswered, or one that may not have been sent.
+  func offersSave(tabID: UUID) -> Bool { controller.pendingSaves[tabID] != nil || controller.hasUnsureLogin(tabID: tabID) }
 
   func pendingSave(tabID: UUID) -> PasswordsController.PendingSave? { controller.pendingSaves[tabID] }
 
-  /// Key button: the save prompt when one is pending, else the logins for the page (credentials modal), else
+  /// Key button: the save prompt when there's a login to save, else the logins for the page (credentials modal), else
   /// Preferences › Passwords.
   func keyButtonAction(tabID: UUID) {
     if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar {
       presentSaveModal(pending, for: tabID)
+      return
+    }
+    if controller.offerUnsureLogin(tabID: tabID) {
+      // Asked already where the page is the key window's (`pendingSaveDidChange`), or by the password app's own panel.
+      if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar, env.modals.modal == nil { presentSaveModal(pending, for: tabID) }
       return
     }
     // Apple Passwords answers by site: its logins for this one are asked for first, then the same choice is made.

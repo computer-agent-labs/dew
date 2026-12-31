@@ -1353,6 +1353,71 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertLessThan(try XCTUnwrap(delay), 50, "saved in the same turn, not after a pause")
   }
 
+  // MARK: Buttons that don't send the form
+
+  /// Which clicks count as sending the login: the form's own submit button does, and any button where the form shows
+  /// none; another button beside a submit button the person can see (Cancel, Show) says `unsure`.
+  func testAButtonBesideTheFormsSubmitButtonIsNotSureToHaveSentIt() async throws {
+    let rows: [(name: String, buttons: String, unsure: Bool)] = [
+      ("Cancel", #"<button id="b" type="button">Cancel</button><button type="submit">Sign in</button>"#, true),
+      ("a role=button Show", #"<span id="b" role="button">Show</span><input type="submit" value="Sign in">"#, true),
+      ("beside a submit button that's off for now", #"<button id="b" type="button">Show</button><button type="submit" disabled>Sign in</button>"#, true),
+      ("outside the form", #"<button type="submit">Sign in</button></form><button id="b">Cancel</button>"#, true),
+      ("the submit button", #"<button type="button">Cancel</button><button id="b" type="submit">Sign in</button>"#, false),
+      ("a submit button tied to the form from outside", #"<button type="button">Cancel</button></form><button id="b" form="f">Sign in</button>"#, false),
+      ("no submit button", #"<button id="b" type="button">Sign in</button>"#, false),
+      ("a hidden submit button", #"<button id="b" type="button">Sign in</button><input type="submit" style="display:none">"#, false),
+      ("a submit button out of reach", #"<button id="b" type="button">Sign in</button><input type="submit" style="position:absolute;left:-9999px">"#, false),
+    ]
+    for row in rows {
+      try await load("<form id='f' action='javascript:void(0)' onsubmit='return false'><input id='u' name='username' \(Self.field)><input id='p' type='password' \(Self.field)>\(row.buttons)</form>")
+      try await js("document.getElementById('p').focus(); document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2'; document.getElementById('b').click(); 0")
+      try await until { self.recorder.last("submit") != nil }
+      XCTAssertEqual(recorder.last("submit")?["username"] as? String, "octo", row.name)
+      XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2", row.name)
+      XCTAssertEqual(recorder.last("submit")?["how"] as? String, row.unsure ? "unsure" : nil, row.name)
+    }
+  }
+
+  /// After a click that may not have sent the login, the form going or the page leaving with the same password says no
+  /// more; another password, or really sending it, does.
+  func testWhatFollowsAButtonThatMayNotHaveSentTheLogin() async throws {
+    let gone = "document.getElementById('f').remove();", leave = "window.dispatchEvent(new Event('pagehide'));"
+    let retype = "document.getElementById('p').value = 'hunter3';"
+    let rows: [(name: String, onCancel: String, then: String, hows: [String])] = [
+      ("Cancel takes the form away", gone, "", ["octo hunter2 unsure"]),
+      ("the form goes later", "", gone, ["octo hunter2 unsure"]),
+      ("the page leaves", "", leave, ["octo hunter2 unsure"]),
+      ("Cancel again", "", "document.getElementById('b').click();", ["octo hunter2 unsure"]),
+      ("another password, then the form goes", "", retype + gone, ["octo hunter2 unsure", "octo hunter3 sent"]),
+      ("sent after all", "", "document.getElementById('f').requestSubmit();", ["octo hunter2 unsure", "octo hunter2 sent"]),
+      ("sent after all, then the page leaves", "", "document.getElementById('f').requestSubmit();" + leave, ["octo hunter2 unsure", "octo hunter2 sent"]),
+      ("the button sends the form itself", "document.getElementById('f').requestSubmit();", "", ["octo hunter2 sent"]),
+    ]
+    for row in rows {
+      try await load("<form id='f' action='javascript:void(0)' onsubmit='return false'><input id='u' name='username' \(Self.field)><input id='p' type='password' \(Self.field)><button id='b' type='button'>Cancel</button><button type='submit'>Sign in</button></form>")
+      try await js("""
+        document.getElementById('b').addEventListener('click', function () { \(row.onCancel) });
+        document.getElementById('p').focus(); document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2';
+        document.getElementById('b').click(); 0
+        """)
+      try await until { self.recorder.last("submit") != nil }
+      try await settle()
+      if !row.then.isEmpty { try await js(row.then + " 0"); try await settle() }
+      let sent = recorder.all("submit").map { "\($0.body["username"] ?? "") \($0.body["password"] ?? "") \($0.body["how"] ?? "sent")" }
+      XCTAssertEqual(sent, row.hows, row.name)
+    }
+  }
+
+  /// The script's own 0 ms timers have run and their messages are here.
+  private func settle() async throws {
+    let before = recorder.all("settled").count
+    try await js("""
+      setTimeout(function () { setTimeout(function () { window.dew.postMessage('\(PasswordsPageScript.messageName)', '{"type":"settled"}'); }, 0); }, 0); 0
+      """)
+    try await until { self.recorder.all("settled").count > before }
+  }
+
   // MARK: The shared field watch
 
   /// A page that keeps changing and has no field at all. The two scripts share one observer, and nothing scans for

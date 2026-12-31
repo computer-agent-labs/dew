@@ -88,8 +88,8 @@ final class StrongPasswordTests: XCTestCase {
     send(controller, #"{"type":"focus","token":"\#(token)","field":"\#(field)","fieldId":3,"rect":{"x":1,"y":2,"width":240,"height":30},"dpr":2,"empty":true,"typed":""}"#)
   }
 
-  private func submit(_ controller: PasswordsController, _ username: String, _ password: String) {
-    send(controller, #"{"type":"submit","token":"\#(token)","username":"\#(username)","password":"\#(password)"}"#)
+  private func submit(_ controller: PasswordsController, _ username: String, _ password: String, how: String = "sent") {
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"\#(username)","password":"\#(password)","how":"\#(how)"}"#)
   }
 
   /// The person focuses the new-password box and takes the row at `index`.
@@ -315,6 +315,20 @@ final class StrongPasswordTests: XCTestCase {
       XCTAssertEqual(prompts.map(\.isUpdate), asks ? [true] : [], "after \(wait) s")
       XCTAssertEqual(try store.password(host: "example.com", username: "ada"), asks ? first : second)
     }
+  }
+
+  /// A button beside the submit button (a "Create account" that isn't one): the picked password is saved as ever, and
+  /// the form really sent after it saves and says nothing twice.
+  func testAPickedPasswordIsSavedOnceWhicheverButtonSentIt() async throws {
+    let controller = makeController()
+    controller.offersUnsureLogins = true
+    let password = try await pick(controller)
+    submit(controller, "ada", password, how: "unsure")
+    XCTAssertEqual(try store.password(host: "example.com", username: "ada"), password)
+    submit(controller, "ada", password)
+    XCTAssertEqual(saved, 1)
+    XCTAssertEqual(prompts, [])
+    XCTAssertFalse(controller.hasUnsureLogin(tabID: tab), "nothing left to offer")
   }
 
   func testAnotherPasswordAppsPanelIsTheOnlyAskAndTheCopyStaysUntilItSaves() async throws {

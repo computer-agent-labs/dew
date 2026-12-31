@@ -1410,7 +1410,7 @@ final class TitlePill: NSView {
       },
       ToolTip(on: passwords, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
-        return [DewToolTip(self.app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords")]
+        return [DewToolTip(self.app.passwords?.offersSave(tabID: tab.id) == true ? "Save password" : "Passwords")]
       },
       ToolTip(on: widthFit, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }

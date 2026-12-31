@@ -156,6 +156,9 @@ public final class PasswordsController {
   /// The page the save prompt was shown for, and the login it shows (`promptDidShow`). A later login on that page
   /// replaces its pending save (a page's own form after its frame's), but the prompt still shows the first one.
   private var promptedSave: (tabID: UUID, host: String, username: String)?
+  /// Per page, a login that may not have been sent, for the key button (`PasswordsController+SignInOutcome.swift`).
+  var unsureLogins: [UUID: UnsureLogin] = [:]
+  @ObservationIgnored var unsureExpiries: [UUID: Task<Void, Never>] = [:]
   public private(set) var tabsWithLoginFields: Set<UUID> = []
   /// Tabs where Dew Agent hands a sign-in to the person, or signs in, while another password manager is the default
   /// (`watchForAgent`): the login script runs there only to notice the person's own sign-in and to take Dew Agent's fill,
@@ -196,6 +199,7 @@ public final class PasswordsController {
     didSet {
       if !isActive {
         deactivateManualFills()
+        for tabID in Array(unsureLogins.keys) { forgetUnsureLogin(tabID: tabID) }
       }
     }
   }
@@ -265,6 +269,8 @@ public final class PasswordsController {
   @ObservationIgnored public var onSavedThroughPanel: () -> Void = {}
   /// A new login was saved with a strong password the person picked, with no prompt.
   @ObservationIgnored public var onSavedStrongPassword: (UUID) -> Void = { _ in }
+  /// The app has a key button for a login that may not have been sent (`unsureLogins`); without one, none is kept.
+  @ObservationIgnored public var offersUnsureLogins = false
   /// Whether the tab's page is a private one: no strong passwords there, which would leave a record behind.
   @ObservationIgnored public var isPrivatePage: (UUID) -> Bool = { _ in false }
   /// A person clicked a login field while the store needs connecting (`PasswordStore.needsConnecting`): connect it, and
@@ -386,7 +392,7 @@ public final class PasswordsController {
     if !isActive {
       switch message {
       case .fields, .username: break
-      case let .submit(_, rawUsername, password):
+      case let .submit(_, rawUsername, password, _):
         let username = rawUsername.isEmpty ? recentUsername(tabID: tabID, frameHost: frameHost) ?? "" : rawUsername
         if !username.isEmpty, let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) {
           let existing = try? store.password(host: frameHost, username: username)
@@ -584,7 +590,8 @@ public final class PasswordsController {
     case let .username(_, username):
       recentUsernames[tabID] = (frameHost, username, now())
 
-    case let .submit(_, rawUsername, password):
+    case let .submit(_, rawUsername, password, how):
+      if how == .sent { forgetUnsureLogin(tabID: tabID) }
       // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
       guard store.canSave else { return true }
       let username = rawUsername.isEmpty ? recentUsername(tabID: tabID, frameHost: frameHost) ?? "" : rawUsername
@@ -595,7 +602,10 @@ public final class PasswordsController {
       // password would ask the person for Touch ID.
       var pending = pendingSave(frameHost: frameHost, username: username, password: password)
       pending?.overPlainHTTP = overPlainHTTP
-      offerSave(tabID: tabID, pending)
+      switch how {
+      case .sent: offerSave(tabID: tabID, pending)
+      case .unsure: holdUnsureLogin(tabID: tabID, frameHost: frameHost, pending)
+      }
     }
     return true
   }
@@ -612,14 +622,17 @@ public final class PasswordsController {
   /// panel (Apple Passwords connected), that panel asks instead.
   func offerSave(tabID: UUID, _ pending: PendingSave?) {
     // With neither an account nor a folder to keep it, a save would only fail ("Sign in to save passwords"): no prompt.
-    guard store.canSave, let pending, declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) != true,
-          pendingSaves[tabID] != pending else { return }
+    guard store.canSave, let pending, !isDeclined(pending, tabID: tabID), pendingSaves[tabID] != pending else { return }
     if store.savesThroughPanel {
       saveThroughPanel(tabID: tabID, pending)
       return
     }
     pendingSaves[tabID] = pending
     onPendingSave(tabID, pending)
+  }
+
+  func isDeclined(_ pending: PendingSave, tabID: UUID) -> Bool {
+    declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) == true
   }
 
   /// The login to the password app, whose panel is the only ask. Its Not Now (or a site set to Never there) holds for
@@ -1411,6 +1424,7 @@ public final class PasswordsController {
   public func dismissSave(tabID: UUID) {
     if let pending = pendingSaves[tabID] {
       declined[tabID, default: []].insert(SavedCredential(host: pending.host, username: pending.username).id)
+      if let unsure = unsureLogins[tabID], isDeclined(unsure.login, tabID: tabID) { forgetUnsureLogin(tabID: tabID) }
     }
     pendingSaves[tabID] = nil
   }
@@ -1469,6 +1483,7 @@ public final class PasswordsController {
     if promptedSave?.tabID == tabID { promptedSave = nil }
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil
+    forgetUnsureLogin(tabID: tabID)
     panelSaves[tabID] = nil
     recentUsernames[tabID] = nil
     strongPicks[tabID] = nil
@@ -1479,11 +1494,13 @@ public final class PasswordsController {
 
   /// A page that goes with its save unanswered, handing it to `successor`: a site's sign-in pop-up that closes once its
   /// login is submitted, whose save the page that opened it asks about. Logins declined in it stay declined there; a
-  /// save `successor` has pending already is kept. Returns the save `successor` now has from it.
+  /// save `successor` has pending already is kept. Returns the save `successor` now has from it. A login that may not have
+  /// been sent goes to `successor`'s key button, which asks nothing.
   @discardableResult
   public func tabDidClose(_ tabID: UUID, handingSaveTo successor: UUID) -> PendingSave? {
     let pending = pendingSaves[tabID]
     let wasPrompted = promptedSave?.tabID == tabID
+    moveUnsureLogin(from: tabID, to: successor)
     if let picks = strongPicks[tabID] { strongPicks[successor, default: []] += picks }
     if let declinedHere = declined[tabID] { declined[successor, default: []].formUnion(declinedHere) }
     tabDidClose(tabID)

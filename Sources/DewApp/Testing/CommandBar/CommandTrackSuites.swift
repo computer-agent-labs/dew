@@ -1049,6 +1049,85 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(passwords.pendingSave(tabID: tab) == nil, "nothing left pending for the page \(how)")
       }
 
+      s.test("passwords: Cancel and Show on a sign-in ask nothing; the key button offers the login and a real sign-in asks", timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+        let tabID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/cancel-login.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("the page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        // Each message is counted once the app has handled it, and any prompt it raised is noted.
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let forward = app.runtime.onScriptMessage
+        var handled = 0, asked = 0
+        app.runtime.onScriptMessage = { name, body, origin, isMainFrame, id in
+          forward?(name, body, origin, isMainFrame, id)
+          guard name == PasswordsPageScript.messageName, id == tab, body.contains("\"submit\"") else { return }
+          handled += 1
+          if case .savePassword? = system.env.modals.modal { asked += 1 }
+        }
+        ctx.onCleanup { app.runtime.onScriptMessage = forward }
+        @MainActor func open() async throws {
+          _ = try await ctx.js(browser, "(window.__old = true)")
+          browser.reload(ignoringCache: false)
+          try await ctx.waitForJS(browser, "!window.__old && window.__ready === true && !!document.getElementById('p')", timeout: 15)
+          try await ctx.waitUntil("the login form is found", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        }
+        @MainActor func press(_ button: String, as username: String) async throws {
+          let before = handled
+          _ = try await ctx.js(browser, """
+            (function () { var u = document.getElementById('u'), p = document.getElementById('p'); p.focus();
+              u.value = '\(username)'; p.value = 'e2e-cancel-pass'; document.getElementById('\(button)').click(); return true; })()
+            """)
+          try await ctx.waitUntil("the app heard of \(button)", timeout: 5) { handled > before }
+        }
+        @MainActor func expectOffered(_ username: String) async throws {
+          ctx.expect(passwords.showsKeyButton(tabID: tab) && passwords.offersSave(tabID: tab), "the key button offers the login")
+          passwords.keyButtonAction(tabID: tab)
+          try await ctx.waitUntil("the key button asks to save", timeout: 5) {
+            if case .savePassword(_, let name, "e2e-cancel-pass", _)? = system.env.modals.modal { return name == username } else { return false }
+          }
+        }
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+
+        try await ctx.step("Show") {
+          try await open()
+          try await press("show", as: "e2e-show")
+          ctx.expectEqual(asked, 0, "Show asks nothing")
+          try await expectOffered("e2e-show")
+          system.env.modals.dismiss()
+          passwords.controller.dismissSave(tabID: tab)
+        }
+
+        try await ctx.step("Cancel, which takes the form away") {
+          try await open()
+          try await press("cancel", as: "e2e-cancel")
+          await ctx.sleep(0.5)
+          ctx.expect(system.env.modals.modal == nil && asked == 0, "Cancel asks nothing")
+          try await UISuites().windowAtRest(ctx, "canceled", in: w)
+          ctx.capture(w, "sign-in-canceled")
+          try await expectOffered("e2e-cancel")
+          try await UISuites().windowAtRest(ctx, "Save password modal settled", in: w)
+          ctx.capture(w, "sign-in-canceled-key-button")
+          system.env.modals.dismiss()
+          passwords.controller.dismissSave(tabID: tab)
+        }
+
+        try await ctx.step("signed in after Show") {
+          try await open()
+          try await press("show", as: "e2e-signs-in")
+          ctx.expectEqual(asked, 0, "Show asks nothing")
+          try await press("go", as: "e2e-signs-in")
+          try await ctx.waitUntil("\"Save password?\" asks", timeout: 5) {
+            if case .savePassword(_, "e2e-signs-in", _, _)? = system.env.modals.modal { return true } else { return false }
+          }
+          ctx.expect(!passwords.controller.hasUnsureLogin(tabID: tab), "nothing kept beside it")
+          system.env.modals.dismiss()
+          passwords.controller.dismissSave(tabID: tab)
+        }
+      }
+
       s.test("passwords: \"Save password?\" goes with its page when it's marked done or its workspace is deleted", timeout: 90,
              requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()

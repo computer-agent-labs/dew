@@ -11,7 +11,7 @@ import Foundation
 /// | `focus`, `field` `newPassword` | the same for a new-password box, only where the app suggests passwords (`userScript(suggestsPasswords:)`) | the above, `filled` (it holds the password Dew filled), and the box's rules: `min`, `max`, `rules`, `pattern` |
 /// | `hide` / `blur` | the field got text / lost focus | |
 /// | `key` | ↑ ↓ ⏎ ⎋ in the field while the suggestions show | `key` |
-/// | `submit` | a form with a password was submitted / the page is left / the form disappeared (a sign-up or change-password form's new password) | `username`, `password` |
+/// | `submit` | a form with a password was submitted / the page is left / the form disappeared (a sign-up or change-password form's new password) | `username`, `password`, `how` (`unsure`: a button beside the form's submit button was pressed; not there when it was sent) |
 /// | `username` | a username-only step was submitted (two-step logins) | `username` |
 /// | `offset` | (top frame) position of a sub-frame's field in the page | `x`, `y` |
 ///
@@ -227,6 +227,8 @@ public enum PasswordsPageScript {
   // The strong password Dew filled last, and whether the box that repeats it has had it (`repeatMade`).
   var made = '', madeRepeated = false;
   var listShowing = false, highlighted = false, lastPosted = null;
+  // The password in the form when a button that may not send it was pressed (`maySend`), and the one last reported so.
+  var unsurePass = null, unsurePosted = null;
   // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
   // this script is eager. `watchHandle` is the watch's { wake() }.
   var NATIVE = fields.native === true, watchHandle = null;
@@ -1379,9 +1381,26 @@ public enum PasswordsPageScript {
     }
     return false;
   }
-  function capture(form, useRetiring) {
-    var pass = (watchedNew && !isCodeLikePass(watchedNew) && watchedNew.value) ? watchedNew
+  function watchedPassword() {
+    return (watchedNew && !isCodeLikePass(watchedNew) && watchedNew.value) ? watchedNew
       : (watchedPass && !isCodeLikePass(watchedPass) ? watchedPass : null);
+  }
+  // Whether pressing `b` sends the form a login is in: its own submit button, or any button where it shows none a person
+  // can reach (some pages hide it and sign in with another). Beside one that shows, another button is a Cancel or a Show.
+  function maySend(b, form) {
+    var pass = watchedPassword();
+    form = form || (pass && formOf(pass));
+    if (!form || (isSubmitControl(b) && formOf(b) === form)) return true;
+    var controls = allFormControls(form);
+    for (var i = 0; i < controls.length; i++) {
+      if (isSubmitControl(controls[i]) && visible(controls[i]) && fields.inReach(controls[i])) return false;
+    }
+    return true;
+  }
+  // Reports the login in `form`, or in the watched fields. `how`: 'unsure', a button that may not have sent it was
+  // pressed; 'left', the form or the page went, which says no more than such a press did; else it was sent.
+  function capture(form, useRetiring, how) {
+    var pass = watchedPassword();
     var user = watchedUser && !isCodeLikeUser(watchedUser) ? watchedUser : null;
     if (form && form.querySelectorAll) {
       var controls = allFormControls(form), inputs = [];
@@ -1414,10 +1433,17 @@ public enum PasswordsPageScript {
     var password = pass ? String(pass.value || '') : '';
     var username = user ? String(user.value || '').trim() : '';
     if (password) {
-      var key = username + '\u0001' + password;
-      if (key === lastPosted) return;
+      var key = username + '\u0001' + password, unsure = how === 'unsure' || (how === 'left' && password === unsurePass);
+      if (!unsure) unsurePass = null;
+      // Really sent after an unsure press: reported again.
+      if (key === lastPosted && (unsure || unsurePosted === null)) return;
+      // Taken away by the press itself, the form can have lost its username.
+      if (unsure && !username && password === unsurePosted) return;
       lastPosted = key;
-      post({ __proto__: null, type: 'submit', token: token, username: username.slice(0, 512), password: password.slice(0, 1024) }, useRetiring);
+      unsurePosted = unsure ? password : null;
+      var sent = { __proto__: null, type: 'submit', token: token, username: username.slice(0, 512), password: password.slice(0, 1024) };
+      if (unsure) sent.how = 'unsure';
+      post(sent, useRetiring);
     } else if (username && !(pass && pass.isConnected)) {
       var ukey = username + '\u0001';
       if (ukey === lastPosted) return;
@@ -2561,13 +2587,16 @@ public enum PasswordsPageScript {
     }
     if (formHasPass ||
         (watchedPass && watchedPass.value) || (watchedNew && watchedNew.value) || userStep) {
-      var clickGen = streamGen;
-      setTimer(window, function () { if (clickGen === streamGen) capture(form); }, 0);
+      var clickGen = streamGen, how = maySend(b, form) ? 'sent' : 'unsure';
+      // Kept now: the page may take the form away before the timer.
+      var typed = how === 'unsure' ? watchedPassword() : null;
+      if (typed) unsurePass = String(typed.value || '');
+      setTimer(window, function () { if (clickGen === streamGen) capture(form, false, how); }, 0);
     }
   }
   function onWinPageHide() {
     dropLateFill();
-    capture();
+    capture(null, false, 'left');
     made = '';
     streamGen++;
     focusSeq++;
@@ -2743,7 +2772,7 @@ public enum PasswordsPageScript {
     var newDetached = !!(watchedNew && !watchedNew.isConnected);
     var userDetached = !!(watchedUser && !watchedUser.isConnected);
     var gone = passDetached || newDetached || (userDetached && !watchedPass && !watchedNew);
-    if (gone) capture();
+    if (gone) capture(null, false, 'left');
     if (watchedPass && (passDetached || wasRemovedInRecords(records, watchedPass))) { retireBinding(watchedPass); watchedPass = null; }
     if (watchedNew && (newDetached || wasRemovedInRecords(records, watchedNew))) { retireBinding(watchedNew); watchedNew = null; }
     if (watchedUser && (userDetached || wasRemovedInRecords(records, watchedUser))) { retireBinding(watchedUser); watchedUser = null; }
@@ -2877,7 +2906,7 @@ public enum PasswordsPageScript {
     lastSelectedForm = null;
     var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
                (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
-    if (gone) { try { capture(null, true); } catch (e) {} }
+    if (gone) { try { capture(null, true, 'left'); } catch (e) {} }
     var oldToken = token;
     var hadState = !!oldToken && (streamPosted || announced || listShowing || focusSent);
     token = safeToken();
@@ -2902,6 +2931,8 @@ public enum PasswordsPageScript {
     reportedMeta = null;
     announced = false;
     lastPosted = null;
+    unsurePass = null;
+    unsurePosted = null;
     if (NativeWeakSet) { watchedInputs = new NativeWeakSet(); codeInputs = new NativeWeakSet(); }
     clearWatchedRoots();
     if (TypeSeen) { notLogin = new TypeSeen(); fieldBindings = new TypeSeen(); }
@@ -3035,6 +3066,9 @@ public enum PasswordsPageMessage: Equatable, Sendable {
   public enum Field: String, Sendable { case username, password, code, newPassword }
   public enum Key: String, Sendable { case up, down, enter, escape }
 
+  /// How a login left its form: sent, or a button beside the form's submit button was pressed (Cancel, Show), which may
+  /// not have sent it.
+  public enum Sent: String, Sendable { case sent, unsure }
   /// What a new-password box says of itself.
   public struct NewPassword: Equatable, Sendable {
     /// It still holds the password Dew filled.
@@ -3054,14 +3088,14 @@ public enum PasswordsPageMessage: Equatable, Sendable {
   case blur(token: String, seq: Int?, detached: Bool = false)
   case reset(token: String)
   case key(token: String, key: Key)
-  case submit(token: String, username: String, password: String)
+  case submit(token: String, username: String, password: String, how: Sent = .sent)
   case username(token: String, username: String)
   case offset(token: String, x: Double, y: Double)
 
   public var token: String {
     switch self {
     case .fields(let t, _, _), .focus(let t, _, _, _, _, _, _, _, _), .hide(let t, _), .blur(let t, _, _), .reset(let t), .key(let t, _),
-         .submit(let t, _, _), .username(let t, _), .offset(let t, _, _):
+         .submit(let t, _, _, _), .username(let t, _), .offset(let t, _, _):
       return t
     }
   }
@@ -3119,7 +3153,7 @@ public enum PasswordsPageMessage: Equatable, Sendable {
       return .key(token: token, key: key)
     case "submit":
       guard let username = string("username", max: 512), let password = string("password", max: 1024), !password.isEmpty else { return nil }
-      return .submit(token: token, username: username, password: password)
+      return .submit(token: token, username: username, password: password, how: string("how", max: 16).flatMap(Sent.init(rawValue:)) ?? .sent)
     case "username":
       guard let username = string("username", max: 512), !username.isEmpty else { return nil }
       return .username(token: token, username: username)
