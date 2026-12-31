@@ -4,7 +4,10 @@ Run: python3 -m unittest discover -s scripts/tests
 """
 import importlib.util
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "check-release-e2e.py"
 spec = importlib.util.spec_from_file_location("check_release_e2e", SCRIPT)
@@ -80,6 +83,24 @@ class Twins(unittest.TestCase):
         for name, (shipped, tested) in cases.items():
             with self.subTest(name):
                 self.assertNotEqual(self.diff(shipped, tested), [])
+
+
+class WhereXcodebuildWrites(unittest.TestCase):
+    def test_packages_and_logs_stay_in_the_checkouts_build_folder(self):
+        # Xcode's default DerivedData gets a folder per checkout path (about 0.9 GB of packages) that nothing removes.
+        with tempfile.TemporaryDirectory() as root:
+            project = Path(root, "Dew.xcodeproj")
+            done = subprocess.CompletedProcess([], 0, stdout=dump("Release"), stderr="")
+            with mock.patch.object(check.subprocess, "run", return_value=done) as run:
+                check.settings(str(project), "Release")
+            args = run.call_args.args[0]
+            build = Path(root).resolve() / "build"
+            packages = Path(args[args.index("-clonedSourcePackagesDirPath") + 1])
+            logs = Path(next(a for a in args if a.startswith("-IDECustomDerivedDataLocation=")).split("=", 1)[1])
+            for path in (packages, logs):
+                self.assertTrue(path.is_relative_to(build), path)
+            # Where `make build` resolves them, so a checkout that has built reuses its packages.
+            self.assertEqual(packages, build / "DerivedData" / "SourcePackages")
 
 
 if __name__ == "__main__":

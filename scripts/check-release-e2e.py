@@ -17,6 +17,7 @@ runs it when project.yml or Config/ changed, and in every full run.
 Exits 0 when they match, 1 with each difference on its own line, 2 when xcodebuild couldn't say.
 """
 import argparse
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -109,8 +110,16 @@ def differences(shipped, tested):
 
 
 def settings(project, configuration):
+    # Everything xcodebuild writes stays in the checkout's git-ignored build/, not in a folder of
+    # ~/Library/Developer/Xcode/DerivedData per checkout path that nothing removes (about 0.9 GB of packages each).
+    # -derivedDataPath needs -scheme, which -alltargets has none of, so: the packages go where `make build` resolves
+    # them (reused when it has), and the logs xcodebuild still keeps go to a folder of their own (the user default
+    # IDECustomDerivedDataLocation, as an argument). Neither changes a setting: -alltargets builds in build/ itself.
+    build = Path(project).resolve().parent / "build"
     out = subprocess.run(["xcodebuild", "-project", project, "-alltargets", "-configuration", configuration,
-                          "-showBuildSettings"], text=True, capture_output=True)
+                          "-clonedSourcePackagesDirPath", str(build / "DerivedData" / "SourcePackages"),
+                          f"-IDECustomDerivedDataLocation={build / 'DerivedData-settings'}", "-showBuildSettings"],
+                         text=True, capture_output=True)
     if out.returncode != 0:
         sys.exit(f"check-release-e2e: xcodebuild -showBuildSettings ({configuration}) failed: {out.stderr.strip()[-600:]}")
     found = parse(out.stdout)
