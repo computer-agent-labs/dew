@@ -1732,10 +1732,11 @@ final class WebKitRoutingTests: XCTestCase {
         try draw.reply(.success("1"))
       case .otherPage:
         _ = await self.chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
-        chromium.getAllCookiesReply = { try await port.wait() }
+        let asked = LoadGate()
+        chromium.getAllCookiesReply = { asked.open(); return try await port.wait() }
         runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://www.netflix.com/watch/1")!)
         // The join reads Chromium's store, then asks DevTools (its own task, beside WebKit's read).
-        for _ in 0..<10 where !port.isWaiting { await drainMainQueue() }
+        await asked.wait()
         XCTAssertTrue(port.isWaiting, label)
         XCTAssertFalse(chromium.isClosed, label)
         try draw.reply(.success("1"))
@@ -2629,12 +2630,14 @@ final class WebKitRoutingTests: XCTestCase {
     let title = tab.title
     var release: CheckedContinuation<Void, Never>?
     let answer = devTools(await chromium.allCookies(profile: .shared))
+    let reading = LoadGate()
     source.getAllCookiesReply = {
+      reading.open()
       await withCheckedContinuation { release = $0 }
       return answer
     }
     runtime.webKitRouting.tryIn(tab, .webkit)
-    await drainWork()
+    await reading.wait()
     let held = page(tab)
     XCTAssertEqual(held.pageEngine, .webkit)
     XCTAssertNotNil(release, "the copy is waiting on the Chromium page's read")
@@ -2979,19 +2982,19 @@ final class WebKitRoutingTests: XCTestCase {
     var plan = LiveApplyPlan()
     plan.upserts[LiveCookies.key(profileKey: LiveCookies.profileKey(profile), site: "example.org")] =
       [LiveCookies.field: .array([cookie("sid", "a2"), cookie("tok", "a2")].map(LiveCookies.value))]
-    final class AtLoad { var value: [String?]? }
+    final class AtLoad { var value: [String?]?; var load: Task<Void, Never>? }
     let atLoad = AtLoad()
     webKit.afterEachImportedCookie = { [unowned self] in
       self.webKit.afterEachImportedCookie = nil
       // Halfway: WebKit has one of the two new cookies. A Chromium page of the site loads now.
-      Task { @MainActor in
+      atLoad.load = Task { @MainActor in
         await follow.ready(for: url, profile: .shared, in: .chromium)
         atLoad.value = [self.value(self.chromium, "sid"), self.value(self.chromium, "tok")]
       }
       for _ in 0..<2000 where atLoad.value == nil { await Task.yield() }
     }
     _ = await cookies.apply(plan, profiles: library.profiles)
-    for _ in 0..<2000 where atLoad.value == nil { await Task.yield() }
+    await atLoad.load?.value
     let carried = try XCTUnwrap(atLoad.value, "the load went")
     XCTAssertTrue(carried == ["a1", "a1"] || carried == ["a2", "a2"], "the load went with a whole set, not half of each: \(carried)")
 
@@ -3006,14 +3009,14 @@ final class WebKitRoutingTests: XCTestCase {
     webKit.importCookiesHold = { [unowned self] in
       self.webKit.importCookiesHold = nil
       XCTAssertFalse(follow.goesAtOnce(for: url, profile: .shared, in: .chromium), "a set is being written into WebKit")
-      Task { @MainActor in
+      atNext.load = Task { @MainActor in
         await follow.ready(for: url, profile: .shared, in: .chromium)
         atNext.value = [self.value(self.chromium, "sid"), self.value(self.chromium, "tok")]
       }
       for _ in 0..<2000 where atNext.value == nil { await Task.yield() }
     }
     _ = await cookies.apply(next, profiles: library.profiles)
-    for _ in 0..<2000 where atNext.value == nil { await Task.yield() }
+    await atNext.load?.value
     XCTAssertEqual(try XCTUnwrap(atNext.value, "the load went"), ["a3", "a3"], "it went with the new set")
   }
 
@@ -3340,10 +3343,10 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertFalse(follow.needsWork(for: net, profile: .shared, in: .webkit))
     _ = await webKit.importCookies([plain(".example.org", "webkit")], profile: .shared)
     var writes = 0
-    let held = LoadGate()
-    chromium.importCookiesHold = { writes += 1; if writes == 1 { await held.wait() } }
+    let held = LoadGate(), writing = LoadGate()
+    chromium.importCookiesHold = { writes += 1; if writes == 1 { writing.open(); await held.wait() } }
     let copying = Task { await follow.ready(for: org, profile: .shared, in: .chromium) }
-    for _ in 0..<50 { await Task.yield() }
+    await writing.wait()
     XCTAssertEqual(writes, 1, "the follow's own Chromium write is under way")
     _ = await routing.importCookies([plain(".example.net", "other-mac")], profile: .shared, in: .chromium)
     held.open()
