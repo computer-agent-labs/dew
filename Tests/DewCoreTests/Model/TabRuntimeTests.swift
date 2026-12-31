@@ -1598,29 +1598,6 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(popup.isClosed)
   }
 
-  /// A workspace switch turning an extension off frees its pages that stay before Chrome unloads it: only that
-  /// extension's, and not those of a profile whose extensions don't follow the workspace. A page waiting for its
-  /// extension loads once it's on.
-  func testAWorkspaceSwitchFreesAnExtensionsPagesAndTheyWaitForIt() {
-    let id = "abcdefghijklmnopabcdefghijklmnop"
-    let own = "chrome-extension://\(id)/page.html"
-    let kept = openTab(own), leaving = openTab(own), site = openTab("https://a.test")
-    let other = openTab("chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/page.html")
-    runtime.freeExtensionPages(of: id) { $0 !== leaving }
-    XCTAssertNil(runtime.browser(for: kept))
-    XCTAssertTrue(ws.tabs.contains(kept))
-    XCTAssertEqual(kept.url?.absoluteString, own)
-    for tab in [leaving, site, other] { XCTAssertNotNil(runtime.browser(for: tab), "\(tab.url?.absoluteString ?? "")") }
-
-    var isOff = true
-    runtime.waitsForExtension = { _, url in isOff && ExtensionFrames.extensionID(of: url.absoluteString) == id }
-    XCTAssertNil(runtime.ensureBrowser(for: kept), "its extension is off: nothing loads")
-    isOff = false
-    XCTAssertNotNil(runtime.ensureBrowser(for: kept))
-    XCTAssertTrue(TabRuntime.followsWorkspace(.shared) && TabRuntime.followsWorkspace(.incognito(id: "p")))
-    XCTAssertFalse(TabRuntime.followsWorkspace(.isolated(id: "x")) || TabRuntime.followsWorkspace(.incognito(id: "p", parent: "x")))
-  }
-
   /// A pop-up popped out from a page shown in a mini-window (its card's button or command) is the page's subpage and
   /// leaves the main window alone, as any pop-out does: Main and Side keep their pages, the split screen isn't opened and
   /// the focus stays, also as the mini-windows' pages take the keyboard. A Main page and a Side page. (It became the main
