@@ -1145,6 +1145,8 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let rows: [(name: String, more: String, onInput: String, filled: Bool)] = [
       // A web view with no window doesn't run a CSS animation, so the page fades it itself; the E2E spec has the CSS one.
       ("drawn, then faded in", "", "more.innerHTML = '\(box)opacity:0\">'; setTimeout(function () { document.getElementById('c').style.opacity = 1 }, 100)", true),
+      // A busy page (a loaded Mac): its thread held right after the pick, so its fade-in runs well past half a second.
+      ("drawn, then faded in, on a busy page", "", "more.innerHTML = '\(box)opacity:0\">'; setTimeout(function () { document.getElementById('c').style.opacity = 1 }, 100); setTimeout(function () { var t = Date.now(); while (Date.now() - t < 700) {} }, 0)", true),
       ("shown later", box + #"opacity:0">"#, "setTimeout(function () { document.getElementById('c').style.opacity = 1 }, 100)", true),
       ("never shown", box + #"opacity:0">"#, "", false),
       ("off the page", box + #"position:absolute;left:-9999px">"#, "", false),
@@ -1162,7 +1164,17 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       let focus = try XCTUnwrap(recorder.last("focus")), site = "https://login.example.com"
       try await dispatch(.fillPassword(origin: site, pageOrigin: site, token: XCTUnwrap(focus["token"] as? String), password: "kofzyw-2Hdqam",
                                        expectedFieldId: XCTUnwrap(focus["fieldId"] as? Int)))
-      try await PageScriptInjection.drainPage(webView, ms: 600)
+      // The script looks ten times, 50 ms apart on the page's own timers, which a slow Mac holds back past any fixed wait:
+      // a row that gets the password waits up to 5 s for it, and one that doesn't sees twelve such timers, one after another, go by.
+      _ = try await webView.callAsyncJavaScript("""
+        await new Promise(function (done) {
+          var end = Date.now() + 5000, left = 12;
+          (function look() {
+            if (want ? document.getElementById('c').value === want || Date.now() > end : left-- === 0) done(0);
+            else setTimeout(look, want ? 20 : 50);
+          })();
+        }); return 0;
+        """, arguments: ["want": row.filled ? "kofzyw-2Hdqam" : ""], in: nil, contentWorld: .page)
       let values = try await js("[document.getElementById('p').value, document.getElementById('c').value]") as? [String]
       XCTAssertEqual(values, ["kofzyw-2Hdqam", row.filled ? "kofzyw-2Hdqam" : ""], row.name)
     }

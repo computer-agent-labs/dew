@@ -1693,17 +1693,20 @@ public enum PasswordsPageScript {
     madeRepeated = true;
     writeQuietly(boxes[1], made);
   }
-  // Looks again for up to LATE_FILL_MS after the pick or a change to the page, one run at a time.
-  var repeatTimer = null, repeatUntil = 0;
+  // Looks again after the pick or a change to the page, one run at a time: REPEAT_TRIES looks, LATE_FILL_STEP_MS apart on
+  // the page's own timers, which is LATE_FILL_MS on an idle page. Counted, not timed: on a busy page each look still comes
+  // after the page's timers that were due before it (the fade-in it started), where a clock would run out first.
+  var REPEAT_TRIES = LATE_FILL_MS / LATE_FILL_STEP_MS, repeatTimer = null, repeatRun = false, repeatLeft = 0;
   function repeatSoon() {
     if (repeatTimer !== null) return;
-    if (repeatUntil === 0) repeatUntil = clockNow() + LATE_FILL_MS;
-    if (clockNow() >= repeatUntil) { repeatUntil = 0; return; }
+    if (!repeatRun) { repeatRun = true; repeatLeft = REPEAT_TRIES; }
+    if (repeatLeft <= 0) { repeatRun = false; return; }
+    repeatLeft--;
     var gen = streamGen;
     repeatTimer = setTimer(window, function () {
       repeatTimer = null;
       if (gen === streamGen && canaryIntact()) repeatMade(false);
-      if (repeatTimer === null) repeatUntil = 0;
+      if (repeatTimer === null) repeatRun = false;
     }, LATE_FILL_STEP_MS);
   }
   function fill(username, password, agent, code, expectedFieldId, notExpired, onSubmitDone, fromFocus) {
