@@ -866,7 +866,10 @@ extension UISuites {
         let tree = try await ctx.workspace(d, "Own", tree: [("before", []), ("page", []), ("after", [])])
         let tab = try await open(tree["page"], ext.page)
         switch way {
-        case "is turned off": try await ctx.engine.extensions.setEnabled(ext.id, enabled: false)
+        case "is turned off":
+          // Off in Dew, everywhere (as its menu does), so Dew's states agree and no later sync turns it back on.
+          system.model.setOnEverywhere(ext.id, false)
+          await system.model.syncChromeEnabledState()
         case "is removed": try await system.model.uninstall(ext.id)
         default: try await reload(tab, reopening: way != "reloads")
         }
@@ -1114,7 +1117,9 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, rows["other"])
       let discarded = await ctx.poll(timeout: 8, interval: 0.3) { app.runtime.discard(page) }
       try ctx.require(discarded, "freed in place")
-      try await ctx.engine.extensions.setEnabled(freed.id, enabled: false)
+      // Off in Dew, everywhere, so the installs below don't sync it back on.
+      system.model.setOnEverywhere(freed.id, false)
+      await system.model.syncChromeEnabledState()
       await closes(page, "freed in place, its extension turned off")
 
       let newTabs = try await Self.ownPagesExtension(ctx, adding: ["name": "Dew E2E New Tab", "chrome_url_overrides": ["newtab": "page.html"]])
