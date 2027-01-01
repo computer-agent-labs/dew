@@ -36,7 +36,11 @@ enum AgentHoverPointer {
   }
 
   /// The pointer Dew's own hover follows in `window`: the agent's while it counts, else the real one.
-  static func pointer(in window: NSWindow) -> NSPoint { location(in: window) ?? window.mouseLocationOutsideOfEventStream }
+  /// In finger mode (`TouchChrome`, a finger on a touch display) there's no pointer: a point off every window.
+  static func pointer(in window: NSWindow) -> NSPoint {
+    if TouchChrome.fingerModeNow { return NSPoint(x: -100_000, y: -100_000) }
+    return location(in: window) ?? window.mouseLocationOutsideOfEventStream
+  }
 
   /// Whether `window` is the frontmost of Dew's own windows at `point` (its coordinates): the cover check for the agent's
   /// point, which is in Dew's window wherever the person's app is (`dew ui` screenshots and clicks it there too).

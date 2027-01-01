@@ -430,6 +430,7 @@ final class StripPagesList: NSView {
     if gesture != nil { return true }
     guard let press, press.row === row, let drag, press.cancels == drag.cancels, drag.lifted == nil else { return false }
     let now = point(event)
+    if StripPickup.scrolledByFinger(from: press.start, to: now) { return true }
     // The column's pickup (`TabRow.mouseDragged`): 10 pt from where it went down, no drag already on, nothing it never
     // picks up (a name being typed, a thread's chat). A pair's side half (the row's right half) starts none from the
     // press that made the window key (`PairedSideHalf`).
