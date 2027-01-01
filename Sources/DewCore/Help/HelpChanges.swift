@@ -405,7 +405,7 @@ public enum HelpShortcutRules {
     if shortcut.modifiers.contains(.function) { return "\(glyphs): fn and Globe shortcuts are macOS's." }
     if shortcut.modifiers.isEmpty, isFunctionKey(shortcut.key) { return "\(glyphs) on its own is macOS's (brightness, sound, Mission Control…)." }
     if onPage { return neededByPages(shortcut) ? "\(glyphs) is for pages and text fields." : nil }
-    if shortcut.modifiers.isEmpty, singleKeysOff { return "Single-key shortcuts are off (Settings › Shortcuts)." }
+    if shortcut.isSingleKey, singleKeysOff { return "Single-key shortcuts are off (Settings › Shortcuts)." }
     return nil
   }
 
