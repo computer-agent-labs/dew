@@ -98,10 +98,55 @@ public final class ShortcutStore {
 
   public func shortcuts(for id: CommandID) -> [Shortcut] { standardMapping[id] ?? [] }
 
-  /// Single-key shortcuts are disabled when "Allow single key shortcuts" is off.
-  public func isDisabled(_ shortcut: Shortcut) -> Bool {
-    !settings.settings.enableSingleKeyShortcuts && shortcut.isSingleKey
+  /// Single-key shortcuts are disabled when "Allow single key shortcuts" is off, but for a page's own (`isPageShortcut`,
+  /// which needs the key's command, `id`).
+  public func isDisabled(_ shortcut: Shortcut, for id: CommandID? = nil) -> Bool {
+    guard !settings.settings.enableSingleKeyShortcuts, shortcut.isSingleKey else { return false }
+    return !(id.map { isPageShortcut(shortcut, for: $0) } ?? false)
   }
+
+  // MARK: A site's own shortcuts
+
+  /// The person's commands that press something on their site's pages (`TweakRecipe.pressesPage`), on or off, whichever
+  /// page is in front (`CommandEnvironment.followUserCommands`). Their shortcuts count as the site's own, the first of
+  /// them: a Dew command that has a key before the website has it before them (`dewCommand(before:)`), and any other key
+  /// runs them before the page sees it (`KeyEventPipeline`, step 14b), whatever "Single-key shortcuts" and "When
+  /// shortcuts clash" say. While a field is typed in, only ⌘ ones run, once the field and the page passed on the key.
+  @ObservationIgnored public var pageCommands: Set<CommandID> = [] {
+    didSet { if pageCommands != oldValue { rebuild() } }
+  }
+
+  /// A shortcut that runs as the site's own. Not a bare key pages need themselves (Space, Return, the arrows): that
+  /// follows both settings, as one of Dew's.
+  public func isPageShortcut(_ shortcut: Shortcut, for id: CommandID) -> Bool {
+    pageCommands.contains(id) && !HelpShortcutRules.neededByPages(shortcut)
+  }
+
+  /// Dew's command that has `shortcut` before the website does, outside Focus mode, so a page shortcut on it doesn't run
+  /// (the rule the key pipeline follows: a reserved key always, else not a single key while those are off, one that
+  /// waits for the page, or, under "Always the website", any but a global command's). `websiteFirst`: whether the
+  /// website has its keys first now, when that isn't the setting's own answer (Focus mode).
+  public func dewCommand(before shortcut: Shortcut, websiteFirst: Bool? = nil) -> CommandID? {
+    let websiteFirst = websiteFirst ?? (settings.settings.shortcutPreference == .preferWebsite)
+    let overrideFlag = settings.settings.overrideModifier.flag
+    return standardMapping.entries.first { entry in
+      !DefaultShortcuts.popupOnly.contains(entry.id) && !pageCommands.contains(entry.id) && entry.shortcuts.contains {
+        Self.dispatchesAlike($0, shortcut, overrideFlag: overrideFlag) && runsBeforePage($0, for: entry.id, websiteFirst: websiteFirst)
+      }
+    }?.id
+  }
+
+  private func runsBeforePage(_ shortcut: Shortcut, for id: CommandID, websiteFirst: Bool) -> Bool {
+    if shortcut.reserved { return true }
+    if isDisabled(shortcut) || shortcut.layerBehind || commandWaitsForPage(id) { return false }
+    return !websiteFirst || commandRunsOverPages(id)
+  }
+
+  /// Set by the environment: whether a command's keys wait for the page (`CommandEnvironment.isLayerBehind`).
+  @ObservationIgnored public var commandWaitsForPage: (CommandID) -> Bool = { _ in false }
+
+  /// Set by the environment: a command's name, for `offReason`.
+  @ObservationIgnored public var commandName: (CommandID) -> String? = { _ in nil }
 
   /// Set by the environment: whether a command's keys reach Dew over a page whatever "When shortcuts clash" says (a global
   /// command runs before the page, a layer-behind one after it: `CommandEnvironment.isGlobal` / `isLayerBehind`).
@@ -112,7 +157,7 @@ public final class ShortcutStore {
   /// follows). It still runs from Dew's own UI and with the override key held, so it isn't disabled; but hints leave it
   /// out (`hintShortcut`) and Settings › Shortcuts shows it off (`offReason`), as single keys while they're off.
   public func isOffOverPages(_ shortcut: Shortcut, for id: CommandID) -> Bool {
-    guard settings.settings.shortcutPreference == .preferWebsite else { return false }
+    guard settings.settings.shortcutPreference == .preferWebsite, !isPageShortcut(shortcut, for: id) else { return false }
     return !shortcut.runsAfterPage(everyKey: true, commandLayerBehind: commandRunsOverPages(id))
   }
 
@@ -120,8 +165,13 @@ public final class ShortcutStore {
   /// `id`: its command, for a key that's off over pages (`isOffOverPages`), or a Search from anywhere key saved before the
   /// recorder refused it, which works inside Dew only (`systemWideProblem`).
   public func offReason(_ shortcut: Shortcut, for id: CommandID? = nil) -> String? {
-    if isDisabled(shortcut) { return "Single-key shortcuts are off" }
+    if isDisabled(shortcut, for: id) { return "Single-key shortcuts are off" }
     if id == .searchFromAnyApp, let problem = Self.systemWideProblem(shortcut, glyphs: glyphs(for: shortcut)) { return "Inside Dew only. \(problem)" }
+    if let id, pageCommands.contains(id), let other = dewCommand(before: shortcut) {
+      // In Focus mode "Dew (not in Focus)" gives the website its keys, and a page shortcut with them.
+      let when = settings.settings.shortcutPreference == .preferWebsiteInFocusMode ? "Off outside Focus" : "Off"
+      return "\(when) while \(commandName(other) ?? "another command") has the same keys"
+    }
     guard let id, isOffOverPages(shortcut, for: id) else { return nil }
     let control = settings.settings.overrideModifier == .control
     // The override key held makes it Dew's there; said only where macOS leaves that key to the app. With fn, for ↑ and ↓
@@ -145,10 +195,12 @@ public final class ShortcutStore {
   }
 
   /// The command's shortcuts that do something here, in mapping order: not single keys while those are off
-  /// (`isDisabled`), nor keys the page gets first (`isOffOverPages`). Hints pick from these, and so does
-  /// `BrowserShortcutTable.lookup`.
+  /// (`isDisabled`), nor keys the page gets first (`isOffOverPages`), nor a page shortcut's that one of Dew's commands has
+  /// (`dewCommand(before:)`). Hints pick from these, and so does `BrowserShortcutTable.lookup`.
   public func workingShortcuts(for id: CommandID) -> [Shortcut] {
-    shortcuts(for: id).filter { !isDisabled($0) && !isOffOverPages($0, for: id) }
+    shortcuts(for: id).filter {
+      !isDisabled($0, for: id) && !isOffOverPages($0, for: id) && !(pageCommands.contains(id) && dewCommand(before: $0) != nil)
+    }
   }
 
   /// Which of the command's shortcuts hints show, before the layout (`displayShortcut`): in the active mapping with the
@@ -288,6 +340,14 @@ public final class ShortcutStore {
     return dewActive ? .nothing : .search
   }
 
+  /// The app commands whose keys can clash with each other's, and a site's own (`pageCommands`), which clash among
+  /// themselves: one of those with a Dew command's key is no clash, but off where Dew's comes first (`dewCommand(before:)`).
+  private var clashingEntries: (dew: [ShortcutMapping.Entry], page: [ShortcutMapping.Entry]) {
+    let app = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
+    guard !pageCommands.isEmpty else { return (app, []) }
+    return (app.filter { !pageCommands.contains($0.id) }, app.filter { pageCommands.contains($0.id) })
+  }
+
   /// Shortcuts appearing more than once within the app mapping or within the popup mapping (each occurrence listed).
   public var conflictingShortcuts: [Shortcut] {
     func duplicates(in entries: [ShortcutMapping.Entry]) -> [Shortcut] {
@@ -297,16 +357,16 @@ public final class ShortcutStore {
       for shortcut in all where !seen.insert(shortcut).inserted { conflicting.insert(shortcut) }
       return all.filter { conflicting.contains($0) }
     }
-    let appEntries = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
+    let app = clashingEntries
     // A Peek-only key on a key that works over a Peek (`appCommandsTaken`): the Peek's row says so, once per key.
     let overPeek = popupOnlyEntries.flatMap(\.shortcuts).filter { !appCommandsTaken(by: $0).isEmpty }
-    return duplicates(in: appEntries) + duplicates(in: popupMapping.entries) + overPeek
+    return duplicates(in: app.dew) + duplicates(in: app.page) + duplicates(in: popupMapping.entries) + overPeek
   }
 
   /// Commands whose shortcuts conflict with another command's in the same context (app or popup), and the Peek-only ones
   /// whose keys take an app command's over a Peek (`appCommandsTaken`).
   public var conflictingCommandIDs: Set<CommandID> {
-    let appEntries = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
+    let app = clashingEntries
     func ids(in entries: [ShortcutMapping.Entry]) -> Set<CommandID> {
       var seen = Set<Shortcut>()
       var dupes = Set<Shortcut>()
@@ -314,11 +374,12 @@ public final class ShortcutStore {
       return Set(entries.filter { $0.shortcuts.contains { dupes.contains($0) } }.map(\.id))
     }
     let overPeek = Set(popupOnlyEntries.filter { $0.shortcuts.contains { !appCommandsTaken(by: $0).isEmpty } }.map(\.id))
-    return ids(in: appEntries).union(ids(in: popupMapping.entries).intersection(DefaultShortcuts.popupOnly)).union(overPeek)
+    return ids(in: app.dew).union(ids(in: app.page)).union(ids(in: popupMapping.entries).intersection(DefaultShortcuts.popupOnly)).union(overPeek)
   }
 
   /// The other commands that have `shortcut` too, in mapping order (Preferences › Shortcuts names them on a clashing
-  /// row, whatever the search shows). Peek-only keys check popup peers, then the app commands they take over a Peek.
+  /// row, whatever the search shows): a site's own among themselves, Dew's among themselves (`clashingEntries`). Peek-only
+  /// keys check popup peers, then the app commands they take over a Peek.
   public func commands(sharing shortcut: Shortcut, with id: CommandID) -> [CommandID] {
     if DefaultShortcuts.popupOnly.contains(id) {
       let peers = popupMapping.entries
@@ -327,7 +388,8 @@ public final class ShortcutStore {
       return peers + appCommandsTaken(by: shortcut).filter { !peers.contains($0) }
     }
     return standardMapping.entries
-      .filter { $0.id != id && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(shortcut) }
+      .filter { $0.id != id && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(shortcut)
+        && pageCommands.contains($0.id) == pageCommands.contains(id) }
       .map(\.id)
   }
 
@@ -589,7 +651,8 @@ public final class ShortcutStore {
       // Only commands this Dew has (or a person's own command): a remap synced from a newer Dew, or kept for a command
       // since removed, binds nothing here and so takes no key either.
       let id = CommandID(raw)
-      guard remappableIDs.contains(id) || UserCommands.tweakID(of: id) != nil else { continue }
+      // Nor does a page shortcut: it's the site's, not one of Dew's.
+      guard remappableIDs.contains(id) || UserCommands.tweakID(of: id) != nil, !pageCommands.contains(id) else { continue }
       let own = builtIn[id] ?? []
       let keys = shortcuts.filter { !own.contains($0) }.map { Shortcut($0.key, $0.modifiers) }
       if !givingWay.contains(id) || id == .newWindow { added.formUnion(keys) }
@@ -651,7 +714,7 @@ public final class ShortcutStore {
     let commandLineKey = settings.settings.websiteFirst ? DefaultShortcuts.commandLineKeyWebsiteFirst : DefaultShortcuts.commandLineKey
     if remaps[CommandID.lazySearchCommands.rawValue] == nil, let shortcuts = mapping[.lazySearchCommands],
        mapping.entries.contains(where: { entry in
-         entry.id != .lazySearchCommands && !DefaultShortcuts.popupOnly.contains(entry.id)
+         entry.id != .lazySearchCommands && !DefaultShortcuts.popupOnly.contains(entry.id) && !pageCommands.contains(entry.id)
            && entry.shortcuts.contains { Shortcut($0.key, $0.modifiers) == commandLineKey }
        }) {
       mapping.set(shortcuts.filter { Shortcut($0.key, $0.modifiers) != commandLineKey }, for: .lazySearchCommands)

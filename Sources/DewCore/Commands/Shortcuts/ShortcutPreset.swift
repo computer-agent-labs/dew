@@ -115,6 +115,7 @@ public enum ShortcutPreset {
     let copy = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence(start)),
                              remappableOrder: store.remappableOrder, layoutID: store.layoutID)
     copy.customLayoutTables = store.customLayoutTables
+    copy.pageCommands = store.pageCommands
     copy.extraRemappableOrder = store.extraRemappableOrder
     // The places "Favorite rows" holds: a key the person saved on Go to favorite 8 is theirs there too.
     copy.favoritePlaces = store.favoritePlaces
@@ -161,7 +162,7 @@ public enum ShortcutPreset {
         if copy.shortcuts(for: id).contains(shortcut) { continue }
         var from: CommandID?
         for other in copy.standardMapping.ids where other != id && !DefaultShortcuts.popupOnly.contains(other)
-          && copy.shortcuts(for: other).contains(shortcut) {
+          && !copy.pageCommands.contains(other) && copy.shortcuts(for: other).contains(shortcut) {
           copy.setShortcuts(copy.shortcuts(for: other).filter { $0 != shortcut }, for: other)
           touch(other)
           if from == nil { from = other }

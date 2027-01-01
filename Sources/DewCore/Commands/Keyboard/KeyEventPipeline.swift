@@ -156,6 +156,8 @@ public final class KeyEventPipeline {
         context.togglePictureInPicture(fullscreenTabID)
         return consumed(event)
       }
+      // The site's own in its full screen too: the page has every other key there.
+      if fullscreenTabID != nil, let dispatch = pageShortcutDispatch(event, keys: keys, snapshot: snapshot) { return dispatch }
       if isNewPageKeyInFullscreen(event, snapshot: snapshot) {
         // Seen again: a WebKit page passed on it (as in step 2, but its repeats may have come since).
         if event.timestamp == fullscreenPagesNewPageKey || snapshot.responder == .window,
@@ -426,7 +428,7 @@ public final class KeyEventPipeline {
     if flags.contains(.control), !env.overrideFlag.contains(.control), let character = keyCharacter, "jhkl".contains(character) {
       guard env.strictMappingState(snapshot) == .app else { return .passThrough }
       let target: FocusArea = flags.contains(.shift) ? .secondary : .primary
-      if context.focusedArea == target { return .passThrough }
+      if context.focusedArea == target { return pageShortcutDispatch(event, keys: keys, snapshot: snapshot) ?? .passThrough }
       context.setKeyboardFocus(target)
       return context.focusedArea == target ? .passThrough : consumed(event)
     }
@@ -460,15 +462,17 @@ public final class KeyEventPipeline {
     // Safari, and a player's own letters, digits and ⇧ keys (YouTube's J K L, F, M, < >) are its, a person's single-key
     // shortcuts on them included. Dew's own still run with the override key held, and once the focus leaves the player
     // (Esc, step 8, or a click elsewhere).
-    if snapshot.isWebContent, snapshot.mediaFocused, !keyboard.overrideMode,
-       flags.subtracting([.function, .shift]).isEmpty {
-      return .passThrough
-    }
+    let playerHasKeys = snapshot.isWebContent && snapshot.mediaFocused && !keyboard.overrideMode
+      && flags.subtracting([.function, .shift]).isEmpty
 
     // 14. Main dispatch.
-    if let dispatch = mainDispatch(event, keys: keys, snapshot: snapshot, overrideMapping: overrideMapping) {
+    if !playerHasKeys, let dispatch = mainDispatch(event, keys: keys, snapshot: snapshot, overrideMapping: overrideMapping) {
       return dispatch
     }
+
+    // 14b. The key is the page's: first what the person gave it on this site, as the first of the site's own shortcuts.
+    if let dispatch = pageShortcutDispatch(event, keys: keys, snapshot: snapshot) { return dispatch }
+    if playerHasKeys { return .passThrough }
 
     // 15. Extension shortcuts, after Dew's own: the key would reach the page here, where Chromium runs an extension's
     // `chrome.commands` shortcuts before the page. Not its "Activate the extension" key, which Chrome runs from its
@@ -532,7 +536,10 @@ public final class KeyEventPipeline {
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
     // Held, Ask Dew acts once here too (main dispatch's rule): a page handing its repeats back doesn't reopen the panel.
-    if event.isARepeat, match.id == .toggleAssistant || match.id == .explainSelection { return consumed(event) }
+    // So does a page's own shortcut (step 14b's).
+    if event.isARepeat, match.id == .toggleAssistant || match.id == .explainSelection || env.shortcuts.pageCommands.contains(match.id) {
+      return consumed(event)
+    }
     // The page passed on it and Dew runs it: no toast for a quick second press. A slow page answering the first press
     // after the second one's key-up: the toast just shown for it is taken back.
     if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
@@ -618,6 +625,7 @@ public final class KeyEventPipeline {
     // shortcut is skipped: it ran for each key typed into a page, before the page had it and again after.
     if usesKeyFastPaths, snapshot.editableFocused, !overrideMode, !flags.contains(.command),
        !(flags.subtracting(.shift) == .control && Self.isDigitKey(keys)) { return nil }
+    if !inFullscreen, let own = pageShortcutAfterField(event, keys: keys, snapshot: snapshot) { return own }
     let state = inFullscreen && snapshot.miniWindowTabID == nil ? .app : env.guaranteedMappingState(snapshot)
     let index = env.shortcuts.dispatchIndex(for: state, overrideFlag: overrideFlag)
     // "Always the website": every shortcut with ⌥ or ⌃ the page passed on too, as Chromium runs any browser shortcut the
@@ -632,6 +640,8 @@ public final class KeyEventPipeline {
 
     @inline(__always)
     func allows(_ item: ShortcutDispatchIndex.Item, shortcutFlags: ShortcutModifiers) -> Bool {
+      // The site's own run before the page (step 14b), or after its field (`pageShortcutAfterField`).
+      if env.shortcuts.pageCommands.contains(item.id) { return false }
       // ⌘Z the page passed on is Dew's undo, also under "Always the website" (whose page had it first); not while a
       // field is being edited (there it undoes typing, like ⌘C / ⌘V are the field's), nor in Focus mode while the
       // website is preferred (`commandZMayUndo`).
@@ -735,6 +745,7 @@ public final class KeyEventPipeline {
         let shortcut = item.shortcut
         let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
         guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: eventFlags) else { return true }
+        if env.shortcuts.pageCommands.contains(item.id) { return true }  // the site's own, after Dew's (step 14b)
         let layerBehind = item.isCommandLayerBehind || shortcut.layerBehind
         guard overrideMapping != nil || !layerBehind || appChromeFocused else {
           // The mapping's keys went through the layout table; Chrome's list didn't.
@@ -771,6 +782,70 @@ public final class KeyEventPipeline {
       if waitsForPage && isClassic { return nil }
     }
     return nil
+  }
+
+  // MARK: - A site's own shortcuts (step 14b)
+
+  /// A command of the person's that presses something on the page in front (`ShortcutStore.pageCommands`), on a key no
+  /// Dew command has before the website: it runs as the first of the site's own shortcuts, and the page never sees the
+  /// key, whatever frame has the focus. So never while something is typed in (a ⌘ key runs it after the field there,
+  /// `pageShortcutAfterField`), nor with a modal, a Peek or another window's page in front; from the window itself too,
+  /// when nothing else has the keyboard. Held, it presses once, and the page sees none of the repeats.
+  private func pageShortcutDispatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
+    let store = env.shortcuts
+    guard !store.pageCommands.isEmpty, !snapshot.editableFocused, env.strictMappingState(snapshot) == .app else { return nil }
+    switch snapshot.responder {
+    case .webContent, .window: break
+    case .textField, .findField, .devTools, .extensionPopup: return nil
+    }
+    // A page in its own full screen: the one the command would press on.
+    if case .other(let fullscreenTabID) = snapshot.window, fullscreenTabID == nil || fullscreenTabID != context.activeTabID { return nil }
+    guard let hit = pageShortcutMatch(event, keys: keys, where: { store.isPageShortcut($1, for: $0) || dewHasBareKeys(snapshot) }) else { return nil }
+    if !event.isARepeat { env.run(hit.id, keyboardShortcut: true, eventCharacters: event.characters, via: .key) }
+    // The page didn't get it: no "Shortcuts disabled" / "<Site> is using…" for a Dew shortcut on the key.
+    processShortcutOnKeyUp = nil
+    return consumed(event)
+  }
+
+  /// The same on a ⌘ key a field being typed in and its page both passed on: what the second pass runs then, before
+  /// Dew's commands that wait for the page too. One of Dew's that has the key before the website keeps it here as well,
+  /// and the Edit menu's keys are the field's.
+  private func pageShortcutAfterField(_ event: KeyEvent, keys: ShortcutKeyCharacters,
+                                      snapshot: KeyboardFocusSnapshot) -> (id: CommandID, shortcut: Shortcut)? {
+    let store = env.shortcuts
+    guard !store.pageCommands.isEmpty, snapshot.editableFocused, event.relevantModifiers.contains(.command),
+          env.strictMappingState(snapshot, overPageTyping: true) == .app else { return nil }
+    // Who has the key first with the page itself in focus.
+    let onPage = KeyboardFocusSnapshot(window: snapshot.window, responder: .webContent(.primary))
+    let websiteFirst = env.shortcutMode(includePanelOverride: true, snapshot: onPage) == .preferWebsite
+    return pageShortcutMatch(event, keys: keys) { _, shortcut in
+      !Self.editMenuShortcuts.contains(shortcut) && store.dewCommand(before: shortcut, websiteFirst: websiteFirst) == nil
+    }
+  }
+
+  /// The first of the site's own shortcuts on `event` that `runs` allows. Matched as the page would see the key: with the
+  /// override key held, its modifier counts (but fn, which pages don't see).
+  private func pageShortcutMatch(_ event: KeyEvent, keys: ShortcutKeyCharacters,
+                                 where runs: (CommandID, Shortcut) -> Bool) -> (id: CommandID, shortcut: Shortcut)? {
+    let store = env.shortcuts, flags = event.relevantModifiers.subtracting(.function)
+    let index = store.dispatchIndex(for: .app, overrideFlag: env.overrideFlag)
+    for tier in matchTiers(event, keys: keys) {
+      var hit: (id: CommandID, shortcut: Shortcut)?
+      index.forEachCandidate(in: tier) { item in
+        guard store.pageCommands.contains(item.id), tier.matches(item.shortcut, shortcutFlags: item.shortcut.modifiers, eventFlags: flags),
+              runs(item.id, item.shortcut) else { return true }
+        hit = (item.id, item.shortcut)
+        return false
+      }
+      if let hit { return hit }
+    }
+    return nil
+  }
+
+  /// Space, Return or an arrow as the person's own on a site follows Dew's settings, as Dew's own do.
+  private func dewHasBareKeys(_ snapshot: KeyboardFocusSnapshot) -> Bool {
+    env.settings.settings.enableSingleKeyShortcuts && !snapshot.mediaFocused
+      && env.shortcutMode(includePanelOverride: true, snapshot: snapshot) == .preferDew
   }
 
   // MARK: - Extensions' action shortcuts (step 15)
@@ -847,6 +922,7 @@ public final class KeyEventPipeline {
         var matchedAny = false
         var reserved: (id: CommandID, shortcut: Shortcut)?
         index.forEachCandidate(in: tier) { item in
+          if env.shortcuts.pageCommands.contains(item.id) { return true }
           let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
           if tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
             || (checkWithoutOverride && tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flagsWithoutOverride)) {
@@ -866,7 +942,7 @@ public final class KeyEventPipeline {
 
     for tier in tiers {
       var matchedAny = false
-      for item in index.all {
+      for item in index.all where !env.shortcuts.pageCommands.contains(item.id) {
         let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
         if tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
           || (checkWithoutOverride && tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flagsWithoutOverride)) {
@@ -921,7 +997,8 @@ public final class KeyEventPipeline {
     if case .other = snapshot.window { return nil }
     guard let match = secondPassMatch(event, snapshot: snapshot), !match.shortcut.isSingleKey,
           !Self.editMenuShortcuts.contains(match.shortcut) else { return nil }
-    let overrideRunsIt = !(env.isLayerBehind(match.id) || match.shortcut.layerBehind)
+    // The override key doesn't run a page's own shortcut either (`pageCommands`): that key stays the page's.
+    let overrideRunsIt = !(env.isLayerBehind(match.id) || match.shortcut.layerBehind || env.shortcuts.pageCommands.contains(match.id))
     // A Peek or sign-in popup reports as the main page: it's the popup's page that has the key.
     if context.popupModalTabID != nil {
       return KeptShortcut(id: match.id, shortcut: match.shortcut, site: Self.siteName(renamed: nil, url: context.popupModalURL),

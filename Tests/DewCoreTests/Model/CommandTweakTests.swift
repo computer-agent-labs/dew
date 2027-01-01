@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import DewCore
 
@@ -172,6 +173,155 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertEqual(library.siteTweaks(forHost: "www.crunchyroll.com").map(\.id), [t.id], "and the site menu lists it")
   }
 
+  /// A page's shortcut is the first of the site's own: wherever Dew's command on the key runs before the website, it runs
+  /// as ever; anywhere else the page's does, whatever the settings, and the page never sees the key. In a field keys are
+  /// typed, and a ⌘ one is the field's and the page's first.
+  func testAPagesShortcutIsTheFirstOfTheSitesOwn() throws {
+    let library = BrowserLibrary()
+    let home = WorkspaceSummary(title: "Home")
+    let (env, context) = environment(library, workspaces: [home])
+    let show = TabSummary(workspaceID: home.id, title: "Show", url: URL(string: "https://www.crunchyroll.com/watch/1"))
+    let other = TabSummary(workspaceID: home.id, title: "Other", url: URL(string: "https://example.com/"))
+    context.tabs = [show, other]
+    context.primaryTabID = show.id
+    context.focusedArea = .primary
+    // Nothing peeking: in Focus mode that gives Dew its keys back.
+    context.chrome.leftPanelShowing = false
+    context.chrome.topBarShowing = false
+    let t = try library.addTweak(next()).get(), id = UserCommands.id(t.id)
+    UserCommands.follow(library, env: env)
+    env.setMappingMode(.modern)
+    let pipeline = KeyEventPipeline(env: env, translator: FakeKeyTranslator())
+    let page = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary))
+    let typing = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), editableFocused: true)
+    let player = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), mediaFocused: true)
+    let fullscreen = KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: show.id), responder: .webContent(.primary))
+    var time: TimeInterval = 1000
+    /// What a press runs: "page", "dew", or nil when the website gets the key and Dew does nothing after it. `held`: a repeat.
+    func press(_ key: Shortcut, _ snapshot: KeyboardFocusSnapshot, held: Bool = false) -> String? {
+      let before = context.log.filter { $0 == "press(Next Episode)" }.count
+      env.lastExecutedCommandID = nil
+      time += 0.05
+      let character = key.key.character
+      var flags: NSEvent.ModifierFlags = []
+      for (held, flag) in [(ShortcutModifiers.shift, NSEvent.ModifierFlags.shift), (.control, .control), (.option, .option), (.command, .command)]
+      where key.modifiers.contains(held) { flags.insert(flag) }
+      let event = KeyEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: time, windowNumber: 0, context: nil,
+                                            characters: String(character), charactersIgnoringModifiers: String(character), isARepeat: held,
+                                            keyCode: USKeyLayout.keyCode(for: character)!)!)
+      // A page that passes on a key offers it again: nothing of the page's may run then, but a ⌘ one from a field.
+      let first = pipeline.handleKeyDown(event, snapshot: snapshot) == .consume
+      if !first {
+        XCTAssertNil(env.lastExecutedCommandID, "\(key): the page has it first")
+        let after = pipeline.handleUnconsumedKeyDown(event, snapshot: snapshot)
+        if held { XCTAssertTrue(after, "\(key): a repeat Dew took the press of") }
+      }
+      let pressed = context.log.filter { $0 == "press(Next Episode)" }.count - before
+      XCTAssertEqual(pressed, first != snapshot.editableFocused && env.lastExecutedCommandID == id ? 1 : 0, "\(key): pressed once, before the page, or after a field")
+      return env.lastExecutedCommandID.map { $0 == id ? "page" : "dew" }
+    }
+
+    // (key, whether Dew's command has it while single keys are on, and while they're off)
+    let keys: [(Shortcut, on: Bool, off: Bool)] = [
+      (Shortcut("n"), false, false), (Shortcut("u", .shift), false, false), (Shortcut("n", [.control, .option]), false, false),
+      (Shortcut("l"), true, false), (Shortcut("l", .shift), true, false), (Shortcut("y", .option), true, true),
+      (Shortcut("u", [.command, .shift]), false, false), (Shortcut("y", [.command, .option]), true, true),
+      (Shortcut("p", .command), false, false),  // Print's, which waits for the page
+    ]
+    // Copying changes nothing here: ⌥L would leave the address field open.
+    env.shortcuts.setShortcuts([Shortcut("l"), Shortcut("y", .option), Shortcut("y", [.command, .option])], for: .copyLinkMainPage)
+    for (key, on, off) in keys {
+      env.shortcuts.setShortcuts([key], for: id)
+      for singleKeys in [false, true] {
+        for clash in ShortcutModePreference.allCases {
+          env.settings.settings.enableSingleKeyShortcuts = singleKeys
+          env.settings.settings.shortcutPreference = clash
+          let held = (singleKeys ? on : off) && clash != .preferWebsite
+          for focus in [false, true] {
+            context.chrome.focusMode = focus
+            let when = "\(key), single keys \(singleKeys), \(clash), Focus \(focus)"
+            let dews = held && !(focus && clash == .preferWebsiteInFocusMode)
+            XCTAssertEqual(press(key, page), dews ? "dew" : "page", when)
+            XCTAssertEqual(press(key, player), dews && !key.isSingleKey ? "dew" : "page", "a player the person clicked, \(when)")
+            XCTAssertEqual(press(key, fullscreen), "page", "the page's full screen, \(when)")
+            if key.modifiers.contains(.command) {
+              XCTAssertEqual(press(key, typing), dews ? "dew" : "page", "a field and its page passed on it, \(when)")
+            } else {
+              XCTAssertNotEqual(press(key, typing), "page", "typed in a field, \(when)")
+            }
+          }
+          context.chrome.focusMode = false
+          XCTAssertEqual(env.shortcuts.displayShortcut(for: id), held ? nil : key, "hints, \(key), \(singleKeys), \(clash)")
+          let reason = env.shortcuts.offReason(key, for: id)
+          XCTAssertEqual(reason != nil, held, "Settings, \(key), \(singleKeys), \(clash)")
+          XCTAssertEqual(reason?.hasPrefix("Off outside Focus while"), held ? clash == .preferWebsiteInFocusMode : nil)
+        }
+      }
+    }
+
+    // Held, it presses once, and the page sees none of it.
+    env.settings.settings.shortcutPreference = .preferWebsite
+    env.shortcuts.setShortcuts([Shortcut("n"), Shortcut("u", [.command, .shift])], for: id)
+    for (key, snapshot) in [(Shortcut("n"), page), (Shortcut("u", [.command, .shift]), page), (Shortcut("u", [.command, .shift]), typing)] {
+      XCTAssertEqual(press(key, snapshot), "page")
+      XCTAssertNil(press(key, snapshot, held: true), "\(key) held")
+    }
+
+    // A page that keeps a ⌘ one from its field, twice quickly: it's named, with no "Hold fn", which wouldn't run it.
+    for _ in 0..<2 {
+      time += 0.05
+      let key = KeyEvent(keyCode: USKeyLayout.keyCode(for: "u")!, modifiers: [.command, .shift], characters: "u", timestamp: time)
+      XCTAssertEqual(pipeline.handleKeyDown(key, snapshot: typing), .passThrough)
+      _ = pipeline.handleKeyUp(key, snapshot: typing)
+    }
+    XCTAssertEqual(context.toasts.last?.title.hasSuffix("is using ⇧⌘U"), true)
+    XCTAssertNil(context.toasts.last?.shortcutText)
+
+    // A Dew command given the key turns it off, by name, and it's back once that changes. Neither takes it from the other.
+    env.settings.settings.enableSingleKeyShortcuts = true
+    env.settings.settings.shortcutPreference = .preferDew
+    let n = Shortcut("n")
+    env.shortcuts.setShortcuts([n], for: id)
+    env.shortcuts.setShortcuts([n], for: .copyLinkMainPage)
+    XCTAssertEqual(press(n, page), "dew")
+    XCTAssertEqual(env.shortcuts.offReason(n, for: id), "Off while \(env.commandTitle(for: .copyLinkMainPage)!) has the same keys")
+    XCTAssertNil(env.shortcuts.offReason(n, for: .copyLinkMainPage))
+    XCTAssertEqual(env.shortcuts.conflictingCommandIDs, [], "off, not a clash")
+    env.shortcuts.resetToDefault(.copyLinkMainPage)
+    XCTAssertEqual(press(n, page), "page")
+    XCTAssertNil(env.shortcuts.offReason(n, for: id))
+    // No default of Dew's gives way to it, on its site or another.
+    env.shortcuts.setShortcuts([Shortcut("b"), n], for: id)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .savePage).contains(Shortcut("b")), true)
+    XCTAssertEqual(press(Shortcut("b"), page), "dew")
+
+    // Control as the override key, held: ⌃N is the page's ⌃N, not N, and moves the caret in a field.
+    env.settings.settings.overrideModifier = .control
+    pipeline.handleFlagsChanged(.control, timestamp: time)
+    XCTAssertNil(press(Shortcut("n", .control), typing))
+    XCTAssertNil(press(Shortcut("n", .control), page))
+    pipeline.handleFlagsChanged([], timestamp: time)
+    env.settings.settings.overrideModifier = .function
+
+    // Keys pages need follow Dew's own settings.
+    env.settings.settings.enableSingleKeyShortcuts = false
+    env.shortcuts.setShortcuts([Shortcut(.downArrow), n], for: id)
+    for key in [ShortcutKey.space, .return, .downArrow] {
+      XCTAssertNotNil(env.shortcuts.offReason(Shortcut(key), for: id))
+      XCTAssertNotNil(env.shortcuts.offReason(Shortcut(key, .shift), for: id))
+    }
+
+    context.primaryTabID = other.id
+    XCTAssertNil(press(n, page), "another site")
+    context.primaryTabID = show.id
+    XCTAssertEqual(press(n, page), "page")
+    library.setTweak(t.id, on: false)
+    XCTAssertNil(press(n, page), "the tweak off")
+    library.setTweak(t.id, on: true)
+    library.setAllTweaksOff(true)
+    XCTAssertNil(press(n, page), "all tweaks off")
+  }
+
   func testACommandThatPressesNamesItsSiteAndItsTarget() {
     XCTAssertEqual(TweakCheck.check(next()).problems, [])
     XCTAssertEqual(TweakCheck.check(next(site: nil)).problems, [.needsSite])
@@ -236,17 +386,35 @@ final class CommandTweakTests: XCTestCase {
     XCTAssertTrue(TweakWords.reason(changes, page: String(repeating: "a", count: 300)).hasSuffix("…” says “Changes requested”"), "a long title never hides why")
   }
 
-  func testWhetherAPageSeemsToUseAKey() {
-    let said: [(String, String, ShortcutModifiers, Bool)] = [
-      ("n", "n", [.control, .option], true), ("n", "n", [], true), ("Shift+N Control+K", "k", [.control], true),
-      ("Shift+N", "n", [], false), ("Alt+N", "n", [.option], true), ("next", "n", [], false),
+  func testTheKeysAPageSeemsToUse() {
+    func key(_ character: Character, _ held: ShortcutModifiers = []) -> Shortcut { Shortcut(ShortcutKey(character), held) }
+    let said: [(String, Shortcut, Bool)] = [
+      ("n", key("n"), true), ("Shift+N Control+K", key("k", .control), true), ("Shift+N", key("n"), false), ("Shift+N", key("n", .shift), true),
+      ("Alt+N", key("n", .option), true), ("s,/", key("/"), true), ("g c", key("c"), true), ("Mod+k", key("k", .command), true),
+      ("A or 5", key("5"), true), ("next", key("n"), false), ("Hyper+N", key("n"), false), ("", key("n"), false),
     ]
-    for (written, key, held, uses) in said { XCTAssertEqual(PageKeys.declares(written, key: key, modifiers: held), uses, written) }
+    for (written, key, uses) in said { XCTAssertEqual(PageKeys(said: [written]).sign(of: key), uses ? .said : nil, "\(written) \(key)") }
+    let access = PageKeys(access: ["n"])
+    XCTAssertEqual(access.sign(of: key("n", [.control, .option])), .said, "an accesskey is ⌃⌥ and the key on a Mac")
+    XCTAssertNil(access.sign(of: key("n")))
     let code: [(String, Bool)] = [
       ("e => { if (e.key === 'n') next() }", true), ("e=>{e.code==\"KeyN\"&&next()}", true), ("function(e){if(e.keyCode===78)go()}", true),
-      ("e => { if (e.keyCode === 781) go() }", false), ("e => listen(e)", false), ("const name = 'next'", false),
+      ("e => { if (e.keyCode === 781) go() }", false), ("e => listen(e)", false), ("const name = 'next'", false), ("keys['MonKeyN']", false),
     ]
-    for (source, names) in code { XCTAssertEqual(PageKeys.names(source, key: "n"), names, source) }
+    for (source, names) in code { XCTAssertEqual(PageKeys(code: [source]).sign(of: key("n")), names ? .named : nil, source) }
+    XCTAssertEqual(PageKeys(code: ["switch(e.key){case 'j':case \"K\":case `1`:}", "e.which == 76"]).letters, ["j", "k", "1", "l"])
+  }
+
+  /// What a page's own letter shortcuts go with, from what it says and never from its code.
+  func testTheKindOfKeysAPageSeemsToUse() {
+    let said: [([String], ShortcutModifiers?)] = [
+      (["K", "j"], []), (["g i", "g p"], []), (["V or 1", "R or 2"], []), (["Shift+N", "Shift+P", "m"], .shift), (["Alt+N", "Alt+P"], .option),
+      (["Shift+N", "Shift+P", "j", "k"], []), (["Shift+N", "Shift+P", "Alt+N", "Alt+P"], nil), (["Control+J", "Control+K"], .control),
+      (["Control+J Meta+J", "Control+K Meta+K"], nil), (["Mod+B", "Mod+I", "Meta+K"], nil), (["n"], nil), (["n", "Shift+P", "/", "1", "2"], nil), ([], nil),
+    ]
+    for (written, kind) in said { XCTAssertEqual(PageKeys(said: written).pattern, kind, "\(written)") }
+    XCTAssertNil(PageKeys(access: ["n", "p"]).pattern, "accesskeys")
+    XCTAssertNil(PageKeys(said: ["k"], code: ["e => { if (e.key === 'j') next(); if (e.key === 'n') skip() }"]).pattern, "code")
   }
 
   func testAnAICommandIsHiddenWithAskDewOff() throws {

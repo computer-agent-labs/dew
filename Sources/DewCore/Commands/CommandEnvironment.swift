@@ -154,6 +154,8 @@ public final class CommandEnvironment {
     modals.bringBrowserWindowForward = { [weak self] in self?.context.bringWindowForwardFromMiniWindow() }
     modals.returnToMiniWindow = { [weak self] in self?.context.returnToMiniWindow($0) }
     shortcuts.commandRunsOverPages = { [weak self] id in self.map { $0.isGlobal(id) || $0.isLayerBehind(id) } ?? false }
+    shortcuts.commandWaitsForPage = { [weak self] id in self?.isLayerBehind(id) ?? false }
+    shortcuts.commandName = { [weak self] id in self?.commandTitle(for: id) }
   }
 
   /// History changed (a visit recorded, pages synced in, a reload): re-index it for Lazy Search off the main actor, so the
@@ -229,10 +231,29 @@ public final class CommandEnvironment {
   /// `DEW_KEY_PATH_FULL=1`: builds them every time, as before.
   ///
   /// The workspaces' commands (`WorkspaceCommands`) with them: one archived or deleted holds no key.
+  ///
+  /// Those that press something on a page go to the store too (`ShortcutStore.pageCommands`), wherever they're commands:
+  /// their keys aren't Dew's, so no default of Dew's gives way to one.
   public func followUserCommands() {
+    followPageCommands()
     let ids = userCommandIDs() + WorkspaceCommands.ids(context.tweakLibrary)
     if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
   }
+
+  private func followPageCommands() {
+    let library = context.tweakLibrary, revision = library?.tweaksRevision ?? 0
+    if cachesUserCommandIDs, pageCommandsFrom.library === library, pageCommandsFrom.revision == revision { return }
+    (pageCommandsFrom.library, pageCommandsFrom.revision) = (library, revision)
+    shortcuts.pageCommands = Set((library?.tweaks ?? []).filter { $0.recipe.knownKind == .command && $0.recipe.pressesPage }.map { UserCommands.id($0.id) })
+  }
+
+  /// What `ShortcutStore.pageCommands` was last made from (-1: nothing yet).
+  private struct PageCommandsSource {
+    weak var library: BrowserLibrary?
+    var revision = -1
+  }
+
+  private var pageCommandsFrom = PageCommandsSource()
 
   /// The ids of `userCommands()`, kept while what they come from is unchanged (`followUserCommands`).
   func userCommandIDs() -> [CommandID] {

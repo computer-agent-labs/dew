@@ -387,8 +387,16 @@ public enum HelpShortcutRules {
   static let editing = Set(editingKeys.compactMap(DewKeys.parse))
   static let bare = Set(bareKeys.compactMap(DewKeys.parse))
 
-  /// Why `shortcut` can't be used, or nil. `glyphs` writes it as the person reads it.
-  public static func problem(_ shortcut: Shortcut, glyphs: String, singleKeysOff: Bool) -> String? {
+  /// A key pages and fields need, or macOS's own, with no modifier or only ⇧ (⇧Space scrolls up, ⇧⇥ goes back a field):
+  /// never a page's own single key (`ShortcutStore.isPageShortcut`).
+  static func neededByPages(_ shortcut: Shortcut) -> Bool {
+    shortcut.isSingleKey && (bare.contains(Shortcut(shortcut.key)) || isFunctionKey(shortcut.key))
+  }
+
+  /// Why `shortcut` can't be used, or nil. `glyphs` writes it as the person reads it. `onPage`: it's for a command that
+  /// presses something on its site's pages, whose single keys don't follow "Single-key shortcuts"
+  /// (`ShortcutStore.isPageShortcut`).
+  public static func problem(_ shortcut: Shortcut, glyphs: String, singleKeysOff: Bool, onPage: Bool = false) -> String? {
     let plain = Shortcut(shortcut.key, shortcut.modifiers)
     if plain.quitsDew { return "\(glyphs) quits Dew." }
     if macOS.contains(plain) { return "\(glyphs) belongs to macOS." }
@@ -396,6 +404,7 @@ public enum HelpShortcutRules {
     if bare.contains(plain) { return "\(glyphs) on its own is for pages and text fields." }
     if shortcut.modifiers.contains(.function) { return "\(glyphs): fn and Globe shortcuts are macOS's." }
     if shortcut.modifiers.isEmpty, isFunctionKey(shortcut.key) { return "\(glyphs) on its own is macOS's (brightness, sound, Mission Control…)." }
+    if onPage { return neededByPages(shortcut) ? "\(glyphs) is for pages and text fields." : nil }
     if shortcut.modifiers.isEmpty, singleKeysOff { return "Single-key shortcuts are off (Settings › Shortcuts)." }
     return nil
   }

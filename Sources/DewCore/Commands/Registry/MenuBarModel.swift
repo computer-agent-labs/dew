@@ -237,7 +237,7 @@ public extension CommandEnvironment {
   /// commands: then the item has none, so their command runs, also while a page's field is typed in (where the menu is
   /// asked first). Menu keys follow remaps.
   func standardMenuKey(_ key: Shortcut) -> Shortcut? {
-    let taken = shortcuts.standardMapping.entries.contains { $0.shortcuts.contains(key) }
+    let taken = shortcuts.standardMapping.entries.contains { $0.shortcuts.contains(key) && !shortcuts.pageCommands.contains($0.id) }
     return taken ? nil : key
   }
 }

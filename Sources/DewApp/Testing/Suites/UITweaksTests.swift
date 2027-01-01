@@ -299,6 +299,124 @@ extension UISuites {
       }
     }
 
+    s.test("tweaks: a single key on a page's button runs on its site with single-key shortcuts off, before the page's own listener and from a frame, is typed in a field, is the page's on another site, and is off while one of Dew's commands has it",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let library = app.library, saved = env.settings.settings, before = Set(library.tweaks.map(\.id))
+      ctx.onCleanup {
+        env.modals.dismiss()
+        for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) }
+        env.settings.settings = saved
+        env.shortcuts.rebuild()
+      }
+      // Classic as it comes: single keys off, and the website first when shortcuts clash.
+      env.setMappingMode(.modern)
+      env.setMappingMode(.classic)
+      ctx.expect(!env.settings.settings.enableSingleKeyShortcuts && env.settings.settings.shortcutPreference == .preferWebsite, "Classic's own settings")
+      var parts = try ctx.unwrap(URLComponents(url: try ctx.fixture("/tweaks/page.html"), resolvingAgainstBaseURL: false), "fixture URL")
+      parts.host = "tweaks.localhost"
+      let site = try ctx.unwrap(TweakCheck.site("tweaks.localhost"), "its site")
+      let t = try await ctx.workspace(d, "Tweak key", tree: [("page", []), ("other", [])],
+                                      urls: [try ctx.unwrap(parts.url, "fixture URL"), try ctx.fixture("/tweaks/page.html")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      let target = LiveValue.object(["role": .string("button"), "name": .string("Next episode")])
+      let id = UserCommands.id(try library.addTweak(TweakRecipe(name: "Next episode", emoji: "⏭️", kind: .command, scope: TweakWhere(site: site),
+                                                                steps: [.object(["press": target])])).get().id)
+      env.shortcuts.setShortcuts([Shortcut("n")], for: id)
+      ctx.onCleanup { env.shortcuts.resetToDefault(id) }
+
+      /// The page, with a field, a frame of its own site, and a count of the N presses it sees: its first listener is the
+      /// window's, in the capture phase, and the frame has one too.
+      @MainActor func ready(_ name: String) async throws -> (any BrowserHandle, () async -> String) {
+        try await ctx.clickRow(d, w, t[name])
+        let b = try await ctx.readyBrowser(d, w, t[name], fixtureReady: false)
+        _ = try await b.evaluateJavaScript("""
+          (() => {
+            const see = e => { if (e.key === 'n') document.body.dataset.seen = Number(document.body.dataset.seen || 0) + 1 };
+            for (const type of ['keydown', 'keypress', 'keyup']) window.addEventListener(type, e => type === 'keydown' ? see(e) : e.key === 'n' && (document.body.dataset.seen = 'rest'), true);
+            document.body.insertAdjacentHTML('afterbegin', '<input id="field"><iframe id="frame" style="display:block;width:300px;height:60px"></iframe>');
+            const inside = document.getElementById('frame').contentWindow;
+            inside.document.body.innerHTML = '<p>In a frame</p>';
+            inside.addEventListener('keydown', see, true);
+            return 1;
+          })()
+          """, userGesture: false)
+        return (b, {
+          let said = try? await b.evaluateJavaScript("[document.body.dataset.next || 0, document.body.dataset.seen || 0, document.getElementById('field').value].join(' ')",
+                                                     userGesture: false)
+          return (said ?? nil)?.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) ?? ""
+        })
+      }
+
+      let (page, counts) = try await ready("page")
+      try await ctx.env.ensureForeground(w)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: page), in: w)
+      await E2EInput.press("n", in: w)
+      let pressed = await ctx.poll(timeout: 5) { await counts() == "1 0 " }
+      let pressedCounts = await counts()
+      ctx.expect(pressed, "N presses the button, and the page doesn't see it (pressed, seen, typed)", pressedCounts)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#frame", handle: page), in: w)
+      let inFrame = await ctx.poll(timeout: 4) { ((try? await page.evaluateJavaScript("document.activeElement.id", userGesture: false)) ?? nil)?.contains("frame") == true }
+      ctx.expect(inFrame, "the frame has the focus")
+      await E2EInput.press("n", in: w)
+      let framed = await ctx.poll(timeout: 5) { await counts() == "2 0 " }
+      let framedCounts = await counts()
+      ctx.expect(framed, "with the focus in a frame too, and the frame doesn't see it", framedCounts)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#field", handle: page), in: w)
+      try await ctx.waitUntil("the field has the keyboard", timeout: 4) { page.state.isEditableFocused }
+      await E2EInput.press("n", in: w)
+      let typed = await ctx.poll(timeout: 5) { await counts() == "2 rest n" }
+      let typedCounts = await counts()
+      ctx.expect(typed, "in a field N is typed", typedCounts)
+
+      // Settings › Shortcuts shows the key as one that works, and as off, by name, once single keys are on and Copy link has
+      // the key; light and dark.
+      let appearance = NSApp.appearance
+      ctx.onCleanup { NSApp.appearance = appearance }
+      let copyLink = try ctx.unwrap(env.commandTitle(for: .copyLinkMainPage), "Copy link's name")
+      for (key, off) in [(Shortcut("n"), String?.none), (Shortcut("l"), "Off while \(copyLink) has the same keys")] {
+        env.settings.settings.enableSingleKeyShortcuts = off != nil
+        env.settings.settings.shortcutPreference = off == nil ? .preferWebsite : .preferDew
+        env.shortcuts.setShortcuts([key], for: id)
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: page), in: w)
+        env.followUserCommands()
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+          NSApp.appearance = NSAppearance(named: look)
+          env.modals.present(.accountPreferences(.shortcuts))
+          // The list draws only the rows in sight: search for it.
+          try await ctx.waitUntil("the search field", timeout: 5) { UIAnchors.frame("preferences.shortcuts.search", in: w) != nil }
+          let search = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.search", in: w), "the search field")
+          await E2EInput.click(at: NSPoint(x: search.minX + 40, y: search.midY), in: w)
+          try await ctx.waitUntil("the search field has the keyboard", timeout: 2) { w.firstResponder is NSTextView }
+          await E2EInput.type("next ep", in: w, interval: 0.05)
+          try await ctx.waitUntil("its row in Settings › Shortcuts", timeout: 5) { UIAnchors.frame("preferences.shortcuts.row.\(id.rawValue)", in: w) != nil }
+          await ctx.sleep(0.6)
+          ctx.expect((UIAnchors.frame("preferences.shortcuts.clash.\(id.rawValue)", in: w) != nil) == (off != nil), "why it's off, under its name")
+          ctx.capture(w, "tweak-single-key-settings-\(off == nil ? "" : "off-")\(name)")
+          env.modals.dismiss()
+          await ctx.sleep(0.4)
+        }
+        ctx.expectEqual(env.shortcuts.keycaps(for: id), off == nil ? ["n"] : [], "its key in hints")
+        ctx.expectEqual(env.shortcuts.offReason(key, for: id), off, "off in Settings")
+      }
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: page), in: w)
+      await E2EInput.press("l", in: w)
+      try await ctx.waitUntil("L copies the link, as ever", timeout: 5) { env.lastExecutedCommandID == .copyLinkMainPage }
+      env.settings.settings.enableSingleKeyShortcuts = false
+      env.settings.settings.shortcutPreference = .preferWebsite
+      env.shortcuts.setShortcuts([Shortcut("n")], for: id)
+
+      let (other, otherCounts) = try await ready("other")
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: other), in: w)
+      await E2EInput.press("n", in: w)
+      let passed = await ctx.poll(timeout: 5) { await otherCounts() == "0 rest " }
+      let passedCounts = await otherCounts()
+      ctx.expect(passed, "on another site N is the page's", passedCounts)
+    }
+
     s.test("tweaks: a rule closes a page of any site once it said one thing, now says another and is left, with Undo; one that said it from the start stays",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

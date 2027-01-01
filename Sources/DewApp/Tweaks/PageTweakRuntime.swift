@@ -272,26 +272,24 @@ final class PageTweakRuntime {
     return (own["found"] as? NSNumber)?.intValue
   }
 
-  /// Whether the page seems to use `shortcut` itself: it says so (`accesskey`, `aria-keyshortcuts`), or a key listener on
-  /// the window, document or body names the key. A site that keeps its keys elsewhere can't be told.
-  static func seemsUsed(_ shortcut: Shortcut, in browser: any BrowserHandle) async -> Bool {
-    let key = String(shortcut.key.character).lowercased()
-    if let said = try? await evaluate(browser, PageTweakScript.declaredKeys) as? [String],
-       said.contains(where: { PageKeys.declares($0, key: key, modifiers: shortcut.modifiers) }) { return true }
-    var named = false
-    for owner in ["window", "document", "document.body"] where !named {
+  /// The keys the page seems to use itself: those its markup names, and those the key listeners on its window, document
+  /// and body name in their code. Nil when the page can't be read (still loading, or no answer).
+  static func keys(in browser: any BrowserHandle) async -> PageKeys? {
+    guard let marked = try? await evaluate(browser, PageTweakScript.markedKeys) as? [String: [String]] else { return nil }
+    var code: [String] = [], room = 2_000_000
+    defer { Task { _ = try? await browser.devToolsMethod("Runtime.releaseObjectGroup", params: ["objectGroup": Self.keysGroup]) } }
+    for owner in ["window", "document", "document.body"] {
       guard let answer = try? await browser.devToolsMethod("Runtime.evaluate", params: ["expression": owner, "objectGroup": Self.keysGroup]),
             let id = (object(answer)["result"] as? [String: Any])?["objectId"] as? String,
-            let heard = try? await browser.devToolsMethod("DOMDebugger.getEventListeners", params: ["objectId": id]) else { continue }
-      let listeners = object(heard)["listeners"] as? [[String: Any]] ?? []
-      named = listeners.contains { listener in
-        guard ["keydown", "keyup", "keypress"].contains(listener["type"] as? String ?? ""),
-              let source = (listener["handler"] as? [String: Any])?["description"] as? String else { return false }
-        return PageKeys.names(source, key: key)
+            let heard = try? await browser.devToolsMethod("DOMDebugger.getEventListeners", params: ["objectId": id]),
+            let listeners = object(heard)["listeners"] as? [[String: Any]] else { return nil }
+      for listener in listeners where ["keydown", "keyup", "keypress"].contains(listener["type"] as? String ?? "") {
+        guard let source = (listener["handler"] as? [String: Any])?["description"] as? String, source.utf8.count <= room else { continue }
+        room -= source.utf8.count
+        code.append(source)
       }
     }
-    _ = try? await browser.devToolsMethod("Runtime.releaseObjectGroup", params: ["objectGroup": Self.keysGroup])
-    return named
+    return await Task.detached { [code] in PageKeys(said: marked["said"] ?? [], access: marked["access"] ?? [], code: code) }.value
   }
   private static let keysGroup = "dew-tweak-keys"
 

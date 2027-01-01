@@ -58,10 +58,13 @@ public enum PageTweakScript {
     (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
   }
 
-  /// The keys a page says it uses (`accesskey`, `aria-keyshortcuts`), as written there: at most 100.
-  public static let declaredKeys = """
-    [...document.querySelectorAll('[accesskey],[aria-keyshortcuts]')].slice(0, 100)
-      .flatMap(el => [el.getAttribute('accesskey'), el.getAttribute('aria-keyshortcuts')]).filter(Boolean).map(String)
+  /// The keys a page's markup names, as written there, for `PageKeys`: at most 500 elements. Null while it loads.
+  public static let markedKeys = """
+    document.readyState === 'loading' ? null : (() => {
+      const all = (...names) => names.flatMap(name => [...document.querySelectorAll(`[${name}]`)].slice(0, 500)
+        .map(el => el.getAttribute(name).slice(0, 80)));
+      return {said: all('aria-keyshortcuts', 'data-hotkey', 'data-shortcut'), access: all('accesskey')};
+    })()
     """
 
   static let source = #"""

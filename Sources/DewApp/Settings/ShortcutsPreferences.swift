@@ -928,7 +928,8 @@ final class ShortcutRemapRow: NSView {
   private let sharedKeys: Set<Shortcut>
   private let warning = StillLayer()
   private let title = Label(labelWithString: "")
-  /// What its clashing keys are shared with ("Same keys as Close window"), under the title; nil without a clash.
+  /// What its clashing keys are shared with ("Same keys as Close window"), under the title, or why a shortcut for a
+  /// site's page is off (one of Dew's commands has its keys); nil without either.
   private let clashLine: String?
   private var clash: Label?
   private var clashTip: ToolTip?
@@ -1025,6 +1026,9 @@ final class ShortcutRemapRow: NSView {
   /// `extensionClashes`: an extension's commands on its keys, named after Dew's ("Page Tools: Toggle").
   private static func clashLine(_ id: CommandID, store: ShortcutStore, conflicting: Set<Shortcut>, titles: [CommandID: String],
                                 extensionClashes: [ExtensionShortcutClash]) -> String? {
+    if store.pageCommands.contains(id), let off = store.shortcuts(for: id).first(where: { store.dewCommand(before: $0) != nil }) {
+      return store.offReason(off, for: id)
+    }
     let clashes = store.shortcuts(for: id).filter(conflicting.contains).compactMap { shortcut -> (Shortcut, String)? in
       let others = store.commands(sharing: shortcut, with: id)
       // A command without a name still says the keys are taken. Once each: a hidden twin goes by its visible twin's title.
