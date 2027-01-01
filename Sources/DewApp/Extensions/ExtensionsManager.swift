@@ -1355,7 +1355,8 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       guard !bare else { return 60 }
       var h: CGFloat = 0
       if !isEmpty, let content { h += content.height(width: width) }
-      if showsLine { h += lineHeight(width) + (isEmpty ? 0 : 10) }
+      // Under tiles, 10 above the line and 10 below it, clear of the outline.
+      if showsLine { h += lineHeight(width) + (isEmpty ? 0 : 20) }
       return max(60, h)
     }
 
@@ -1379,7 +1380,7 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
                      stroke: .textPrimary, appearance: appearance)
       CATransaction.commit()
       let ch = !isEmpty ? content?.height(width: bounds.width) ?? 0 : 0
-      let lh = showsLine ? lineHeight(bounds.width) + (isEmpty ? 0 : 10) : 0
+      let lh = showsLine ? lineHeight(bounds.width) + (isEmpty ? 0 : 20) : 0
       var y = ((bounds.height - ch - lh) / 2).rounded()
       if !isEmpty, let content {
         content.frame = CGRect(x: 0, y: y, width: bounds.width, height: ch)
