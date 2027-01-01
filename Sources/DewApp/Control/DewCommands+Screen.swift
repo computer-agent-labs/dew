@@ -123,7 +123,17 @@ extension DewCommands {
     var target = app.activeApp
     if let n = args[option: "window"] {
       let open = app.allWindows
-      guard let index = Int(n), index >= 1, index <= open.count else { throw Failure("no window \(n) (dew windows lists them)") }
+      guard let index = Int(n), index >= 1 else { throw Failure("no window \(n) (dew windows lists main windows)") }
+      guard index <= open.count else {
+        let extras = additionalUIWindows(app)
+        let extraIndex = index - open.count
+        if extraIndex >= 1, extraIndex <= extras.count {
+          let extra = extras[extraIndex - 1]
+          let title = extra.title.map { " \"\($0)\"" } ?? ""
+          throw Failure("window \(n) is a \(extra.kind)\(title); --window uses the main windows numbered by dew windows")
+        }
+        throw Failure("no window \(n) (dew windows lists main windows)")
+      }
       target = open[index - 1]
     }
     guard let window = delegate?.services?.windows.controller(of: target)?.window else { throw Failure("that window isn't open") }

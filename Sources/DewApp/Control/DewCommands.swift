@@ -1839,12 +1839,23 @@ extension DewCommands {
       return Output("opened Settings")
     default:
       let query = args.rest(from: 0)?.lowercased()
+      let words = query?.split(whereSeparator: { $0.isWhitespace }).map(String.init) ?? []
       var rows: [[String]] = []
       var data: [[String: Any]] = []
       var section = ""
       // Not the switches this copy doesn't have (`DewSettings.isHidden`), as Settings and Lazy Search leave them out.
-      for setting in DewSettings.all where setting.cardOnly == nil && !DewSettings.isHidden(setting.key, env: env) {
-        guard query.map({ setting.key.contains($0) || setting.title.lowercased().contains($0) || setting.section.lowercased() == $0 }) ?? true else { continue }
+      let settings = DewSettings.all.enumerated().filter { _, setting in
+        guard setting.cardOnly == nil && !DewSettings.isHidden(setting.key, env: env) else { return false }
+        guard !words.isEmpty else { return true }
+        let searchable = [setting.key, setting.title, setting.section, setting.keywords].map { $0.lowercased() }
+        return words.allSatisfy { word in searchable.contains { $0.contains(word) } }
+      }.sorted { lhs, rhs in
+        guard !words.isEmpty else { return lhs.offset < rhs.offset }
+        let lhsTitle = words.contains { lhs.element.title.lowercased().contains($0) }
+        let rhsTitle = words.contains { rhs.element.title.lowercased().contains($0) }
+        return lhsTitle != rhsTitle ? lhsTitle : lhs.offset < rhs.offset
+      }.map(\.element)
+      for setting in settings {
         if setting.section != section, query == nil { section = setting.section; rows.append(["", "", ""]); rows.append([section.uppercased(), "", ""]) }
         let value = setting.get(env)
         let kind: String

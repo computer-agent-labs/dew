@@ -447,6 +447,19 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(DewSettings.siteDefaultWord(.zoom, env: env), "110%")
   }
 
+  func testOtherLinksErrorListsCurrentWorkspaceButWaypointsDoNot() throws {
+    let (env, _) = environment()
+    env.sitePreferences = SitePreferencesHost(store: LibrarySitePreferenceStore(library: BrowserLibrary()), engine: MockBrowserEngine(loadDuration: .zero))
+
+    XCTAssertThrowsError(try DewSettings.otherLinks.set(env, "Missing workspace")) { error in
+      XCTAssertTrue((error as? DewSettingError)?.description.contains("expected a workspace: Current workspace") == true, "\(error)")
+    }
+    let waypoints = try XCTUnwrap(DewSettings.waypoints.list)
+    XCTAssertThrowsError(try waypoints.resolve!(env, "Missing workspace")) { error in
+      XCTAssertFalse((error as? DewSettingError)?.description.contains("Current workspace") == true, "\(error)")
+    }
+  }
+
   /// `dew settings` turns Dew's own keywords off and on (`site-search-built-in`): its list is the ones turned off, and an
   /// item with no value is on.
   func testBuiltInSiteSearchKeywordsTurnOffAndOn() throws {

@@ -18,25 +18,22 @@ extension DewCommands {
     let chrome = app.chrome
     var windows: [DewUIState.Window] = []
     var listed = Set<ObjectIdentifier>()
-    func add(_ window: NSWindow, kind: String, title: String? = nil, workspace: String? = nil) {
-      guard listed.insert(ObjectIdentifier(window)).inserted else { return }
-      windows.append(DewUIState.Window(number: windows.count + 1, kind: kind, title: title, workspace: workspace,
+    func add(_ window: NSWindow, number: Int, kind: String, title: String? = nil, workspace: String? = nil) -> Bool {
+      guard listed.insert(ObjectIdentifier(window)).inserted else { return false }
+      windows.append(DewUIState.Window(number: number, kind: kind, title: title, workspace: workspace,
                                        width: window.frame.width, height: window.frame.height, active: window === active,
                                        key: window.isKeyWindow, visible: window.isVisible))
+      return true
     }
-    for state in app.allWindows {
+    for (index, state) in app.allWindows.enumerated() {
       guard let window = delegate?.services?.windows.controller(of: state)?.window else { continue }
-      add(window, kind: "main", workspace: Self.shownWorkspaceName(state.currentWorkspace))
+      _ = add(window, number: index + 1, kind: "main", workspace: Self.shownWorkspaceName(state.currentWorkspace))
     }
-    for tab in app.effects.miniWindowTabs {
-      guard let window = app.effects.miniWindows.window(for: tab.id) else { continue }
-      // A private page's title is the person's alone (`refusePrivatePage`), another agent's page's that agent's.
-      add(window, kind: "mini-window", title: app.tab(tab.id).map { hiddenPageName($0, app: app) ?? $0.overriddenTitle ?? $0.title })
-    }
-    // Popovers, panels and sheets: what else of Dew's is on screen.
-    for window in NSApp.windows where window.isVisible && window.alphaValue > 0.01 && window.frame.width > 2 && window.frame.height > 2 {
-      guard let kind = Self.windowKind(window) else { continue }
-      add(window, kind: kind, title: window.title.isEmpty ? nil : window.title)
+    var nextNumber = app.allWindows.count + 1
+    for extra in additionalUIWindows(app) {
+      if add(extra.window, number: nextNumber, kind: extra.kind, title: extra.title) {
+        nextNumber += 1
+      }
     }
 
     let env = try env
@@ -62,6 +59,23 @@ extension DewCommands {
       modal: modal, questions: questionPresenters(app).flatMap(\.all).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
       focus: focus(in: active, app: app), layout: layout(app.activeApp, modals: env.modals))
+  }
+
+  /// Dew-owned windows after the browser windows in `dew ui state` and `dew screenshot --window`.
+  func additionalUIWindows(_ app: AppState) -> [(window: NSWindow, kind: String, title: String?)] {
+    var seen = Set(app.allWindows.compactMap { delegate?.services?.windows.controller(of: $0)?.window }.map { ObjectIdentifier($0) })
+    var result: [(window: NSWindow, kind: String, title: String?)] = []
+    for tab in app.effects.miniWindowTabs {
+      guard let window = app.effects.miniWindows.window(for: tab.id), seen.insert(ObjectIdentifier(window)).inserted else { continue }
+      // A private page's title is the person's alone (`refusePrivatePage`), another agent's page's that agent's.
+      result.append((window, "mini-window", app.tab(tab.id).map { hiddenPageName($0, app: app) ?? $0.overriddenTitle ?? $0.title }))
+    }
+    // Popovers, panels and sheets: what else of Dew's is on screen.
+    for window in NSApp.windows where window.isVisible && window.alphaValue > 0.01 && window.frame.width > 2 && window.frame.height > 2 {
+      guard seen.insert(ObjectIdentifier(window)).inserted, let kind = Self.windowKind(window) else { continue }
+      result.append((window, kind, window.title.isEmpty ? nil : window.title))
+    }
+    return result
   }
 
   /// The active main window's frames, from the input its `RootView` lays out with, at its content view's size; the

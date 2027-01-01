@@ -87,14 +87,15 @@ extension DewSettings {
   }
 
   /// The workspace a value names, by name, by `word`, or by its id or the start of it.
-  private static func workspace(_ value: String, key: String, env: CommandEnvironment) throws -> UUID {
+  private static func workspace(_ value: String, key: String, env: CommandEnvironment, includeCurrent: Bool = false) throws -> UUID {
     let given = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let all = linkWorkspaces(env)
     if let exact = all.first(where: { word($0.id, env: env).caseInsensitiveCompare(given) == .orderedSame }) { return exact.id }
     if given.count >= 8, let byID = all.first(where: { $0.id.uuidString.lowercased().hasPrefix(given.lowercased()) }) { return byID.id }
     // A waypoint already on an archived workspace (paused) can be put back there by Undo.
     if let archived = env.context.archivedWorkspaces.first(where: { $0.title.caseInsensitiveCompare(given) == .orderedSame }) { return archived.id }
-    throw DewSettingError.invalidValue(key: key, value: value, expected: "a workspace: " + all.map { word($0.id, env: env) }.joined(separator: ", "))
+    let choices = (includeCurrent ? [currentWorkspaceWord] : []) + all.map { word($0.id, env: env) }
+    throw DewSettingError.invalidValue(key: key, value: value, expected: "a workspace: " + choices.joined(separator: ", "))
   }
 
   /// Settings › Pages & Links › Waypoints: which workspace a link from another app opens in. An item is the text a link
@@ -148,11 +149,11 @@ extension DewSettings {
                              set: { env, value in
                                guard let sites = env.sitePreferences else { return }
                                let editor = SitePreferenceEditor(host: nil, store: sites.store, engine: sites.engine)
-                               editor.setOpenIn(value == currentWord ? current : .init(workspaceID: try workspace(value, key: key, env: env)))
+                               editor.setOpenIn(value == currentWord ? current : .init(workspaceID: try workspace(value, key: key, env: env, includeCurrent: true)))
                              })
     setting.options = { env in [currentWord] + linkWorkspaces(env).map { word($0.id, env: env) } }
     setting.resolve = { env, value in
-      value.caseInsensitiveCompare(currentWord) == .orderedSame ? currentWord : word(try workspace(value, key: key, env: env), env: env)
+      value.caseInsensitiveCompare(currentWord) == .orderedSame ? currentWord : word(try workspace(value, key: key, env: env, includeCurrent: true), env: env)
     }
     setting.unavailable = { $0.sitePreferences == nil ? "link settings aren't available here." : nil }
     setting.reportWords = [currentWord: "current-workspace"]

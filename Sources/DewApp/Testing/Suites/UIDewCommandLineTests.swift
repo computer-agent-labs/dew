@@ -277,6 +277,9 @@ extension UISuites {
       let set = await dew("settings", "set", "reduce-hints", hints ? "off" : "on")
       ctx.expect(set.status == 0 && app.preferences.reduceHints == !hints, "dew settings set changes the preference", set.stderr)
       ctx.expectEqual(await dew("settings", "set", "reduce-hints", "maybe").status, 2, "a bad value is refused")
+      let darkSettings = await dew("settings", "dark")
+      let darkRows = darkSettings.json as? [[String: Any]] ?? []
+      ctx.expectEqual(darkRows.first?["key"] as? String, "theme", "settings search finds Theme through its keyword")
       // Site Search's keywords: a list, a keyword at a time, through the page's own store and checks.
       let keywords = env.settings.settings.siteSearchShortcuts
       ctx.onCleanup { env.settings.settings.siteSearchShortcuts = keywords }
