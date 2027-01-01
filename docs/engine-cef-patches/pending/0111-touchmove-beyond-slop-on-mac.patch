@@ -1,0 +1,36 @@
+content: a finger's touchmove reaches the page once it leaves the touch slop on Mac
+
+Touch events sent into a native browser view on Mac (CEF's windowed
+SendTouchEvent) go through RenderWidgetHostViewMac::RouteOrProcessTouchEvent,
+which runs Chromium's gesture provider but never copies its slop result onto
+the event: every WebTouchEvent leaves with moved_beyond_slop_region false.
+
+Blink suppresses a single finger's touchmoves after a touchstart no listener
+consumed (passive or no listeners) until a move arrives marked as beyond the
+slop (TouchEventManager, suppressing_touchmoves_within_slop_). With the flag
+never set, the suppression never lifts: such a page got touchstart, touchend,
+pointer moves and every gesture (scroll, fling, pinch), but no touchmove, so a
+page that follows a finger through touchmove saw no moves. A consumed
+touchstart or a second finger lifted it, which hid it.
+
+The line iOS has (RenderWidgetHostViewIOS::OnTouchEvent) copies the result
+onto the event before it is routed. Moves inside the first slop (about 15
+DIP) are still held back, as on Android and ChromeOS; from there on they flow,
+touch-action: none areas included. Chrome itself never sends touch events
+through this function on Mac, so nothing else changes. No export: an engine
+without the patch keeps the old behaviour.
+
+--- a/content/browser/renderer_host/render_widget_host_view_mac.mm
++++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
+@@ -2221,6 +2221,11 @@
+   if (!result.succeeded || destroy_pending()) {
+     return;
+   }
++  // Blink holds back a single finger's touchmoves after a touchstart no
++  // listener consumed until one is marked as past the touch slop, as the
++  // gesture provider decides it. Without this no such move ever reaches the
++  // page.
++  web_event.moved_beyond_slop_region = result.moved_beyond_slop_region;
+ 
+   ui::LatencyInfo latency_info;
+   latency_info.AddLatencyNumber(ui::INPUT_EVENT_LATENCY_UI_COMPONENT);

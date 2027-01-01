@@ -1,0 +1,43 @@
+<!doctype html>
+<html data-fixture="touch.page">
+<head>
+<meta charset="utf-8">
+<title>Touch</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  body { margin: 0; }
+  #target { position: absolute; left: 40px; top: 40px; width: 160px; height: 60px; }
+  #pad { position: absolute; left: 260px; top: 40px; width: 200px; height: 200px; background: #cde; touch-action: none; }
+  #text { position: absolute; left: 40px; top: 300px; width: 600px; font-size: 20px; line-height: 28px; }
+  #tall { height: 6000px; }
+</style>
+</head>
+<body>
+<button id="target">Tap me</button>
+<div id="pad"></div>
+<p id="text">Words to drag across. A finger's drag scrolls the page and selects none of these words, as on a phone or tablet.
+More words to drag across. More words to drag across. More words to drag across.</p>
+<div id="tall"></div>
+<script>
+// What touch did to the page: touch and pointer events, a click and where it landed, the long press's menu, the pad's
+// touch and pointer moves, how far the page scrolled and its pinch scale (read by the E2E test).
+const R = window.__result;
+R.touchstart = 0; R.touchend = 0; R.touchcancel = 0; R.padMoves = 0; R.padPointerMoves = 0; R.clicks = 0; R.contextmenus = 0;
+R.pointerTypes = []; R.touchTargets = [];
+document.addEventListener('touchstart', e => { R.touchstart++; R.touchTargets.push(e.target.id || e.target.tagName); R.lastTouch = {x: e.touches[0].clientX, y: e.touches[0].clientY, n: e.touches.length}; }, {passive: true});
+document.addEventListener('touchend', () => { R.touchend++; }, {passive: true});
+document.addEventListener('touchcancel', () => { R.touchcancel++; }, {passive: true});
+document.addEventListener('pointerdown', e => { R.pointerTypes.push(e.pointerType); });
+// The pad follows a finger through touch moves (a listener that only listens, like most pages') and pointer moves.
+const pad = document.getElementById('pad');
+pad.addEventListener('touchmove', () => { R.padMoves++; }, {passive: true});
+pad.addEventListener('pointermove', e => { if (e.pointerType === 'touch') R.padPointerMoves++; });
+document.getElementById('target').addEventListener('click', e => { R.clicks++; R.click = {x: e.clientX, y: e.clientY}; });
+// A long press's menu: the page keeps it (no native menu in a test run).
+document.addEventListener('contextmenu', e => { R.contextmenus++; e.preventDefault(); });
+F.ready();
+</script>
+</body>
+</html>
