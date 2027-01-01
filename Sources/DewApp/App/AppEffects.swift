@@ -661,6 +661,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }
+  func closePopups(ofUnloaded tab: BrowserTab, forGood: Bool) { PageCards.pageClosed(tab, app: app, keepsPeek: !forGood) }
   func lastTitle(for url: URL) -> String? { app.historyIndex.title(for: url) }
   func showSidebarAfterUnload(in workspace: Workspace) {
     guard app.currentWorkspace === workspace, app.showsNoPage, !app.layout.showLeftPanel else { return }

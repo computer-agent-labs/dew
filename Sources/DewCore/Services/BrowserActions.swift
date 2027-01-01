@@ -2372,7 +2372,10 @@ public final class BrowserActions {
       hints.signal(.workspaceArchived)
     }
     let tabs = ws.tabs
-    for tab in tabs { fx.unload(tab) }
+    for tab in tabs {
+      fx.unload(tab)
+      fx.closePopups(ofUnloaded: tab, forGood: false)
+    }
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     let home = leaveWorkspace(ws)
     WorkspaceArchivalUseCase.archive(ws, in: library)
@@ -2404,7 +2407,11 @@ public final class BrowserActions {
     if userInitiated, !ws.isPrivate { Analytics.capture(.workspaceDeleted) }
     let originalIndex = library.workspaces.firstIndex(of: ws)
     let wasArchived = ws.archivedTimestamp != nil
-    for tab in ws.tabs { fx.unload(tab) }
+    let canUndo = undoable && originalIndex != nil && !ws.isPrivate
+    for tab in ws.tabs {
+      fx.unload(tab)
+      fx.closePopups(ofUnloaded: tab, forGood: !canUndo)
+    }
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     // Its "always open in" rules go with it (nothing is kept); Undo brings them back, and the
     // Preferred workspace for links from other apps when it was this one.
