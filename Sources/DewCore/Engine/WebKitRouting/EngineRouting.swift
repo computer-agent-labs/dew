@@ -90,9 +90,18 @@ public enum EngineRouter {
     }
   }
 
+#if DEW_E2E
+  /// A running E2E suite's store: fixture addresses counted as the store's, so a test goes through the store's rule
+  /// without reaching the real store, whose answer (a consent page first, in some places) isn't the test's.
+  nonisolated(unsafe) public static var e2eExtensionStore: (@Sendable (URL) -> Bool)?
+#endif
+
   /// The Chrome Web Store's pages (today's store, and the old one's under chrome.google.com/webstore): Chromium only.
   public static func isExtensionStore(_ url: URL) -> Bool {
     guard isWeb(url), let host = url.host()?.lowercased() else { return false }
+#if DEW_E2E
+    if let e2eExtensionStore, e2eExtensionStore(url) { return true }
+#endif
     if host == "chromewebstore.google.com" { return true }
     return host == "chrome.google.com" && (url.path == "/webstore" || url.path.hasPrefix("/webstore/"))
   }

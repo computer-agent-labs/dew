@@ -1352,7 +1352,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         _ = ctx.capture(w, "webkit-extension-bridge/freed-in-place")
       }
 
-      s.test("with WebKit for everything, a page that goes to the Chrome Web Store and back leaves no stand-in behind: the store opens in Chromium and the WebKit page's stand-in goes; back in WebKit, the page has one again",
+      s.test("with WebKit for everything, a page that goes to the Chrome Web Store and back leaves no stand-in behind: the store opens in Chromium and the WebKit page's stand-in goes; back in WebKit, the page has one again, and none once it closes",
              timeout: 150, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
         guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
@@ -1379,9 +1379,14 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("its stand-in", timeout: 15) { bridge.standIn(for: page) != nil }
         let standIns = bridge.standInCount
 
-        b.load(try ctx.unwrap(URL(string: "https://chromewebstore.google.com/"), "the Chrome Web Store"))
-        try await ctx.waitUntil("the Chrome Web Store opens in Chromium", timeout: 30) {
-          app.runtime.browser(for: tab)?.pageEngine == .chromium
+        // The store: a fixture page the store's rule counts as the store's, on another site than the page (what Google
+        // answers, a consent page first in some places, isn't this test's).
+        EngineRouter.e2eExtensionStore = { $0.query()?.contains("n=webstore") == true }
+        ctx.onCleanup { EngineRouter.e2eExtensionStore = nil }
+        b.load(f.url("/extension-matrix/light.html", ["n": "webstore"]))
+        try await ctx.waitUntil("the store opens in Chromium", timeout: 30) {
+          let now = app.runtime.browser(for: tab)
+          return now?.pageEngine == .chromium && now?.state.url?.query()?.contains("n=webstore") == true
         }
         try await ctx.waitUntil("the WebKit page's stand-in went with it", timeout: 15) { bridge.standInCount == standIns - 1 }
 
@@ -1394,6 +1399,11 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("its stand-in", timeout: 15) { bridge.standIn(for: back) != nil }
         _ = await ctx.poll(timeout: 2) { bridge.standInCount != standIns }
         ctx.expectEqual(bridge.standInCount, standIns, "no stand-in left over: one for the page, as before it left")
+
+        // Closed, the page's stand-in goes with it.
+        app.commandSystem?.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+        _ = await ctx.poll(timeout: 5) { bridge.standInCount == standIns - 1 }
+        ctx.expectEqual(bridge.standInCount, standIns - 1, "none left once the page is closed")
       }
 
       s.test("with WebKit for everything, a WebKit page an extension sends to New Tab is a New Page over a Chromium tab and Back returns to it; an extension used on a New Page gets a Chromium tab, and what's typed there opens in WebKit",
