@@ -971,3 +971,44 @@ changes no feature default and touches neither os_crypt, the cookie store's code
   against its policy, so `dew_allow_video_float_v1` lets that one document ask once, right before. A player that marks
   its floating video again doesn't close it. The page's own request is refused as in Chrome. Release engines have it
   from `4C4C4449` on. E2E: `ui/auto picture in picture: a page that blocks it*`.
+
+0053's and 0060's updates and 0119 joined the 158 release engine (2027-01-01): engine
+`4C4C4415-5555-3144-A121-ADAF510552B8`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C4441-5555-3144-A13A-B8B0AD4C4541` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C4449`
+and `4C4C4473`, built `--official` with all 91 patches applied in name order: `4C4C4449`'s 88 unchanged, 0053 and 0060
+updated, and 0119. None changes a feature default or touches os_crypt or profile storage; 0119 reads the cookie store
+through the network service's cookie manager and writes nothing to it.
+
+- `0053-screen-share-picker-in-embedder.patch` (updated from `4C4C4449`: an extension's capture of a page is reported,
+  and can be stopped). A capture through `chrome.tabCapture`, or `getUserMedia` with its stream id, reports through
+  0053's handler as a page share does, and `dew_display_capture_stop_v1` ends it. The capturer is 0, since no page runs
+  it, and the page is the one captured; it can't be switched to another page. Chrome's own `TabCaptureAccessHandler`
+  still decides whether the capture is allowed, and its stream UI stays, so a capture still ends when the page goes
+  somewhere the extension may not capture. Any other request that names no permission (`DISPLAY_VIDEO_CAPTURE_SET`,
+  every screen at once) is refused, since the app could neither show nor stop it. Same file as before, no CEF API
+  change. Export `dew_display_capture_reports_tabs_v1`; without it the app refuses these captures, as it did before.
+  Release engines have the update from `4C4C4415` on.
+- `0060-extension-opened-tab-tag.patch` (updated from `4C4C4449`: a tab an extension opens in the background stays
+  there, and extensions are told so). Every tab Chromium makes for Dew is alone in a window of its own (0001), where
+  Chromium counts it as the active one, so `tabs.create({active: false})` came in front and answered `active: true`.
+  `OpenTabHelper::OpenTab` now marks such a tab (WebContents user data, set as the tabs event router first sees it, so
+  its first events agree) and asks `Navigate()` to show its window without activating it. Until the app shows the
+  page, `tab.active` and `highlighted` are false, `tabs.query` matches that, and `onActivated` and `onHighlighted`
+  wait. Exports `dew_extension_tab_behind_v1(browser_id)`, read as the page is handed to the app, and
+  `dew_extension_tab_shown_v1(browser_id)`, called when it's first shown. `tabs.update({active: true})` now activates
+  the page's window, which asks the app to show the page (`windows.update({focused: true})` always did); an extension's
+  popup window stays where it is. Adds `tabs_api.cc`, `tabs_event_router.{h,cc}` and `extension_tab_util.cc` to the
+  patch's files; no BUILD change, nothing stored, no CEF API change. Limit: once shown, a page reads as active from
+  then on, as every Dew page does. Without the exports every tab an extension opens comes in front, as before. Release
+  engines have the update from `4C4C4415` on.
+- `0119-dew-cookies-with-partitions.patch` (one new file of the browser process): a profile's cookies with each one's
+  partition, and which sites' cookies changed. CEF's cookie visitor drops the partition key, so a partitioned (CHIPS)
+  cookie reads as a plain one. `dew_cookies_v1` reads every cookie of a profile on disk from its network service, with
+  its partition's top-level site and cross-site ancestor bit, or `opaque` when the key doesn't serialize (an opaque top
+  site or a nonce, such as a `credentialless` frame's). `dew_cookies_watch_v1` names the sites whose cookies changed,
+  coalesced over 250 ms: the listed sites a changed cookie's domain is or is under, or with no list each change's
+  registrable domain. It never passes a cookie's name or value, and leaves out partitioned cookies and overwrites that
+  change nothing. When the network service restarts it listens again and says once that changes were missed.
+  `dew_cookies_unwatch_v1` stops it. Regular profiles only. Without the exports Dew reads cookies with CEF's visitor and
+  watches nothing. Release engines have it from `4C4C4415` on. Engine self-test: `cookiepartitions`.
