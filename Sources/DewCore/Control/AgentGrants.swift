@@ -111,7 +111,12 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
     /// Fully control one workspace through Chrome's DevTools protocol (`dew cdp`): any site in it, signed in as the
     /// person. `site` is `workspace(_:)` of its id, `title` its name when asked.
     case workspace
+    /// Read the person's history (`dew history`), once or for a session, never for good. `site` is `historySite`.
+    case history
   }
+
+  /// The `site` of a `.history` answer: no page's.
+  public static let historySite = "history"
 
   /// The `site` of a `.workspace` answer.
   public static func workspace(_ id: UUID) -> String { "workspace:\(id.uuidString)" }
@@ -205,6 +210,7 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
     switch kind {
     case .tools: return "tools:\(site)"
     case .workspace: return site
+    case .history: return "history"
     case .control: return everySite ? "every" : "site:\(site)"
     }
   }
@@ -399,7 +405,7 @@ public final class AgentGrantStore {
     }
     if grant.everySite {
       grants.removeAll {
-        $0.agentKey == grant.agentKey && $0.kind != .tools && !$0.allowed && (grant.session == nil || $0.session == session && sameWork($0))
+        $0.agentKey == grant.agentKey && $0.kind != .tools && $0.kind != .history && !$0.allowed && (grant.session == nil || $0.session == session && sameWork($0))
       }
     }
     grants.append(grant)

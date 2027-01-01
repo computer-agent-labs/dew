@@ -13,9 +13,10 @@ enum AgentPermissionModalView {
   /// How long an answer lasts.
   enum Length: Hashable { case once, session, always }
 
-  /// The lengths this caller can have (every site and a workspace: no once).
+  /// The lengths this caller can have (every site and a workspace: no once; history: never for good).
   static func lengths(_ question: AgentQuestion, everySite: Bool) -> [Length] {
     guard question.allowsLastingAnswers else { return [.once] }
+    if question.kind == .history { return [.once, .session] }
     if question.kind == .workspace || (everySite && question.allowsEverySite) { return [.session, .always] }
     return [.once, .session, .always]
   }
@@ -142,6 +143,7 @@ enum AgentPermissionModalView {
 
   /// What an answer lets it do.
   static func allowsText(_ question: AgentQuestion, everySite: Bool) -> String {
+    if question.kind == .history { return "It can read the pages you've visited, up to 200 at a time." }
     if question.kind == .workspace {
       return "It can open and control **any site** in this workspace as you. Other workspaces stay private."
     }
@@ -330,10 +332,10 @@ enum AgentSettingModalView {
 
   /// "**Appearance › Theme**", then "System → Dark" on a line of its own: the card's markdown, the agent's own words in it
   /// shown as typed (bold takes no escapes, so a name with a `*` in it goes without).
-  static func text(_ asked: AgentSettingChange) -> String {
+  static func text(_ proposal: AgentChangeProposal) -> String {
     let escaped = AgentPermissionModalView.escaped
-    let place = asked.place.contains("*") ? escaped(asked.place) : "**\(asked.place)**"
-    return "\(place)\n\(escaped(asked.oldWord)) → \(escaped(asked.newWord))"
+    let place = proposal.place.contains("*") ? escaped(proposal.place) : "**\(proposal.place)**"
+    return "\(place)\n\(proposal.old.map { escaped($0) + " → " } ?? "")\(escaped(proposal.new))"
   }
 
   /// What must be read first: what Dew can't confirm about who asks, and whose task it is.
@@ -430,8 +432,8 @@ enum AgentDialogs {
       PromptCard.Button(title: AgentSettingModalView.dont, role: .cancelAction) { answer(false) },
     ]
     card.show(icon: AgentPermissionModalView.icon(question.agent), iconColor: AgentPermissionModalView.iconColor(question.agent),
-              title: AgentSettingQuestion.title(question.agent), notice: AgentSettingModalView.noticeText(question),
-              text: AgentSettingModalView.text(question.asked), list: nil, buttons: buttons, footnote: nil, extra: nil)
+              title: question.title, notice: AgentSettingModalView.noticeText(question),
+              text: AgentSettingModalView.text(question.proposal), list: nil, buttons: buttons, footnote: nil, extra: nil)
     return card
   }
 

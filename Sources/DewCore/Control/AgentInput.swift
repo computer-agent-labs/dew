@@ -29,7 +29,9 @@ public enum AgentInput {
     /// An outside agent's input (`dew ui`, `dew press`, `dew run` from its shell or `dew mcp`), not Dew Agent's: what
     /// it runs in Dew is held to what outside agents may run (`CommandEnvironment.agentRefusal`).
     public let outsideAgent: Bool
-    fileprivate init(outsideAgent: Bool) { self.outsideAgent = outsideAgent }
+    /// From outside the app, the person's own terminal included, not Dew Agent's: a private workspace isn't its to change.
+    public let fromOutside: Bool
+    fileprivate init(outsideAgent: Bool, fromOutside: Bool) { self.outsideAgent = outsideAgent; self.fromOutside = fromOutside || outsideAgent }
   }
 
   /// The commands running now, oldest first (`during`).
@@ -63,6 +65,13 @@ public enum AgentInput {
     return running.contains { !$0.waiting && $0.outsideAgent }
   }
 
+  /// As `outsideAgentActive`, for anything from outside the app (`Command.fromOutside`).
+  public static var fromOutsideActive: Bool {
+    guard isActive else { return false }
+    if let command, command.live { return command.fromOutside }
+    return running.contains { !$0.waiting && $0.fromOutside }
+  }
+
   /// Refuses a control that's the person's alone while agent input is being handled: says so for the command (`refused`)
   /// and answers true; false (go ahead) otherwise.
   public static func refuse(_ message: String) -> Bool {
@@ -79,8 +88,8 @@ public enum AgentInput {
     return after.hasPrefix(before) || before.hasPrefix(after)
   }
 
-  public static func during<T>(outsideAgent: Bool = false, _ body: () async throws -> T) async rethrows -> T {
-    let command = Command(outsideAgent: outsideAgent)
+  public static func during<T>(outsideAgent: Bool = false, fromOutside: Bool = false, _ body: () async throws -> T) async rethrows -> T {
+    let command = Command(outsideAgent: outsideAgent, fromOutside: fromOutside)
     depth += 1
     running.append(command)
     defer {

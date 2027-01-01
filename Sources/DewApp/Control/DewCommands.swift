@@ -39,7 +39,7 @@ final class DewCommands {
     AgentInput.refused = nil
     WindowInput.forgetQueuedMouseUps()
     var refusedKeyboard: String?
-    var output = try await AgentInput.during(outsideAgent: Self.fromAgent && !Self.isDewAgentCall) { () async throws -> Output in
+    var output = try await AgentInput.during(outsideAgent: Self.fromAgent && !Self.isDewAgentCall, fromOutside: Self.holdsPrivateWorkspaces) { () async throws -> Output in
       let output = try await body()
       // A posted mouse-up is handled on the run loop's next pass: still under the mark. A control acts on it, so the
       // answer waits for every one this command posted (up to a second), and a switch it pressed can say it refused.
@@ -494,10 +494,12 @@ final class DewCommands {
       return current
     }
     let listed = try listedWorkspaces()
-    let everything = app.workspaces + app.archivedWorkspaces
+    // A private one only by its number: its name and id are as if there were none, also where they'd make another's ambiguous.
+    let all = app.workspaces + app.archivedWorkspaces
+    let everything = Self.holdsPrivateWorkspaces ? all.filter { !$0.isPrivate } : all
     switch DewReference.find(ref, numbered: listed.map(\.id), among: everything.map { .init(id: $0.id, title: $0.title) }, partialTitles: partialTitles) {
     case .found(let id):
-      guard let match = everything.first(where: { $0.id == id }) else { throw Failure("that workspace is gone") }
+      guard let match = all.first(where: { $0.id == id }) else { throw Failure("that workspace is gone") }
       return match
     case .empty: throw Failure("the workspace's name is empty (dew workspaces lists them)", code: 2)
     case .none:
@@ -891,14 +893,14 @@ extension DewCommands {
     Command(name: "settings", usage: "settings [<search>] | get <key> [<item>] | set <key> [<item>] <value> | remove <key> <item> | open [<section>]",
             summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>; set site-search-built-in <keyword> off|on turns one of Dew's own off or on. A site's own settings are lists of sites too: set site-zoom example.com 120%, remove site-zoom example.com (back to the default); default-zoom and the other default- keys are every site's.") { dew, args in try await dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all] | like <browser> [--dry-run]",
-            summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
+            summary: "Lists and changes keyboard shortcuts.") { dew, args in try await dew.shortcuts(args) },
     Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions|page-row] [--after <button>] | hide <button> [--in …] | show <button> [--in …] [--after …] | move <button> --in … [--after <button>] | reset | icon <button> <SF Symbol name, emoji, custom:<id> or default> | reset-icons",
-            summary: "Lists the buttons in the top bar, the title pill, the sidebar and on every page's row, and adds, hides, shows, moves or resets them, as Customize Buttons does, or sets a command's icon everywhere it shows (with Undo).") { dew, args in try dew.buttons(args) },
+            summary: "Lists the buttons in the top bar, the title pill, the sidebar and on every page's row, and adds, hides, shows, moves or resets them, as Customize Buttons does, or sets a command's icon everywhere it shows (with Undo).") { dew, args in try await dew.buttons(args) },
     Command(name: "symbol", usage: "symbol [list] | draw --svg <svg> [--name <name>]",
             summary: "Drawn icons: list them, or draw one from a small SVG (a 120 × 120 box, lines in black, white to cut) and see it beside SF Symbols with what it measured. A drawing is a draft until dew buttons icon <button> custom:<id> puts it on a button.") { dew, args in try await dew.symbol(args) },
     Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
             summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
-    Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
+    Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try await dew.historyList(args) },
     // Tips, for tests and for seeing why a hint did or didn't show (DewCommands+Hints.swift)
     Command(name: "hints", usage: hintsUsage,
             summary: "Tips (the tour and the hints): their state as the engine has it (what's showing, open chances, the tour's step, why it's quiet), "
@@ -1106,7 +1108,7 @@ extension DewCommands {
     var items: [String] = []
     if let modal = app.commandSystem?.env.modals.modal {
       if let model = app.commandSystem?.currentLazySearchModel {
-        let bar = Self.commandBar(model)
+        let bar = Self.commandBar(model, hidesHistory: hidesHistory)
         let row = bar.selected.flatMap { n in bar.rows.first { $0.index == n } }
         items.append("command bar \"\(bar.text)\" (\(bar.rowCount) rows\(row.map { ", \($0.index) selected: \($0.title)" } ?? ""))")
       } else {
@@ -1152,7 +1154,7 @@ extension DewCommands {
       return "\(AgentPermissionModalView.asker(q.agent)) wants to \(AgentQuestion.wants(q.kind, q.site, title: q.title, toAgent: true)) (only the person can answer this)"
     case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
     case .agentFiles(let q): return "\(q.title) (only the person can answer this)"
-    case .agentSetting(let q): return "\(AgentSettingQuestion.title(q.agent)) (only the person can answer this)"
+    case .agentSetting(let q): return "\(q.title) (only the person can answer this)"
     }
   }
 
@@ -1214,37 +1216,60 @@ extension DewCommands {
       // A hub session's Agents is its page (`dew go`), not the hub's own main page as the person left it.
       if sessionThread != nil, w.id == Workspace.agentsWorkspaceId { throw Self.sessionShowsItsPageWithGo }
       app.goToWorkspace(w.id, opensNewPage: false)
+      // A private one, reached by its number: without its name or id.
+      if w.isPrivate, Self.holdsPrivateWorkspaces { return Output("now in \(Self.privateWorkspaceName)") }
       return Output("now in \(w.title)", data: ["id": w.id.uuidString])
     case "rename":
       guard rest.count >= 2 else { throw Failure("usage: dew workspaces rename <ws> <title>", code: 2) }
       let w = try workspace(rest[0], partialTitles: false)
+      try refusePrivateWorkspace(w)
       guard let model = app.library.workspace(withID: w.id) else { throw Failure("that workspace is gone") }
       app.actions.editWorkspace(model, title: rest.dropFirst().joined(separator: " "))
       return Output("renamed to \(model.displayTitle)", data: ["id": w.id.uuidString, "title": model.displayTitle])
     case "archive":
       let w = try namedWorkspace(rest, "archive", partialTitles: false)
+      try refusePrivateWorkspace(w)
       guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be archived") }
       app.archiveWorkspace(w.id)
       return Output("archived \(w.title)", data: ["id": w.id.uuidString])
     case "unarchive":
       let w = try namedWorkspace(rest, "unarchive")
+      try refusePrivateWorkspace(w)
       app.unarchiveWorkspace(w.id)
       return Output("brought back \(w.title)", data: ["id": w.id.uuidString])
     case "delete":
       let w = try namedWorkspace(rest, "delete", partialTitles: false)
+      try refusePrivateWorkspace(w)
+      if !Self.isDewAgentCall { try refuseHeld(.workspaceDeletion) }
       guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
+      // An archived or incognito one goes for good (`BrowserActions.deleteWorkspace`).
+      let comesBack = !w.isPrivate && !app.archivedWorkspaces.contains { $0.id == w.id }
       app.deleteWorkspace(w.id, undoable: true)
-      // An incognito one goes for good (`BrowserActions.deleteWorkspace`).
-      return Output("deleted \(w.title)" + (w.isPrivate ? "" : " (dew run undoLastAction brings it back)"), data: ["id": w.id.uuidString])
+      return Output("deleted \(w.title)" + (comesBack ? " (dew run undoLastAction brings it back)" : " (for good: this can't be undone)"), data: ["id": w.id.uuidString])
     case "next":
       app.actions.goToNextWorkspace(opensNewPage: false)
-      return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")
+      return Output("now in \(Self.shownWorkspaceName(app.currentWorkspace) ?? "—")")
     case "previous", "prev":
       app.actions.goToPreviousWorkspace(opensNewPage: false)
-      return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")
+      return Output("now in \(Self.shownWorkspaceName(app.currentWorkspace) ?? "—")")
     default:
       throw Failure("no workspaces command \"\(verb)\"", code: 2)
     }
+  }
+
+  /// A private workspace is never renamed, archived or deleted from outside the app, Full access or not.
+  func refusePrivateWorkspace(_ workspace: WorkspaceSummary) throws {
+    guard Self.holdsPrivateWorkspaces, workspace.isPrivate else { return }
+    throw Failure(Self.privateWorkspaceRefusal, code: 3)
+  }
+
+  /// The commands that rename, archive or delete the workspace in front.
+  static func changesWorkspace(_ id: CommandID) -> Bool { [.editWorkspaceTitle, .archiveWorkspace, .deleteWorkspace].contains(id) }
+
+  /// The same for a command, with a private workspace in front.
+  func refusePrivateWorkspace(_ id: CommandID) throws {
+    guard Self.holdsPrivateWorkspaces, Self.changesWorkspace(id), try app.currentWorkspace?.isPrivate == true else { return }
+    throw Failure(Self.privateWorkspaceRefusal, code: 3)
   }
 
   /// The workspace a verb names. Never a default: `dew workspaces delete` on its own mustn't take the one in front.
@@ -1671,6 +1696,7 @@ extension DewCommands {
     let id = try command(text)
     // The person's whatever its state, so the refusal doesn't hang on whether it could run now.
     try refuseForAgent(id, title: env.row(id)?.title ?? id.rawValue)
+    try refusePrivateWorkspace(id)
     if !targeted, let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseIfAIOff(id)
     return id
@@ -1707,6 +1733,7 @@ extension DewCommands {
         target = .page(page.id); targetWorkspace = page.workspaceID; targetPage = page
       } else if let workspaceRef {
         let w = try workspace(workspaceRef, partialTitles: false)
+        if Self.changesWorkspace(id) { try refusePrivateWorkspace(w) }
         target = .workspace(w.id); targetWorkspace = w.id
       }
     }
@@ -1740,6 +1767,7 @@ extension DewCommands {
     let matches = mapping.pairs.filter { $0.shortcut.key == shortcut.key && $0.shortcut.modifiers.intersection(.flagsThatMatter) == shortcut.modifiers }
     if let match = matches.first(where: { env.registry[$0.id] != nil }) ?? matches.first {
       try refuseForAgent(match.id, title: env.row(match.id)?.title ?? match.id.rawValue)
+      try refusePrivateWorkspace(match.id)
       try refuseIfAIOff(match.id)
       let before = try overlayDescriptions(app)
       let title = env.row(match.id)?.title ?? match.id.rawValue
@@ -1891,7 +1919,7 @@ extension DewCommands {
 
   // MARK: Shortcuts
 
-  func shortcuts(_ args: DewArguments) throws -> Output {
+  func shortcuts(_ args: DewArguments) async throws -> Output {
     let env = try env
     // A workspace just made has its command now (`WorkspaceCommands`), not from the next key pressed.
     env.followUserCommands()
@@ -1921,6 +1949,19 @@ extension DewCommands {
       case "set": current = given
       case "add": current += given.filter { !current.contains($0) }
       default: current.removeAll { given.contains($0) }
+      }
+      let before = env.shortcuts.shortcuts(for: id)
+      // An outside agent's, with Full access off: the person's yes to this one change.
+      if asksToChangeSettings, !Self.isDewAgentCall, current != before {
+        let title = env.commandTitle(for: id) ?? id.rawValue
+        let proposal = AgentChangeProposal(place: "Shortcuts › \(title)",
+                                            old: before.isEmpty ? "none" : before.map(\.glyphDescription).joined(separator: ", "),
+                                            new: current.isEmpty ? "none" : current.map(\.glyphDescription).joined(separator: ", "),
+                                            title: "change a shortcut")
+        try await askToChange(proposal)
+        guard try self.env === env, env.shortcuts.shortcuts(for: id) == before else {
+          throw Failure("the shortcut changed while Dew was asking, so nothing was set. Read it again (dew shortcuts) before asking once more")
+        }
       }
       env.shortcuts.setShortcuts(current, for: id)
       let shown = env.shortcuts.shortcuts(for: id).map(\.dewDescription)
@@ -1981,12 +2022,58 @@ extension DewCommands {
 
   // MARK: History
 
-  func historyList(_ args: DewArguments) throws -> Output {
+  /// What's listed of the person's history elsewhere (the command bar's rows) stays out for an outside agent without
+  /// their yes to read it (`requireHistoryAccess`).
+  var hidesHistory: Bool {
+    guard Self.fromAgent, !Self.isDewAgentCall, !agentsFullAccess, isAsking else { return false }
+    guard let caller = Self.caller, let permissions = delegate?.agentPermissions else { return true }
+    return permissions.store.access(for: caller, site: AgentGrant.historySite, kind: .history) != .allowed
+  }
+
+  /// The most rows one `dew history` gives an outside agent.
+  static let mostHistoryRows = 200
+
+  /// An outside agent reads the person's history with Full access on, or with their yes, once or for its session. No
+  /// answer about sites covers it, and a caller Dew can't name isn't asked about.
+  private func requireHistoryAccess() async throws {
+    guard !agentsFullAccess, isAsking, let permissions = delegate?.agentPermissions else { return }
+    guard let caller = Self.caller, caller.canBeNamed else {
+      throw Failure("Dew can't tell who is asking, so it can't let this read the person's history", code: Self.notAllowedCode)
+    }
+    let thread = try askThread()
+    if thread == nil {
+      try requireBrowser()
+      if passwordManagerPopupHidesCards(), permissions.store.access(for: caller, site: AgentGrant.historySite, kind: .history) == .ask {
+        throw Failure("Your password manager is open in this window. Try again after it's closed.", code: Self.unansweredCode)
+      }
+    }
+    let notice = Self.notice ?? { _ in }
+    // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
+    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: AgentGrant.historySite, kind: .history, thread: thread,
+                                                                      notice: { notice($0) }) })
+    switch outcome {
+    case .allowed: break
+    case .denied: throw Failure("the person didn't allow \(caller.name) to read their history. Don't retry: ask them in your chat", code: Self.notAllowedCode)
+    case .closed:
+      throw Failure("the person closed Dew's question without answering, so their history wasn't read. Ask them in your chat before trying again",
+                    code: Self.notAllowedCode)
+    case .unanswered:
+      throw Failure("Dew asked the person to let \(caller.name) read their history and they didn't answer in \(Int(AgentPermissions.waitLimit)) s. "
+                    + "Ask them in your chat to look at Dew, then try again", code: Self.unansweredCode)
+    }
+    if let caller = DewCaller.current { try checkNotStopped(caller) }
+  }
+
+  func historyList(_ args: DewArguments) async throws -> Output {
     let app = try app
     var limit = 30
     if let text = args[option: "limit"] {
       guard let given = Int(text), given > 0 else { throw Failure("--limit needs a positive number", code: 2) }
       limit = given
+    }
+    if Self.fromAgent, !Self.isDewAgentCall {
+      try await requireHistoryAccess()
+      limit = min(limit, Self.mostHistoryRows)
     }
     let query = args.rest(from: 0)?.lowercased()
     let entries = app.historyEntries().filter { entry in

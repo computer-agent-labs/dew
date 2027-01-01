@@ -1,5 +1,21 @@
 import Foundation
 
+/// One change an outside agent asks for while Full access is off, as the person's card shows it: a setting, a command's
+/// shortcut or a button.
+public struct AgentChangeProposal: Equatable, Sendable {
+  /// Where it is: "Appearance › Theme", "Shortcuts › New page", "Buttons".
+  public let place: String
+  /// What it is now; nil where `new` says the whole change ("Add Lock page to the top bar").
+  public let old: String?
+  public let new: String
+  /// What the agent wants, after its name: "change a setting".
+  public let title: String
+
+  public init(place: String, old: String?, new: String, title: String) {
+    self.place = place; self.old = old; self.new = new; self.title = title
+  }
+}
+
 /// A setting an outside agent asked to change while Full access is off (`dew settings set`), as the person's card shows
 /// it: checked before the card, and what's set once they press Change. One setting, or one item of a list.
 public struct AgentSettingChange: Equatable, Sendable {
@@ -18,6 +34,10 @@ public struct AgentSettingChange: Equatable, Sendable {
   public var newWord: String { shown(change.to) }
   /// It's that already: nothing to ask.
   public var isAlreadySo: Bool { change.from == change.to }
+
+  public var proposal: AgentChangeProposal {
+    AgentChangeProposal(place: place, old: oldWord, new: newWord, title: "change a setting")
+  }
 
   static let longestOld = 120
   static let longestNew = 300

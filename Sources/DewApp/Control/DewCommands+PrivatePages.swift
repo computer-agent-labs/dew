@@ -20,6 +20,8 @@ extension DewCommands {
 
   /// A command from outside the app: a socket's caller, or an agent's tool.
   static var holdsPrivatePages: Bool { caller != nil || forAgentTool }
+  /// The same but for Dew Agent's own step: a private workspace has no name or id for it, and can't be changed by it.
+  static var holdsPrivateWorkspaces: Bool { holdsPrivatePages && !isDewAgentCall }
 
   /// Whether `summary`'s page is private: in a private workspace or off the record, or a favorite shown in one
   /// (`TabRuntime.dewAgentIsOff`).

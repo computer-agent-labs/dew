@@ -1099,7 +1099,7 @@ final class CornerAgentBox: NSView, CornerPart {
         },
       ]
       notice = AgentSettingModalView.noticeText(question)
-      text = AgentSettingModalView.text(question.asked)
+      text = AgentSettingModalView.text(question.proposal)
     default:
       break
     }

@@ -439,6 +439,19 @@ extension DewCommands {
       throw Failure("Settings is open: an agent's clicks, typing and keys don't reach it. dew settings set changes a setting "
                     + "(Dew asks the person first, unless Full access is on in \(OutsideAgentAccess.fullAccessPlace))")
     }
+    if Self.fromAgent, !Self.isDewAgentCall, !agentsFullAccess, windows.contains(where: Self.showsWhatWaitsForFullAccess) {
+      throw Failure("Customize Buttons or Archived workspaces is open: with Full access off, an agent's clicks, typing and keys don't reach it. "
+                    + "dew buttons changes a button (Dew asks the person first)")
+    }
+  }
+
+  /// The window shows Customize Buttons, or the archived workspaces and the question before they're deleted for good.
+  static func showsWhatWaitsForFullAccess(_ state: AppState) -> Bool {
+    if state.buttonEditing.isEditing { return true }
+    switch state.commandSystem?.env.modals.modal {
+    case .archivedWorkspaces?, .deleteWorkspace?: return true
+    default: return false
+    }
   }
 
   /// The window shows Settings, any of its tabs.

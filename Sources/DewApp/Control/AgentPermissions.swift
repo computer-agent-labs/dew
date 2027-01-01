@@ -70,6 +70,7 @@ final class AgentQuestion: AgentAsk {
     switch kind {
     case .tools: return "use tools from \(named)"
     case .workspace: return "fully control “\(title ?? "a workspace")”"
+    case .history: return "read your history"
     case .control: return "control \(named)"
     }
   }
@@ -130,17 +131,19 @@ final class AgentFileQuestion: AgentAsk {
 /// late answer changes nothing.
 @MainActor
 final class AgentSettingQuestion: AgentAsk {
-  /// What Change sets, and all it sets (`DewCommands.askToChangeSetting`): fixed before the card shows.
-  let asked: AgentSettingChange
+  /// What Change does, and all it does (`DewCommands.askToChange`): fixed before the card shows.
+  let proposal: AgentChangeProposal
   /// The agent whose work it's doing (`AgentGrantStore.onBehalf`), named on the card.
   let behind: AgentIdentity?
 
-  init(agent: AgentIdentity, asked: AgentSettingChange, behind: AgentIdentity?) {
-    self.asked = asked; self.behind = behind
+  init(agent: AgentIdentity, proposal: AgentChangeProposal, behind: AgentIdentity?) {
+    self.proposal = proposal; self.behind = behind
     super.init(agent: agent)
   }
 
-  static func title(_ agent: AgentIdentity) -> String { "\(AgentPermissionModalView.asker(agent)) wants to change a setting" }
+  /// "wants to change a shortcut": after the agent's name.
+  var wants: String { "wants to \(proposal.title)" }
+  var title: String { "\(AgentPermissionModalView.asker(agent)) \(wants)" }
 }
 
 /// Per-agent, per-site permission for `dew`. Commands that read
@@ -232,12 +235,13 @@ final class AgentPermissions {
   static func historyTitle(_ ask: AgentAsk) -> String {
     let who = AgentPermissionModalView.asker(ask.agent)
     if let file = ask as? AgentFileQuestion { return "\(who) wants to send \(file.files.count == 1 ? "a file" : "\(file.files.count) files")" }
-    if ask is AgentSettingQuestion { return AgentSettingQuestion.title(ask.agent) }
+    if let setting = ask as? AgentSettingQuestion { return setting.title }
     guard let question = ask as? AgentQuestion else { return "\(who) wants to use Dew" }
     switch question.kind {
     case .control: return "\(who) wants to control a site"
     case .tools: return "\(who) wants to use a site's tools"
     case .workspace: return "\(who) wants to fully control this chat's pages"
+    case .history: return "\(who) wants to read your history"
     }
   }
 
@@ -341,7 +345,7 @@ final class AgentPermissions {
     }
     // A caller with no lasting process (`AgentIdentity.SessionKind.none`) gets no answer that outlives this question.
     switch answer {
-    case .always: if lasts { grant(.always) }
+    case .always: if lasts && kind != .history { grant(.always) }
     case .session: if lasts { grant(.session(agent.session)) }
     case .deny: if lasts { grant(.session(agent.session), allowed: false) }
     // The commands waiting now go ahead; with none waiting, the next one does.
@@ -459,7 +463,7 @@ final class AgentPermissions {
 
   /// Asks the person whether `agent` may make this one change, and waits (`waitLimit`). It changes nothing itself: the
   /// command does, once it's allowed.
-  func askToChange(_ asked: AgentSettingChange, for agent: AgentIdentity, notice: (String) -> Void) async -> SettingOutcome {
+  func askToChange(_ proposal: AgentChangeProposal, for agent: AgentIdentity, notice: (String) -> Void) async -> SettingOutcome {
     guard settingQuestion == nil else { return .busy }
     let key = store.keeper(for: agent).key
     if let until = settingsQuiet[key] {
@@ -467,10 +471,10 @@ final class AgentPermissions {
       if left > 0 { return .quiet(left) }
       settingsQuiet[key] = nil
     }
-    let question = AgentSettingQuestion(agent: agent, asked: asked, behind: store.onBehalf(agent))
+    let question = AgentSettingQuestion(agent: agent, proposal: proposal, behind: store.onBehalf(agent))
     settingQuestion = question
-    show(question, title: AgentSettingQuestion.title(agent))
-    notice("waiting for the person to let \(agent.name) change \(asked.place): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
+    show(question, title: question.title)
+    notice("waiting for the person to let \(agent.name) change \(proposal.place): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
     let outcome = await wait(on: question)
     // Stopped by the tool leaving, too.
     if outcome == .unanswered { settingsQuiet[key] = Date().addingTimeInterval(Self.settingsQuietAfterNoAnswer) }

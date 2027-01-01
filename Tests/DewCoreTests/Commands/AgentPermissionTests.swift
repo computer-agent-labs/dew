@@ -92,6 +92,20 @@ final class AgentPermissionTests: XCTestCase {
 
   /// Files on the Mac are an outside agent's own business: `file://` pages are never read through `dew`, whatever an old
   /// answer said. `dew mcp` opens only pages Dew shows itself, never another app's link. Every import is the person's.
+  /// What can't be brought back, or changes many things at once, waits for Full access, by the command line or a command.
+  func testDeletingWorkspacesResetsAndSetupsWaitForFullAccess() {
+    for held: OutsideAgentAccess.Held in [.workspaceDeletion, .shortcutReset, .shortcutPreset, .setup, .historyList] {
+      XCTAssertNotNil(OutsideAgentAccess.refusal(held, fromAgent: true, fullAccess: false), held.rawValue)
+      XCTAssertNil(OutsideAgentAccess.refusal(held, fromAgent: true, fullAccess: true), "\(held.rawValue), Full access")
+      XCTAssertNil(OutsideAgentAccess.refusal(held, fromAgent: false, fullAccess: false), "\(held.rawValue), the person's own")
+    }
+    for id: CommandID in [.deleteWorkspace, .deleteAllEmptyWorkspaces, .viewArchivedWorkspacesToggle, .putBackSetup, .editButtons, .lazySearchHistory] {
+      XCTAssertNotNil(OutsideAgentAccess.commandRefusal(id, fullAccess: false), id.rawValue)
+      XCTAssertNil(OutsideAgentAccess.commandRefusal(id, fullAccess: true), "\(id.rawValue), Full access")
+    }
+    XCTAssertNil(OutsideAgentAccess.commandRefusal(.archiveWorkspace, fullAccess: false), "archiving can be undone")
+  }
+
   /// A command an outside agent's input reaches any way (the command bar's Return, a shortcut, a menu) is held as `dew run`
   /// is: the person's account, passwords, clipboard and imports always, a setting's command while Full access is off.
   /// Dew Agent's input and the person's own aren't.
@@ -1467,6 +1481,21 @@ final class AgentPermissionTests: XCTestCase {
   }
 
   /// `dew cdp`: full control of one workspace is its own answer, per workspace; a site's answer doesn't cover it, every
+  /// An answer about history is its own: every site doesn't cover it, and it covers no site.
+  @MainActor func testHistoryIsAskedAboutOnItsOwn() {
+    let store = makeStore()
+    store.record(grant(.always, everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: "example.com"), .allowed)
+    XCTAssertEqual(store.access(for: claude, site: AgentGrant.historySite, kind: .history), .ask, "every site doesn't cover it")
+    store.record(grant(.session(claude.session), site: AgentGrant.historySite, allowed: false, kind: .history), session: claude.session)
+    store.record(grant(.session(claude.session), site: "example.org", everySite: true), session: claude.session)
+    XCTAssertEqual(store.access(for: claude, site: AgentGrant.historySite, kind: .history), .denied, "nor takes back a no")
+    let own = makeStore()
+    own.record(grant(.session(claude.session), site: AgentGrant.historySite, kind: .history), session: claude.session)
+    XCTAssertEqual(own.access(for: claude, site: AgentGrant.historySite, kind: .history), .allowed)
+    XCTAssertEqual(own.access(for: claude, site: AgentGrant.historySite), .ask, "a page's site of that name asks")
+  }
+
   /// site's does (there's nothing more a workspace's pages could reach).
   func testFullControlOfAWorkspaceIsAskedPerWorkspace() {
     let store = makeStore()

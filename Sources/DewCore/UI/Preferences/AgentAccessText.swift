@@ -10,7 +10,7 @@ public enum AgentAccessText {
     public var title: String
     public var everySite: Bool
     public var grants: [AgentGrant]
-    /// What it's about, as stored: the site, or the workspace's id (its `title` is how it's shown).
+    /// What it's about, as stored: the site (a workspace's and history's, their `title`).
     public var key: String
     /// Stable for a site whatever it covers ("|" is in no agent key or site).
     public var id: String { "\(agentKey)|\(everySite ? "everySite" : key)" }
@@ -24,7 +24,7 @@ public enum AgentAccessText {
     var rows: [Row] = []
     for grant in grants {
       let row = Row(agentKey: grant.agentKey, agentName: names[grant.agentKey] ?? grant.agentName, title: title(grant),
-                    everySite: grant.everySite, grants: [grant], key: grant.kind == .workspace ? title(grant) : grant.site)
+                    everySite: grant.everySite, grants: [grant], key: [.workspace, .history].contains(grant.kind) ? title(grant) : grant.site)
       if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].grants.append(grant) } else { rows.append(row) }
     }
     return rows
@@ -32,6 +32,7 @@ public enum AgentAccessText {
 
   public static func title(_ grant: AgentGrant) -> String {
     if grant.kind == .workspace { return "Workspace “\(grant.title ?? "untitled")”" }
+    if grant.kind == .history { return "Your history" }
     return grant.everySite ? "Every site" : AgentSite.shown(grant.site)
   }
 
@@ -53,7 +54,7 @@ public enum AgentAccessText {
   /// session, Tools". Answers given for the work of two processes of one agent (`AgentGrant.behind`) are said once.
   public static func covers(_ grants: [AgentGrant]) -> String {
     let name = { (grant: AgentGrant) in
-      switch grant.kind { case .tools: "Tools"; case .workspace: "Full control"; case .control: "Access" }
+      switch grant.kind { case .tools: "Tools"; case .workspace: "Full control"; case .history, .control: "Access" }
     }
     var said = Set<String>()
     let once = { (words: String) in said.insert(words).inserted }
@@ -91,6 +92,7 @@ public enum AgentAccessText {
   public static func icon(_ grant: AgentGrant) -> IconSpec {
     // Files, the engine's own pages and addresses (`AgentSite.site`) have no favicon to fetch.
     if grant.kind == .workspace { return .symbol("macwindow") }
+    if grant.kind == .history { return .symbol("clock") }
     if !grant.everySite, AgentSite.extensionID(ofSite: grant.site) != nil { return .symbol("puzzlepiece.extension.fill") }
     guard !grant.everySite, grant.site.contains("."), !grant.site.contains(":"), let page = URL(string: "https://\(grant.site)") else {
       return .symbol("globe")

@@ -55,7 +55,7 @@ extension DewCommands {
       page: page, sidePage: side, sidebar: DewUIState.sidebar(showing: chrome.leftPanelShowing, floating: chrome.leftPanelFloating),
       topBar: chrome.topBarShowing, focusMode: chrome.focusMode,
       rightPanel: chrome.rightPanelShowing ? chrome.sideView.map(Self.panelName) ?? "showing" : nil,
-      commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
+      commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0, hidesHistory: hidesHistory) },
       modal: modal, questions: questionPresenters(app).flatMap(\.all).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
       focus: focus(in: active, app: app), layout: layout(app.activeApp, modals: env.modals))
@@ -159,14 +159,19 @@ extension DewCommands {
   }
 
   /// The bar as `dew ui state` gives it. What Hindsight kept (`LazySearchOption.fromHindsight`) is left out for
-  /// anyone, a count in its place.
-  static func commandBar(_ model: LazySearchModel) -> DewUIState.CommandBar {
+  /// anyone, a count in its place; so are the history rows with `hidesHistory`.
+  static func commandBar(_ model: LazySearchModel, hidesHistory: Bool) -> DewUIState.CommandBar {
     let options = model.flatOptions
     let selected = options.isEmpty ? nil : min(max(model.highlightedIndex, 0), options.count - 1)
-    var unlisted = 0
+    var unlisted = 0, unlistedHistory = false
     let rows: [DewUIState.Row] = options.prefix(DewUIState.maxRows).enumerated().compactMap { i, option in
       if option.fromHindsight {
         unlisted += 1
+        return nil
+      }
+      if hidesHistory, option.style == .history {
+        unlisted += 1
+        unlistedHistory = true
         return nil
       }
       return DewUIState.Row(index: i + 1, section: model.sectionTitle(ofOptionAt: i), title: option.title,
@@ -174,8 +179,9 @@ extension DewCommands {
                             url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
                             disabled: option.disabled, selected: i == selected)
     }
-    let why = "what Hindsight kept of pages the person read"
-    let completion = model.ghostText.completion
+    let why = unlistedHistory ? "the person's history, which dew history asks them about" : "what Hindsight kept of pages the person read"
+    // The completion is the highlighted row's.
+    let completion = hidesHistory && selected.map { options[$0].style == .history } == true ? "" : model.ghostText.completion
     var filter: String?
     switch model.filter {
     case nil: filter = nil

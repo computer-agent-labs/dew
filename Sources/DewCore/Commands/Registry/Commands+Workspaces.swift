@@ -85,7 +85,11 @@ extension Commands {
                           subtitle: workspaces.isEmpty ? "Nothing to delete" : "this will delete \(workspaces.count) \("workspace".pluralize(count: workspaces.count)) and can not be undone!",
                           icon: .symbol("folder.badge.minus"), disabled: workspaces.isEmpty, category: .workspaces, keywords: "all remove", priority: .low)
       }) { inv in
-        for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isBuiltIn { inv.context.deleteWorkspace(workspace.id, undoable: true) }
+        // A private one is never deleted from outside the app.
+        for workspace in inv.context.workspaces where workspace.tabCount == 0 && !workspace.isBuiltIn
+          && !(workspace.isPrivate && AgentInput.fromOutsideActive) {
+          inv.context.deleteWorkspace(workspace.id, undoable: true)
+        }
       },
 
       // A workspace viewer: every workspace with its pages, in one sheet.

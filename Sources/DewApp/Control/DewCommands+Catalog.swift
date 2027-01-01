@@ -29,6 +29,21 @@ extension DewCommands {
   /// person's terminal, an editor's) isn't held to it: there a person and an agent look the same.
   func refuseForAgent(_ name: String, _ args: DewArguments) throws {
     if Self.forAgentTool, Self.notAgentTools.contains(name) { throw Failure("an agent can't use dew \(name) through dew mcp; ask the person") }
+    if Self.fromAgent, !Self.isDewAgentCall {
+      switch name {
+      case "shortcuts":
+        let verb = args.positionals.first?.lowercased()
+        if verb == "reset" { try refuseHeld(.shortcutReset) }
+        if verb == "like", !args.has("dry-run") { try refuseHeld(.shortcutPreset) }
+      case "buttons":
+        let verb = args.positionals.first?.lowercased()
+        if verb == "reset" || verb == "reset-icons" { try refuseHeld(.shortcutReset) }
+      case "setup":
+        let verb = args.positionals.first?.lowercased()
+        if verb == "apply" || verb == "undo" { try refuseHeld(.setup) }
+      default: break
+      }
+    }
     // Changing one setting is put to the person instead (`askToChangeSetting`), where Dew can say who asks.
     if name == "settings", let verb = args.positionals.first?.lowercased(), ["set", "remove"].contains(verb),
        verb != "set" || !canAskToChangeSettings { try refuseHeld(.settings) }
@@ -63,15 +78,23 @@ extension DewCommands {
     if Self.fromAgent, DewAgentPolicy.isRefusedToOutsideAgents(id) {
       throw Failure("only the person can run \(title) (\(id.rawValue)): ask them to, in Dew")
     }
+    if Self.fromAgent, !Self.isDewAgentCall, let held = OutsideAgentAccess.heldOutsideAgentCommand(id) {
+      try refuseHeld(held)
+    }
     guard OutsideAgentAccess.isSettingCommand(id) else { return }
     try refuseHeld(.settings)
   }
 
   /// The same rules for a command an outside agent's input reaches any other way: the command bar's Return, a shortcut
   /// (`dew ui key`), a menu pick or a button (`CommandEnvironment.agentRefusal`, while `AgentInput.outsideAgentActive`).
-  static func installAgentCommandGate(fullAccess: @escaping @MainActor () -> Bool) {
+  static func installAgentCommandGate(fullAccess: @escaping @MainActor () -> Bool,
+                                      currentWorkspace: @escaping @MainActor () -> Workspace?) {
     CommandEnvironment.agentRefusal = { id in
-      AgentInput.outsideAgentActive ? OutsideAgentAccess.commandRefusal(id, fullAccess: fullAccess()) : nil
+      if AgentInput.outsideAgentActive, let refusal = OutsideAgentAccess.commandRefusal(id, fullAccess: fullAccess()) { return refusal }
+      if AgentInput.fromOutsideActive, DewCommands.changesWorkspace(id), currentWorkspace()?.isPrivate == true {
+        return DewCommands.privateWorkspaceRefusal
+      }
+      return nil
     }
   }
 
@@ -98,7 +121,7 @@ extension DewCommands {
   /// Commands that only read Dew's own state, synchronously (no page, no engine): they leave the message pump at rest, so
   /// an agent or a rig polling `dew status` doesn't hold its 33 ms busy bound for 2 s (up to ~60 pump wakes a command).
   /// `readOnlyCommands`' others (`wait`, `text`, `html`, `elements`, `screenshot`, `snapshot`) wait on pages: they keep it.
-  static let commandsThatLeaveThePumpAtRest: Set<String> = ["help", "version", "status", "windows", "tabs", "commands", "history"]
+  static let commandsThatLeaveThePumpAtRest: Set<String> = ["help", "version", "status", "windows", "tabs", "commands"]
 
   /// Whether a request marks pump activity (`notePumpActivity`): every command but those above, by name or alias.
   static func marksPumpActivity(_ argv: [String]) -> Bool {

@@ -2451,7 +2451,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        asks: !options.letsAgentsInUnasked || options.passthroughSwitches["agent-permissions"] == "ask")
     permissions.gateDefaults = services.machineDefaults
     // What an outside agent's input runs through the command bar, a shortcut or a menu: held as `dew run` is.
-    DewCommands.installAgentCommandGate { [weak self] in self?.services?.preferences.agentsFullAccess == true }
+    DewCommands.installAgentCommandGate(fullAccess: { [weak self] in self?.services?.preferences.agentsFullAccess == true },
+                                        currentWorkspace: { [weak self] in self?.appState?.currentWorkspace })
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
     // The box, in the window in front: the agent's page may be behind another or in another workspace.

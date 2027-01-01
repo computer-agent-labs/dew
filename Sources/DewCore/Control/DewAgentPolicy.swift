@@ -63,7 +63,7 @@ public enum DewAgentPolicy {
 public enum OutsideAgentAccess {
   /// What Full access lets an agent do.
   public enum Held: String, CaseIterable, Sendable {
-    case settings, permissionAnswer, certificateWarning, cookies
+    case settings, permissionAnswer, certificateWarning, cookies, workspaceDeletion, shortcutReset, shortcutPreset, setup, historyList
 
     var doing: String {
       switch self {
@@ -71,6 +71,11 @@ public enum OutsideAgentAccess {
       case .permissionAnswer: "answer Dew's own confirmations"
       case .certificateWarning: "go past a certificate warning"
       case .cookies: "read a page's cookies"
+      case .workspaceDeletion: "delete a workspace"
+      case .shortcutReset: "reset Dew's shortcuts or buttons"
+      case .shortcutPreset: "set up shortcuts like another browser"
+      case .setup: "apply or undo a setup"
+      case .historyList: "open the person's history (dew history asks them)"
       }
     }
   }
@@ -108,8 +113,23 @@ public enum OutsideAgentAccess {
   /// .isRefusedToOutsideAgents`), a setting's command while Full access is off. Nil: it may.
   public static func commandRefusal(_ id: CommandID, fullAccess: Bool) -> String? {
     if DewAgentPolicy.isRefusedToOutsideAgents(id) { return "only the person can run \(id.rawValue): ask them to, in Dew" }
+    if let held = heldOutsideAgentCommand(id) { return refusal(held, fromAgent: true, fullAccess: fullAccess) }
     guard isSettingCommand(id) else { return nil }
     return refusal(.settings, fromAgent: true, fullAccess: fullAccess)
+  }
+
+  /// Commands whose outside-agent use is allowed only with Full access. The command-line `setup` verbs and shortcut
+  /// and button reset actions are checked by their command handlers because they have no command id of their own.
+  public static func heldOutsideAgentCommand(_ id: CommandID) -> Held? {
+    switch id {
+    // Archived workspaces deletes them for good.
+    case .deleteWorkspace, .deleteAllEmptyWorkspaces, .viewArchivedWorkspacesToggle: return .workspaceDeletion
+    // Customize Buttons changes them all by hand; `dew buttons` asks about one.
+    case .editButtons: return .settings
+    case .lazySearchHistory: return .historyList
+    case .putBackSetup: return .setup
+    default: return nil
+    }
   }
 
   /// Files on this Mac (`file://` pages, `AgentSite.site` "files"): never read or acted on through `dew` by an outside

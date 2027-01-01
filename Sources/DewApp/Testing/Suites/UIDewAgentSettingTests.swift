@@ -39,7 +39,7 @@ extension UISuites {
       let first = run(claude, "settings", "set", "reduce-hints", other)
       let asking = try await question("Claude Code's change")
       ctx.expectEqual(asking.agent.key, claude.key, "about the caller")
-      ctx.expectEqual(AgentSettingModalView.text(asking.asked),
+      ctx.expectEqual(AgentSettingModalView.text(asking.proposal),
                       "**General › Reduce informational hints**\n\(before ? "On → Off" : "Off → On")", "the setting, old and new")
       let card = ModalPresenter.Modal.agentSetting(asking)
       let words = "\(CornerPageCopy.title(card)) / \(CornerPageCopy.text(card, app: app) ?? "")"
@@ -141,8 +141,8 @@ extension UISuites {
         return Ran(status: result["isError"] as? Bool == true ? 1 : 0, stderr: MCPTestClient.text(result))
       }
       let keyword = try await question("dew mcp's change")
-      ctx.expectEqual([keyword.asked.place, keyword.asked.oldWord], ["Site Search › e2eq", "nothing"], "a new keyword")
-      ctx.expectEqual(keyword.asked.newWord, "https://search.example/?q=%s", "the whole address")
+      ctx.expectEqual([keyword.proposal.place, keyword.proposal.old], ["Site Search › e2eq", "nothing"], "a new keyword")
+      ctx.expectEqual(keyword.proposal.new, "https://search.example/?q=%s", "the whole address")
       try await AgentDialogE2E.answer(ctx, AgentSettingModalView.change, in: w)
       let set = try await throughMCP.value
       ctx.expectEqual(set.status, 0, "dew mcp: Change sets it (\(set.stderr))")
@@ -178,6 +178,124 @@ extension UISuites {
       app.setBoolPreference(.agentsFullAccess, true)
       ctx.expectEqual(await run(cursor, "settings", "set", "reduce-hints", other).value.status, 0, "Full access on: it changes")
       ctx.expect(hints == !before && !permissions.hasOpenQuestion, "without asking")
+    }
+
+    s.test("dew cli: with Full access off, an agent's change to a shortcut or a button and its look at history ask the person; resets, setups and deleting wait for Full access",
+           timeout: 240, requires: [.shellDriver]) { [self] ctx in
+      let (_, w) = try await ctx.shell()
+      let (delegate, app, permissions) = try askingAboutSettings(ctx)
+      let commands = DewCommands(appDelegate: delegate)
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      // Its start time exactly, as Dew reads it: an answer for a session holds while that very process runs.
+      let process = AgentSession(pid: getpid(), started: LiveProcessTable().process(getpid())?.started ?? 0)
+      @MainActor func agent(_ name: String, kind: AgentIdentity.Kind = .agent, session: AgentIdentity.SessionKind = .own) -> AgentIdentity {
+        AgentIdentity(name: name, key: "cmd:\(name.lowercased().replacingOccurrences(of: " ", with: "-"))@E2ETEST001", kind: kind,
+                      session: process, sessionKind: session,
+                      signer: .developer(team: "E2ETEST001", identifier: "e2e", name: "Example"))
+      }
+      // Agents of this test's own: after a Don't, Dew asks nothing for that agent for a while.
+      let windsurf = agent("Windsurf"), zed = agent("Zed")
+      let nameless = agent(AgentIdentity.unknownProgramName, kind: .unknown, session: .none)
+      @MainActor func run(_ who: AgentIdentity, _ args: [String]) -> Task<Ran, Never> {
+        Task { @MainActor in
+          let result = await dewAs(who, commands, args)
+          return Ran(status: result.status, stderr: result.stderr)
+        }
+      }
+      let id = CommandID.newPage
+      let keys = env.shortcuts.shortcuts(for: id), layout = app.preferences.buttonLayout
+      ctx.onCleanup {
+        env.shortcuts.setShortcuts(keys, for: id)
+        app.preferences.buttonLayout = layout
+        for question in permissions.questions where question.kind == .history { permissions.dismissed(question) }
+      }
+
+      // One shortcut: the card says which command, and its keys now and after. Change sets it.
+      let shortcut = run(windsurf, ["shortcuts", "add", id.rawValue, "ctrl+opt+shift+9"])
+      let asking = try await settingQuestion(ctx, permissions, in: w, "a shortcut")
+      ctx.expect(asking.title.hasSuffix("wants to change a shortcut"), "what it wants", asking.title)
+      ctx.expect(asking.proposal.place.hasPrefix("Shortcuts › ") && asking.proposal.old != asking.proposal.new, "which, and both", "\(asking.proposal)")
+      ctx.expectEqual(env.shortcuts.shortcuts(for: id), keys, "nothing changed yet")
+      await AgentDialogE2E.pastCornerGuard(ctx)
+      ctx.capture(w, "agent shortcut question")
+      try await AgentDialogE2E.answer(ctx, AgentSettingModalView.change, in: w)
+      let added = await shortcut.value
+      ctx.expectEqual(added.status, 0, "Change: it goes ahead (\(added.stderr))")
+      ctx.expectEqual(env.shortcuts.shortcuts(for: id).count, keys.count + 1, "and the keys are there")
+
+      // One button: the card says the change; Don't leaves the bars.
+      let button = run(zed, ["buttons", "add", "Pin", "page"])
+      let moving = try await settingQuestion(ctx, permissions, in: w, "a button")
+      ctx.expect(moving.title.hasSuffix("wants to change a button"), "what it wants", moving.title)
+      ctx.expect(moving.proposal.old == nil && moving.proposal.new.hasPrefix("Add ") && !moving.proposal.new.hasSuffix("?"), "the change in words", moving.proposal.new)
+      await AgentDialogE2E.pastCornerGuard(ctx)
+      ctx.capture(w, "agent button question")
+      try await AgentDialogE2E.answer(ctx, AgentSettingModalView.dont, in: w)
+      ctx.expectEqual(await button.value.status, DewCommands.notAllowedCode, "Don't")
+      ctx.expect(app.preferences.buttonLayout == layout, "the bars stay")
+
+      // History: asked about on its own, once or for the session; the session's yes holds for the next look.
+      let history = run(windsurf, ["history"])
+      try await ctx.waitUntil("Dew asks about history", timeout: 10) { permissions.questions.contains { $0.kind == .history } }
+      let looking = try ctx.unwrap(permissions.questions.first { $0.kind == .history }, "the question")
+      ctx.expectEqual(AgentPermissionModalView.lengths(looking, everySite: false), [.once, .session], "never for good")
+      await AgentDialogE2E.pastCornerGuard(ctx)
+      ctx.capture(w, "agent history question")
+      permissions.answer(looking, .session)
+      ctx.expectEqual(await history.value.status, 0, "allowed")
+      ctx.expectEqual(await run(windsurf, ["history", "--limit", "5000"]).value.status, 0, "and again without asking")
+      ctx.expect(!permissions.hasOpenQuestion, "no card")
+
+      // Looking is free; what waits for Full access, and a caller Dew can't name, gets no card.
+      let free = [["shortcuts"], ["buttons"], ["shortcuts", "like", "arc", "--dry-run"]]
+      let held = [["shortcuts", "reset", "--all"], ["shortcuts", "like", "arc"], ["buttons", "reset"], ["buttons", "reset-icons"], ["setup", "undo"],
+                  ["run", CommandID.putBackSetup.rawValue], ["run", CommandID.deleteAllEmptyWorkspaces.rawValue], ["workspaces", "delete", "1"]]
+      for args in free { ctx.expectEqual(await run(zed, args).value.status, 0, "dew \(args.joined(separator: " ")) is free") }
+      for args in held {
+        let refused = await run(zed, args).value
+        ctx.expect(refused.status != 0 && refused.stderr.contains("Full access"), "dew \(args.joined(separator: " ")) waits for Full access", "\(refused.status) \(refused.stderr)")
+      }
+      for args in [["shortcuts", "add", id.rawValue, "ctrl+opt+shift+8"], ["buttons", "add", "Pin", "page"], ["history"]] {
+        ctx.expect(await run(nameless, args).value.status != 0, "a caller Dew can't name: dew \(args.joined(separator: " ")) is refused")
+      }
+      ctx.expect(!permissions.hasOpenQuestion, "without a card")
+
+      // Full access on: no card.
+      app.setBoolPreference(.agentsFullAccess, true)
+      ctx.expectEqual(await run(zed, ["buttons", "add", "Pin", "page"]).value.status, 0, "Full access on: it changes")
+      ctx.expectEqual(await run(nameless, ["history"]).value.status, 0, "and history is read")
+      ctx.expect(!permissions.hasOpenQuestion, "without asking")
+    }
+
+    s.test("dew cli: a private workspace can't be renamed, archived or deleted from outside, and isn't found by its name or id",
+           timeout: 120, requires: [.shellDriver]) { [self] ctx in
+      _ = try await ctx.shell()
+      let (delegate, app, _) = try askingAboutSettings(ctx)
+      let commands = DewCommands(appDelegate: delegate)
+      let codex = AgentIdentity(name: "Codex", key: "cmd:codex@E2ETEST001", kind: .agent, session: Self.thisProcess(), sessionKind: .own,
+                                signer: .developer(team: "E2ETEST001", identifier: "e2e", name: "Example"))
+      let front = app.currentWorkspaceID
+      let secret = app.actions.createWorkspace(title: "E2E secret", icon: Workspace.incognitoIcon, isPrivate: true)
+      ctx.onCleanup {
+        app.actions.deleteWorkspace(secret, undoable: false)
+        if let front { app.goToWorkspace(front, opensNewPage: false) }
+      }
+      let number = try ctx.unwrap(app.sidebarWorkspaces.firstIndex { $0.id == secret.id }, "its place in the sidebar") + 1
+      for full in [false, true] {
+        app.setBoolPreference(.agentsFullAccess, full)
+        for verb in [["rename", "\(number)", "Mine"], ["archive", "\(number)"], ["delete", "\(number)"]] {
+          let refused = await dewAs(codex, commands, ["workspaces"] + verb)
+          ctx.expectEqual(refused.status, 3, "dew workspaces \(verb[0]), Full access \(full) (\(refused.stderr))")
+        }
+        for ref in ["E2E secret", secret.id.uuidString] {
+          let missing = await dewAs(codex, commands, ["workspaces", "go", ref])
+          ctx.expect(missing.status == 1 && missing.stderr.contains("no workspace"), "not found by \(ref)", "\(missing.status) \(missing.stderr)")
+        }
+      }
+      let shown = await dewAs(codex, commands, ["workspaces", "go", "\(number)"])
+      let answer = "\(shown.json ?? "")"
+      ctx.expect(shown.status == 0 && !answer.contains("E2E secret") && !answer.contains(secret.id.uuidString), "by its number, unnamed", answer + shown.stderr)
+      ctx.expect(app.library.workspace(withID: secret.id)?.title == "E2E secret", "and it's as it was")
     }
 
     s.test("dew cli: Claude Code changes a setting while a mini-window is in front (Full access off)",

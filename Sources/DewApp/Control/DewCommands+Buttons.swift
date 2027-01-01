@@ -12,7 +12,7 @@ extension DewCommands {
   /// Set while Dew Agent makes the change the person allowed on its card: the chat's step carries its Undo.
   @TaskLocal static var buttonsAllowedOnCard = false
 
-  func buttons(_ args: DewArguments) throws -> Output {
+  func buttons(_ args: DewArguments) async throws -> Output {
     let app = try app
     let verb = args.positionals.first?.lowercased() ?? "list"
     let rest = Array(args.positionals.dropFirst())
@@ -118,6 +118,15 @@ extension DewCommands {
     } catch let problem as ButtonEditProblem {
       if !problem.refused { return Output(problem.message + " Nothing changed.", data: ["changed": false, "message": problem.message]) }
       throw Failure(problem.message)
+    }
+    // An outside agent's, with Full access off: the person's yes to this one change (`reset` and `reset-icons` wait for Full
+    // access: `refuseForAgent`).
+    if asksToChangeSettings, !Self.isDewAgentCall, result.layout != layout {
+      let what = result.ask.hasSuffix("?") ? String(result.ask.dropLast()) : result.ask
+      try await askToChange(AgentChangeProposal(place: "Buttons", old: nil, new: what, title: "change a button"))
+      guard try self.app === app, app.preferences.buttonLayout == layout else {
+        throw Failure("the buttons changed while Dew was asking, so nothing was set. List them again (dew buttons) before asking once more")
+      }
     }
     Self.applyButtons(result.layout, summary: result.summary, app: app)
     return Output(result.summary, data: ["changed": true, "message": result.summary])
