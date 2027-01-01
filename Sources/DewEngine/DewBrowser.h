@@ -318,7 +318,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL isClosed;
 
 - (void)loadURL:(NSURL*)url;
-- (void)goBack;
+/// NO when Chromium didn't move: it skips the entries of pages that moved on by themselves (a script navigation with no
+/// click), and with only those behind the page it goes nowhere, though `canGoBack` says it can. YES with no Chromium
+/// browser yet: that's no refusal.
+- (BOOL)goBack;
 - (void)goForward;
 - (void)goToHistoryOffset:(NSInteger)offset;
 - (void)navigationHistoryWithCompletion:(void (^)(NSArray<DewNavigationEntry*>* entries))completion;

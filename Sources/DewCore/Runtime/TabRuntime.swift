@@ -1981,9 +1981,21 @@ public final class TabRuntime {
     if wasNewPage { loadFromNewPage(url, in: tab, b, hidden: hidden) } else { b.load(url) }
   }
 
-  public func goBack(_ tab: BrowserTab) {
+  /// `toOpener` false: along the page's history and the page an engine switch left only, never closing a page for its
+  /// opener (a mouse's Back button, a navigation swipe).
+  public func goBack(_ tab: BrowserTab, toOpener: Bool = true) {
     crashReloads[tab.id] = nil
-    if let b = browsers[tab.id], b.state.canGoBack { historyMoves[tab.id] = true; b.goBack(); return }
+    if let b = browsers[tab.id], b.state.canGoBack {
+      let moving = historyMoves[tab.id]
+      historyMoves[tab.id] = true
+      // With a navigation of the page's own under way (an earlier Back or Forward, a load), where the engine stands
+      // isn't settled: Back is the engine's alone, as it always was.
+      if moving != nil { b.goBack(); return }
+      if b.goBackMoved() { return }
+      // Chromium went nowhere: every entry behind is a page that moved on by itself, which it skips (`BackMoveReporting`).
+      // Back goes on to what's before the page's history, as it would with none.
+      historyMoves[tab.id] = nil
+    }
     // The page an engine switch left, frozen in place: it comes back with its whole history (a switch still showing
     // it under its cover ends first, which freezes it).
     finishEngineSwitch(of: tab)
@@ -2001,9 +2013,13 @@ public final class TabRuntime {
       return
     }
     // "Back" on a tab opened from another tab closes it and returns to the opener.
-    if let opener = tab.liveState.opener, opener.workspace != nil {
-      actions.removeTab(tab, userInitiated: false, canUndo: true)
-      actions.goToTab(opener)
+    // A page with unsaved changes asks first ("Leave site?"), as when it's closed.
+    if toOpener, let opener = tab.liveState.opener, opener.workspace != nil {
+      askBeforeLeaving([tab], .close) { [weak self, weak tab, weak opener] in
+        guard let self, let tab, let opener, tab.workspace != nil, opener.workspace != nil else { return }
+        self.actions.removeTab(tab, userInitiated: false, canUndo: true)
+        self.actions.goToTab(opener)
+      }
     }
   }
   public func goForward(_ tab: BrowserTab) {

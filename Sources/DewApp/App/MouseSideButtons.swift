@@ -127,7 +127,7 @@ enum MouseSideButtons {
 
   private static func go(_ button: MouseSideButton, in tab: BrowserTab, app: AppState) {
     switch button {
-    case .back: if tab.liveState.canGoBack { app.runtime.goBack(tab) }  // the page an engine switch left included
+    case .back: if tab.liveState.canGoBack { app.runtime.goBack(tab, toOpener: false) }  // the page an engine switch left included
     case .forward: if tab.liveState.canGoForward { app.runtime.goForward(tab) }
     }
   }

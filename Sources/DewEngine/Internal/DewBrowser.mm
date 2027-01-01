@@ -1138,6 +1138,12 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 // MARK: - DewBrowser
 
 namespace {
+/// Where the page is in its history (`-historyPosition`).
+struct DewHistoryPosition {
+  int index;
+  int total;
+};
+
 struct PendingPopup {
   __strong DewBrowser* child;
   DewDisposition disposition;
@@ -5136,12 +5142,18 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
-- (void)goBack {
+- (BOOL)goBack {
   DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
   [self endDiscard];  // an error stays until the step's document commits (`keepsErrorUntilCommit`)
-  if (_cefBrowser) {
-    _cefBrowser->GoBack();
+  if (!_cefBrowser) {
+    return YES;  // nothing to ask yet: not a refusal
   }
+  // The controller's position (the pending entry once a history navigation starts) before and after: GoBack starts it
+  // at once, on this thread. A step Dew's own OnBeforeBrowse cancels or takes over inside the call (an engine switch, a
+  // refused agent step, the sign-in interceptor) still reads as moved here.
+  const int before = [self historyPosition].index;
+  _cefBrowser->GoBack();
+  return [self historyPosition].index != before;
 }
 
 - (void)goForward {
@@ -6627,6 +6639,22 @@ void DewSetHoldsNewTabName(BOOL holds) {
   if (!_cefBrowser || _closed) {
     return 0;
   }
+  const DewHistoryPosition position = [self historyPosition];
+  if (position.index < 0) {
+    return 0;
+  }
+  const BOOL back = position.index > 0, forward = position.index < position.total - 1;
+  if (_canGoBack == back && _canGoForward == forward) {
+    return 0;
+  }
+  _canGoBack = back;
+  _canGoForward = forward;
+  return DewStateFieldNavigation;
+}
+
+/// The navigation controller's current entry (the pending one during a history navigation) and its entry count; index
+/// -1 with no entries yet.
+- (DewHistoryPosition)historyPosition {
   class Visitor : public CefNavigationEntryVisitor {
    public:
     bool Visit(CefRefPtr<CefNavigationEntry>, bool current, int index, int total) override {
@@ -6642,19 +6670,13 @@ void DewSetHoldsNewTabName(BOOL holds) {
    private:
     IMPLEMENT_REFCOUNTING(Visitor);
   };
-  // Synchronous: DewBrowser runs on the main thread, CEF's UI thread. No entries yet: nothing to change.
+  // Synchronous: DewBrowser runs on the main thread, CEF's UI thread.
+  if (!_cefBrowser) {
+    return {-1, 0};
+  }
   CefRefPtr<Visitor> visitor = new Visitor();
   _cefBrowser->GetHost()->GetNavigationEntries(visitor, false);
-  if (visitor->index_ < 0) {
-    return 0;
-  }
-  const BOOL back = visitor->index_ > 0, forward = visitor->index_ < visitor->total_ - 1;
-  if (_canGoBack == back && _canGoForward == forward) {
-    return 0;
-  }
-  _canGoBack = back;
-  _canGoForward = forward;
-  return DewStateFieldNavigation;
+  return {visitor->index_, visitor->total_};
 }
 
 - (void)onLoadingState:(BOOL)loading canGoBack:(BOOL)back canGoForward:(BOOL)forward {

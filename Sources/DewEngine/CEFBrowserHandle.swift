@@ -4,7 +4,7 @@ import DewCore
 
 /// `BrowserHandle` over one `DewBrowser` (Chrome-style CEF browser reparented into `view`).
 @MainActor
-final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
+final class CEFBrowserHandle: NSObject, BrowserHandle, BackMoveReporting, DewBrowserDelegate {
   let core: DewBrowser
   private weak var engine: CEFBrowserEngine?
   /// `core.topEdge` converted once per measurement (state is read on every engine notification).
@@ -219,7 +219,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   /// `dew://extensions` is Chromium's `chrome://extensions` (`EnginePages`): loaded as that, reported back as Dew's.
   func load(_ url: URL) { core.load(EnginePages.engineURL(url)) }
   func openNewTabPage() { core.openBlankForNewTabPage() }
-  func goBack() { core.goBack() }
+  func goBack() { _ = core.goBack() }
+  func goBackReportingMove() -> Bool { core.goBack() }
   func goForward() { core.goForward() }
   func goToHistoryOffset(_ offset: Int) { core.go(toHistoryOffset: offset) }
   func navigationHistory() async -> [NavigationEntry] {

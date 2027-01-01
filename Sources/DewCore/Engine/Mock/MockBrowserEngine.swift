@@ -451,7 +451,7 @@ public final class MockBrowserEngine: BrowserEngine {
 // MARK: - Browser
 
 @MainActor
-public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
+public final class MockBrowserHandle: BrowserHandle, BackMoveReporting, PagePictureCapturing {
   private static var nextID = 1
   private let registeredID: BrowserID
   private var identifierDetached = false
@@ -698,7 +698,18 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     delegate?.browserDidUpdateState(self, changed: fields)
   }
 
-  public func goBack() { historyStep(to: index - 1) }
+  public func goBack() {
+    guard !backSkipsEveryEntry else { return }
+    historyStep(to: index - 1)
+  }
+  /// Back goes nowhere though `canGoBack` says it can, as Chromium does when every entry behind the page is one that
+  /// moved on by itself (`BackMoveReporting`).
+  public var backSkipsEveryEntry = false
+  public func goBackReportingMove() -> Bool {
+    guard !backSkipsEveryEntry else { return false }
+    goBack()
+    return true
+  }
   public func goForward() { historyStep(to: index + 1) }
   public func goToHistoryOffset(_ offset: Int) { historyStep(to: index + offset) }
   /// As Chromium does, a history step is decided as a navigation too (`isBackForward`), and goes ahead only when allowed.

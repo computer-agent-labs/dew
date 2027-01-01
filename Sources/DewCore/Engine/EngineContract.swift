@@ -1220,6 +1220,23 @@ public struct PageSiteSettings: Equatable, Sendable {
   func close(force: Bool)
 }
 
+/// An engine whose Back can refuse to move though its history has entries behind: Chromium skips the entries of pages
+/// that moved on by themselves (a script navigation with no click), and with only those behind the page it goes nowhere,
+/// while `BrowserState.canGoBack` (and Chromium's own) still says it can.
+@MainActor public protocol BackMoveReporting: AnyObject {
+  /// Goes back, as `goBack`; false when the engine didn't move.
+  func goBackReportingMove() -> Bool
+}
+
+public extension BrowserHandle {
+  /// `goBack`, and whether the engine moved (`BackMoveReporting`; an engine that can't refuse, yes).
+  @discardableResult func goBackMoved() -> Bool {
+    if let reporting = self as? any BackMoveReporting { return reporting.goBackReportingMove() }
+    goBack()
+    return true
+  }
+}
+
 /// Passkey autofill (Chromium patch 0067): the person's pick from Dew's list under the sign-in field.
 public extension BrowserHandle {
   /// The page's passkey autofill request goes on with this passkey (`PasskeySuggestion.credentialID`); Dew's store then

@@ -1291,7 +1291,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(runtime.frozenBack[tab.id]?.count, 1)
     XCTAssertTrue(runtime.canGoBack(tab))
 
-    runtime.goBack(tab)
+    runtime.goBack(tab, toOpener: false)  // a mouse's Back button or a swipe reaches it too
     await settle()
     XCTAssertTrue(page(tab) === first, "the same page, back")
     XCTAssertFalse(first.state.isDiscarded)

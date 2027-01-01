@@ -1965,6 +1965,23 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(ws.tabs.contains(child))
   }
 
+  /// Its first page moved on by itself: the engine has an entry behind but won't go to it, so Back returns to the opener.
+  func testBackOnOpenedTabTheEngineWontMoveReturnsToOpener() async {
+    let source = openTab("https://a.com")
+    mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)
+    await nextTurn()
+    let child = ws.primaryTab!
+    mock(child).simulateNavigation(to: URL(string: "https://c.com")!, isRedirect: false)  // a script moved it on
+    mock(child).backSkipsEveryEntry = true
+    XCTAssertTrue(mock(child).state.canGoBack, "an entry behind")
+    // A mouse's Back button or a swipe goes along the page's history only: the page stays.
+    runtime.goBack(child, toOpener: false)
+    XCTAssertTrue(ws.tabs.contains(child), "a side button or swipe closes no page for its opener")
+    runtime.goBack(child)
+    XCTAssertTrue(ws.primaryTab === source)
+    XCTAssertFalse(ws.tabs.contains(child))
+  }
+
   func testUnloadDropsBrowserButKeepsURL() {
     let tab = openTab("https://a.com")
     runtime.unload(tab)
