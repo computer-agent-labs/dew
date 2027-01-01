@@ -2656,6 +2656,12 @@ static NSString* DewSiteOfURL(NSURL* url) {
   return _openedForChromeNewTabPage;
 }
 
+- (nullable DewBrowser*)copiedFrom {
+  static const auto copiedFrom = reinterpret_cast<int (*)(int)>(dew::EngineExport("page_copied_from_v1"));
+  CefRefPtr<CefBrowser> cb = self.cefBrowser;
+  return copiedFrom && cb ? [DewBrowser liveBrowserWithCEFIdentifier:copiedFrom(cb->GetIdentifier())] : nil;
+}
+
 - (nullable NSString*)extensionOpenerByClick:(nullable BOOL*)byClick tagged:(nullable BOOL*)tagged {
   using OpenedTab = bool (*)(int browser_id, char* out, size_t out_size, bool* user_gesture);
   static OpenedTab openedTab = reinterpret_cast<OpenedTab>(dew::EngineExport("extension_opened_tab_v1"));

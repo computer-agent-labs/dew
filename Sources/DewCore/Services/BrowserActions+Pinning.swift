@@ -186,6 +186,32 @@ extension BrowserActions {
     return true
   }
 
+  /// The page for a copy Chrome made of `original` (an extension's `tabs.duplicate`), as Dew's own Duplicate makes one:
+  /// in `workspace`, next to the original when that's its workspace. Unlike Dew's, a pinned page's copy is pinned too, as
+  /// in Chrome: right after the original's family, in its folder, back to the same pinned address.
+  func pageForCopy(of original: BrowserTab, in workspace: Workspace, switchToTab: Bool) -> BrowserTab? {
+    let beside = original.workspace === workspace
+    guard let copy = duplicateTab(original, in: workspace, belowTab: beside ? original : nil, switchToTab: switchToTab) else { return nil }
+    guard beside, original.pinned, PinnedSection.canPin(copy) else { return copy }
+    let root = original.parent ?? original
+    if !PinnedSection.isEnabled {
+      copy.pinned = true
+      reorderForPinnedList(copy)
+    } else {
+      applyPin(true, to: copy)
+      if PinnedSection.contains(root) {
+        copy.setMembership(FolderLayout.membership(of: root))
+        workspace.place(copy, after: workspace.runEnd(of: root))
+      } else {
+        // A pinned subpage of an unpinned page: its copy is a page of its own, so it goes where pinned pages are.
+        relocate(copy)
+      }
+      FolderLayout.normalize(workspace)
+    }
+    copy.pinnedURL = original.pinnedURL ?? copy.pinnedURL
+    return copy
+  }
+
   /// Puts a page whose lock just changed where the Pinned section's rule has it (`PinnedSection`):
   /// - a Main page outside folders: the Pinned section's end, or the first place under the hairline;
   /// - one in a folder on the other side of the hairline: out of that folder, to the same place;

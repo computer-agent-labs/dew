@@ -2383,6 +2383,60 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(second === first)
   }
 
+  /// An extension's copy of a page (`tabs.duplicate`) is a page right after the one it's a copy of, wherever the person
+  /// is, with Chrome's browser (its Back history); pinned, in the same folder, when that page is. It isn't held as a tab
+  /// Chrome made alone is, and a pop-up's copy is still a card.
+  func testChromesCopyOfAPageGoesBesideIt() throws {
+    runtime.fateOfChromeMadeTab = { _, disposition in disposition == .newPopup ? .show : .hold }
+    let pages = ["https://a.com", "https://b.com", "https://c.com"].map(openTab)
+    let original = pages[1]
+    actions.goToTab(pages[0])
+    let order = ws.tabs.map(\.id)
+    let browser = engine.simulateUnparentedBrowser(url: URL(string: "https://b.com")!, copiedFrom: mock(original))
+    XCTAssertTrue(runtime.heldChromeMadeTabs.isEmpty, "not held")
+    let copy = try XCTUnwrap(ws.tabs.first { !order.contains($0.id) }, "a page")
+    XCTAssertTrue(runtime.browser(for: copy) === browser, "with Chrome's browser")
+    XCTAssertEqual(ws.tabs.firstIndex(of: copy), ws.tabs.firstIndex(of: original).map { $0 + 1 }, "right after its original, not the page in front")
+    XCTAssertTrue(ws.primaryTab === copy, "in front")
+    XCTAssertFalse(copy.pinned)
+
+    let folder = try XCTUnwrap(actions.createFolder(in: ws))
+    actions.move([pages[2]], into: folder)
+    for (page, inFolder) in [(original, false), (pages[2], true)] {
+      if inFolder { actions.setPinned(true, for: folder) } else { actions.togglePin(page) }
+      let home = try XCTUnwrap(page.pinnedURL)
+      let before = Set(ws.tabs.map(\.id))
+      page.url = URL(string: "https://elsewhere.example")!
+      engine.simulateUnparentedBrowser(url: page.url!, copiedFrom: mock(page))
+      let copy = try XCTUnwrap(ws.tabs.first { !before.contains($0.id) })
+      XCTAssertTrue(copy.pinned, "pinned as its original is")
+      XCTAssertEqual(copy.pinnedURL, home, "back to the same address")
+      XCTAssertEqual(copy.folderID, page.folderID)
+      XCTAssertEqual(ws.tabs.firstIndex(of: copy), ws.tabs.firstIndex(of: page).map { $0 + 1 })
+    }
+
+    // A New Page an extension is used on: its copy is a New Page too, and goes where it's sent.
+    let newPage = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    let behind = try XCTUnwrap(runtime.openTab(behindNewPage: newPage))
+    let blank = engine.simulateUnparentedBrowser(url: URL(string: "about:blank")!, copiedFrom: behind)
+    let newCopy = try XCTUnwrap(ws.tabs.first { runtime.browser(for: $0) === blank })
+    XCTAssertTrue(newCopy.isFreshNewPage && newCopy.liveState.keptForExtension)
+    blank.simulateNavigation(to: URL(string: "https://a.com/x")!, isRedirect: false)
+    XCTAssertEqual(newCopy.url?.path, "/x")
+
+    let other = actions.createWorkspace(title: "B", icon: "b", goTo: true)
+    let count = ws.tabs.count
+    engine.simulateUnparentedBrowser(url: URL(string: "https://a.com")!, copiedFrom: mock(pages[0]))
+    XCTAssertEqual(ws.tabs.count, count + 1, "in its original's workspace")
+    XCTAssertTrue(other.tabs.allSatisfy { $0.url?.host() != "a.com" })
+    XCTAssertTrue(library.currentWorkspace === ws, "switched to")
+
+    host.focusedWindowPage = pages[0]
+    engine.simulateUnparentedBrowser(url: URL(string: "https://a.com")!, disposition: .newPopup, copiedFrom: mock(pages[0]))
+    XCTAssertEqual(ws.tabs.count, count + 1, "a pop-up's copy isn't a page")
+    XCTAssertEqual(host.popups.count, 1)
+  }
+
   /// While the app holds them (Set Up and the tour after it), a tab Chrome made by itself waits, alive, not a page; let
   /// go, the held ones come as pages in the order they came, behind but for the one asked in front. One the app closes
   /// never shows; the app is told a pop-up window from a tab; a page's pop-up (it has its asker) is never held; one

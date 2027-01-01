@@ -123,6 +123,52 @@ extension UISuites {
       rig.app.actions.togglePin(pinned, notify: false)
     }
 
+    s.test("extensions on new page: a page an extension opened and duplicates is copied beside it, a New Page as a New Page; about:blank by name stays",
+           timeout: 120, requires: [.shellDriver, .commandDriver, .fixtures, .realEngine, .captures]) { ctx in
+      guard UISuites.hasEngineExport("dew_page_copied_from_v1") else { try ctx.envBlocked("engine without patch 0019's update (a duplicated page is a page)") }
+      let rig = try await ExtensionNewPageRig(ctx, "Copies")
+      let b = rig.controller, ws = rig.workspace
+      let site = try ctx.fixture("/tab", ["n": "site"]), blank = try ctx.unwrap(URL(string: "about:blank"), "about:blank")
+      for (name, call, url) in [("a site", "chrome.tabs.create({url: '\(site.absoluteString)'})", site),
+                                ("New Page", "chrome.tabs.create({})", BrowserTab.newPageURL),
+                                ("about:blank by name", "chrome.tabs.create({url: 'about:blank'})", blank)] {
+        await rig.showOwnPage()
+        let (page, answer) = try await rig.opened(by: call + ".then(t => ({id: t.id}))", name)
+        try await ctx.waitUntil("\(name): the page", timeout: 10) { page.url == url && rig.browser(page)?.state.isLoading == false }
+        if !page.isNewPage { await rig.expectDraws(page, "\(name): the original, before its copy") }
+        // Another page opened since, in front: the copy still goes beside its original.
+        await rig.showOwnPage()
+        let (newer, _) = try await rig.opened(by: "chrome.tabs.create({url: '\(site.absoluteString)'}).then(t => ({id: t.id}))", "\(name): a newer page")
+        let before = Set(ws.tabs.map(\.id))
+        let copied = await rig.ask(b, "chrome.tabs.duplicate(\(answer["id"].int ?? -1)).then(async t => ({id: t && t.id, window: t && t.windowId, original: (await chrome.tabs.get(\(answer["id"].int ?? -1))).windowId}))")
+        try await ctx.waitUntil("\(name): a page more", timeout: 10) { ws.tabs.count == before.count + 1 }
+        let copy = try ctx.unwrap(ws.tabs.first { !before.contains($0.id) }, "\(name): the copy")
+        try await ctx.waitUntil("\(name): the copy's page", timeout: 10) { copy.url == url && rig.browser(copy)?.state.isLoading == false }
+        await ctx.sleep(0.5)
+        ctx.expectEqual(copy.url, url, "\(name): the copy once it settled")
+        ctx.expect(ws.primaryTab === copy, "\(name): in front")
+        ctx.expectEqual(ws.tabs.firstIndex(of: copy), ws.tabs.firstIndex(of: page).map { $0 + 1 }, "\(name): right after its original")
+        ctx.capture(rig.window, "copy of \(name)")
+        ctx.expect(copied["window"].int != nil && copied["window"] != copied["original"], "\(name): in a window of its own", copied.brief())
+        if copy.isNewPage {
+          ctx.expect(copy.liveState.keptForExtension, "\(name): kept")
+          _ = await rig.ask(b, "chrome.tabs.update(\(copied["id"].int ?? -1), {url: '\(site.absoluteString)'}).then(() => 1)")
+          try await ctx.waitUntil("\(name): the copy goes where it's sent", timeout: 10) { copy.url == site }
+          ctx.expect(page.isNewPage, "\(name): its original stays")
+          _ = await rig.ask(b, "chrome.tabs.update(\(answer["id"].int ?? -1), {url: '\(site.absoluteString)'}).then(() => 1)")
+          try await ctx.waitUntil("\(name): so does its original", timeout: 10) { page.url == site && rig.browser(page)?.state.isLoading == false }
+        }
+        // Each still draws: with the other open, and the original once the copy is closed.
+        await rig.expectDraws(copy, "\(name): the copy")
+        await rig.expectDraws(page, "\(name): the original, beside its copy")
+        await rig.expectDraws(copy, "\(name): the copy, shown again")
+        rig.app.actions.removeTab(copy, canUndo: false)
+        await ctx.sleep(1)
+        await rig.expectDraws(page, "\(name): the original, its copy closed")
+        for tab in [newer, page] { rig.app.actions.removeTab(tab, canUndo: false) }
+      }
+    }
+
     s.test("extensions on new page: an empty tab opened in the background stays there and is New Page from the first look", timeout: 90,
            requires: [.shellDriver, .commandDriver, .fixtures, .realEngine]) { ctx in
       guard DewEngineBootstrap.keepsExtensionTabsBehind else { try ctx.envBlocked("engine without Chromium patch 0060's update (extension tabs behind)") }
@@ -478,6 +524,38 @@ extension UISuites {
   }
 
   func browser(_ tab: BrowserTab) -> (any BrowserHandle)? { app.runtime.browser(for: tab) }
+
+  /// Shows `tab` and checks its page is visible, runs frames and draws: a color given only now is in the window's pixels.
+  /// Dew's cover stays over an about:blank page, copied or not, so only its frames are checked.
+  func expectDraws(_ tab: BrowserTab, _ what: String) async {
+    await d.e2eSelectTab(id: tab.id.uuidString)
+    guard let b = browser(tab) else {
+      ctx.expect(false, "\(what): has a browser")
+      return
+    }
+    paints += 1
+    let color = E2ECapture.Pixel(hex: ["#c82828", "#28a03c", "#2850c8", "#c8a028"][paints % 4])
+    let paint = "(() => { let e = document.getElementById('painted') || document.documentElement.appendChild(document.createElement('div')); "
+      + "e.id = 'painted'; e.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgb(\(color.r),\(color.g),\(color.b))'; "
+      + "window.__drew = 0; requestAnimationFrame(() => requestAnimationFrame(() => { window.__drew = 1 })); return true })()"
+    _ = try? await ctx.js(b, paint)
+    if tab.urlString != "about:blank" {
+      var seen: E2ECapture.Pixel?
+      let drawn = await ctx.poll(timeout: 5) {
+        seen = E2ECapture.pixel(in: b.view, at: NSPoint(x: b.view.bounds.midX, y: b.view.bounds.midY))
+        return seen?.close(to: color, tolerance: 45) == true
+      }
+      ctx.expect(drawn, "\(what): draws", "\(seen.map(String.init(describing:)) ?? "no pixel"), not \(color); in the window: \(b.view.window === window)")
+    }
+    var state = ""
+    _ = await ctx.poll(timeout: 2) {
+      state = (try? await ctx.js(b, "document.visibilityState + ', frames ' + window.__drew"))?.string ?? "no answer"
+      return state == "visible, frames 1"
+    }
+    ctx.expectEqual(state, "visible, frames 1", "\(what): visible, with frames")
+    ctx.capture(window, "draws \(what)")
+  }
+  private var paints = 0
 
   func showOwnPage() async {
     env.modals.dismiss()

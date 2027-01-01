@@ -22,13 +22,25 @@ copy, and builds no official engine for the whole pending set, new patches inclu
 
 `0026-COVERAGE.md` stays here, which code links to. Waiting now:
 
-- `0019-chrome-windows-without-top-ui.patch`, an **update** of the top-level patch (a new window takes its first tab
-  itself). `windows.create({})`, with no address, fills its window through `chrome::NewTab`, which sends a window with no
-  tab strip to an older tabbed one, and 0019 says no window Chrome makes has a strip. With an older page of an
+- `0019-chrome-windows-without-top-ui.patch`, an **update** of the top-level patch, with two changes: a new window takes
+  its first tab itself, and the copy of a page is a page. Both add to `browser_commands.cc`, new to the patch's files,
+  and `chrome/browser/ui/BUILD.gn` gives `browser_commands_impl` the CEF build flags. Nothing stored, no CEF API change.
+  It needs 0064: it calls 0064's `ReportsNormalWindowToExtensions`, which comes later in name order, so it applies
+  without 0064 but doesn't compile without it.
+
+  A new window: `windows.create({})`, with no address, fills its window through `chrome::NewTab`, which sends a window
+  with no tab strip to an older tabbed one, and 0019 says no window Chrome makes has a strip. With an older page of an
   extension's open, that page came in front, the new one opened behind it, and the answer was a window with no tabs that
-  stayed. `NewTab` now puts the tab in the window it was asked for when that is a normal one with no tab yet. Adds
-  `browser_commands.cc` to the patch's files; no BUILD change, nothing stored, no CEF API change. The app does nothing
-  for it: the marker `dew_new_window_keeps_its_tab_v1` only tells the tests. Without it, as before.
+  stayed. `NewTab` now puts the tab in the window it was asked for when that is a normal one with no tab yet. The app
+  does nothing for it: the marker `dew_new_window_keeps_its_tab_v1` only tells the tests. Without it, as before.
+
+  The copy of a page: `tabs.duplicate` gives the copy a window of its original window's type, and every Dew page is in a
+  popup-type window, so a page's copy came as a small card. `CreateAndShowNewWindowWithContents` now makes a normal
+  window when the original is a Dew page; a real pop-up's copy is still a pop-up. A page an extension opened is in a
+  normal window Chrome made, where the copy became a second tab: Dew shows one page per window, so the original went
+  blank, and stayed blank once the copy closed. `DuplicateTabAt` now gives that copy a window of its own too. It notes
+  the original on the copy (WebContents user data), and `dew_page_copied_from_v1(browser_id)` answers the original's
+  browser id, 0 for any other page: the app puts the copy beside its original. Without the export, as before.
 
 On 2027-01-01: 0053's update (an extension's capture of a page is reported and can be stopped,
 `dew_display_capture_reports_tabs_v1`), 0060's update (a tab an extension opens in the background stays there,

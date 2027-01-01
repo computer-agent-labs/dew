@@ -1173,6 +1173,9 @@ public struct PageSiteSettings: Equatable, Sendable {
   /// The page that asked for this browser, when the engine made it for one (FedCM's IdP sign-in pop-up, Chromium patch
   /// 0055), so the app shows it over that page. Nil for every other browser.
   var unparentedOpener: (any BrowserHandle)? { get }
+  /// For a page Chrome made by itself as a copy of another (an extension's `tabs.duplicate`, Chromium patch 0019): that
+  /// page's browser, while it's open. Nil for every other browser.
+  var copiedFrom: (any BrowserHandle)? { get }
   /// For a page Chrome made by itself (`BrowserEngineDelegate.didCreateUnparentedBrowser`): the extension that opened
   /// it, and whether the person's click asked for it. Nil when no extension is known to have.
   var extensionOpener: ExtensionOpener? { get }

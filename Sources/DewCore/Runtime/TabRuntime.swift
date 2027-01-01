@@ -6297,6 +6297,9 @@ public final class TabRuntime {
     // another window): it's that page's sign-in.
     // Over a Peek, it's the Peek's page's: it shows above the Peek, not on the page under it.
     let asker = browser.unparentedOpener.flatMap(askingTab(for:))
+    // A copy of a page goes beside that page, never held: it's the person's own page again.
+    if disposition != .newPopup, let original = browser.copiedFrom.flatMap(tab(for:)),
+       openCopy(browser, of: original, foreground: disposition != .newBackgroundTab) { return }
     // Nothing in Dew asked for it (a page's pop-up has its asker): the app may hold it, alive, or close it unseen.
     if mayHold, asker == nil, !browser.profile.isIncognito, let fate = fateOfChromeMadeTab {
       switch fate(browser, disposition) {
@@ -6360,6 +6363,27 @@ public final class TabRuntime {
         host?.bringPageForward(tab)
       }
     }
+  }
+
+  /// Opens `browser`, Chrome's copy of `original`'s page (an extension's `tabs.duplicate`), next to it in its workspace,
+  /// wherever the person is; a favorite's in the current one, as Dew's Duplicate. False when Dew's Duplicate makes no copy
+  /// there, or the copy would be in other cookies than its page: it then opens as any page Chrome made.
+  private func openCopy(_ browser: any BrowserHandle, of original: BrowserTab, foreground: Bool) -> Bool {
+    guard let workspace = original.workspace ?? library.currentWorkspace, !workspace.isAgents,
+          browser.profile.isSameJar(as: original.workspace == nil ? workspace.profileKind(forPage: original.id) : expectedProfile(for: original))
+    else { return false }
+    // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
+    let here = workspace === library.currentWorkspace
+    guard let tab = actions.pageForCopy(of: original, in: workspace, switchToTab: foreground && here) else { return false }
+    // A New Page's copy is one too: its blank document, copied, would read as an about:blank asked for by name.
+    if original.isNewPage {
+      tab.liveState.keptForExtension = true
+      browser.openNewTabPage()
+    }
+    adopt(browser, for: tab)
+    if foreground, !here { actions.goToTab(tab, userInitiated: false) }
+    if foreground { host?.flushDisplayedTabsImmediately() }
+    return true
   }
 
   // MARK: Windows an extension's popup or side panel opens

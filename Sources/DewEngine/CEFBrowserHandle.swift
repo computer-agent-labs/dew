@@ -578,6 +578,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   var unparentedOpener: (any BrowserHandle)? { core.unparentedOpener.flatMap { engine?.handle(for: $0) } }
+  var copiedFrom: (any BrowserHandle)? { core.copiedFrom.flatMap { engine?.handle(for: $0) } }
   var extensionOpener: ExtensionOpener? {
     var byClick: ObjCBool = false
     var tagged: ObjCBool = false

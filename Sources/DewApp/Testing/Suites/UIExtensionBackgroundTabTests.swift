@@ -92,14 +92,6 @@ private struct ExtensionTabsRig {
     return "\(get) \(query) \(current)"
   }
 
-  /// Whether a new window's first tab goes into that window (patch 0019's update); only this suite asks.
-  static var newWindowKeepsItsTab: Bool {
-    let engine = Bundle.main.privateFrameworksURL?.appendingPathComponent("Chromium Embedded Framework.framework/Chromium Embedded Framework")
-    guard let engine, let image = dlopen(engine.path, RTLD_LAZY | RTLD_NOLOAD) else { return false }
-    defer { dlclose(image) }
-    return dlsym(image, "dew_new_window_keeps_its_tab_v1") != nil
-  }
-
   func closeOpened() async throws {
     let (ws, t, d) = (ws, t, d)
     for tab in ws.tabs where ![t["a"], t["b"]].contains(tab.id.uuidString) { await d.e2eCloseTab(id: tab.id.uuidString) }
@@ -109,6 +101,14 @@ private struct ExtensionTabsRig {
 }
 
 extension UISuites {
+  /// Whether the engine this copy runs has a patch's export (only tests ask for these).
+  static func hasEngineExport(_ name: String) -> Bool {
+    let engine = Bundle.main.privateFrameworksURL?.appendingPathComponent("Chromium Embedded Framework.framework/Chromium Embedded Framework")
+    guard let engine, let image = dlopen(engine.path, RTLD_LAZY | RTLD_NOLOAD) else { return false }
+    defer { dlclose(image) }
+    return dlsym(image, name) != nil
+  }
+
   func addExtensionBackgroundTabTests(_ s: E2ESuite) {
     s.test("extension tabs: one opened in the background stays there and says so until it's shown", timeout: 120,
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
@@ -218,7 +218,7 @@ extension UISuites {
     s.test("extension tabs: a new window with no address is in front and holds its page, with an older page open or not", timeout: 120,
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let rig = try await ExtensionTabsRig(ctx, opensBehind: false)
-      guard ExtensionTabsRig.newWindowKeepsItsTab else { try ctx.envBlocked("engine without Chromium patch 0019's update (a new window keeps its tab)") }
+      guard Self.hasEngineExport("dew_new_window_keeps_its_tab_v1") else { try ctx.envBlocked("engine without Chromium patch 0019's update (a new window keeps its tab)") }
       let (d, w, t, ws) = (rig.d, rig.w, rig.t, rig.ws)
       for (what, older, behind, options) in [
         ("no older page", false, false, "{}"), ("the older page in front", true, false, "{}"), ("the older page behind", true, true, "{}"),

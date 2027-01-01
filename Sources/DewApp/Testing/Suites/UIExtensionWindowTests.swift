@@ -6,6 +6,56 @@ import DewCore
 
 extension UISuites {
   func addExtensionWindowTests(_ s: E2ESuite) {
+    s.test("extension windows: a page an extension duplicates comes as a page beside it, pinned as it is, with its Back history", timeout: 120,
+           requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
+      guard Self.hasEngineExport("dew_page_copied_from_v1") else { try ctx.envBlocked("engine without patch 0019's update (a duplicated page is a page)") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      _ = try await ctx.probeExtension()
+      let t = try await ctx.workspace(d, "Duplicate", tree: [("first", []), ("original", []), ("last", [])])
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      ctx.onCleanup { for card in ctx.popupCards(app) { ctx.closeCard(card, app) } }
+      let id = t["original"]
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "the page")
+      try await ctx.clickSettledRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      let page = try ctx.fixture("/tab", ["n": "duplicated-page"])
+      for url in [try ctx.fixture("/nav/a.html"), page] {
+        app.runtime.navigate(tab, to: url)
+        try await ctx.waitUntil("its page", timeout: 8) { b.state.url == url && !b.state.isLoading }
+      }
+      _ = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+
+      for pinned in [false, true] {
+        let what = pinned ? "pinned" : "unpinned"
+        if pinned { app.actions.togglePin(tab) }
+        ctx.expectEqual(tab.pinned, pinned, "\(what): the page")
+        // Another page is in front: the copy still goes beside its original.
+        try await ctx.clickSettledRow(d, w, t["last"])
+        _ = try await ctx.readyBrowser(d, w, t["last"])
+        ctx.capture(w, "duplicated-\(what)-1-before")
+        let before = Set(ws.tabs.map(\.id))
+        _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'tab-op', op: 'duplicate', url: ''}, '*'), true)")
+        try await ctx.waitUntil("\(what): a page more", timeout: 10) { ws.tabs.count == before.count + 1 || !ctx.popupCards(app).isEmpty }
+        ctx.expect(ctx.popupCards(app).isEmpty, "\(what): no card")
+        let copy = try ctx.unwrap(ws.tabs.first { !before.contains($0.id) }, "\(what): the copy")
+        try await ctx.waitUntil("\(what): in front", timeout: 5) { ctx.isDisplayed(d, w, copy.id.uuidString) }
+        let browser = try await ctx.readyBrowser(d, w, copy.id.uuidString)
+        try await ctx.waitUntil("\(what): its address", timeout: 8) { browser.state.url == page && !browser.state.isLoading }
+        ctx.expectEqual(ws.tabs.firstIndex(of: copy), ws.tabs.firstIndex(of: tab).map { $0 + 1 }, "\(what): right after its original")
+        ctx.expectEqual(copy.pinned, pinned, "\(what): its pin")
+        ctx.expect(browser.state.canGoBack, "\(what): its Back history came along")
+        try await ctx.waitForFrames(browser)
+        ctx.capture(w, "duplicated-\(what)-2-after")
+        app.actions.removeTab(copy, canUndo: false, donePinned: true)
+      }
+
+      // Dew's own Duplicate stays a page that isn't pinned.
+      let before = Set(ws.tabs.map(\.id))
+      app.duplicateTab(tab.id, inSide: false, switchToTab: false)
+      let own = try ctx.unwrap(ws.tabs.first { !before.contains($0.id) }, "Dew's own copy")
+      ctx.expect(!own.pinned, "Dew's own copy of a pinned page isn't pinned")
+    }
     s.test("extension windows: its side panel keeps the window it opens, its popup's shows as it closes", timeout: 120,
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

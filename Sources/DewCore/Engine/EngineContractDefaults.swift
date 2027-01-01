@@ -300,6 +300,7 @@ public extension BrowserHandle {
   func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
   var unparentedOpener: (any BrowserHandle)? { nil }
+  var copiedFrom: (any BrowserHandle)? { nil }
   func retryFailedLoad() {}
   func openNewTabPage() {}
   func continueToInsecureSite(_ url: URL) {}

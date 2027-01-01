@@ -143,6 +143,9 @@ NS_SWIFT_UI_ACTOR
 /// the app presents it over that page, not over whichever page has the focus. Nil for any other browser Chromium makes
 /// (an extension's `tabs.create` / `windows.create`).
 @property(nonatomic, readonly, weak, nullable) DewBrowser* unparentedOpener;
+/// For a browser Chromium made as a copy of a page (an extension's `tabs.duplicate`, patch 0019): that page. Nil for any
+/// other, and once the page is gone.
+@property(nonatomic, readonly, nullable) DewBrowser* copiedFrom;
 /// For a browser Chromium made by itself: the extension that opened it (its `tabs.create` / `windows.create`), from
 /// Chromium's tag (patch 0060: `tagged`, and `byClick` when the person's click asked for it), else the extension an
 /// import was installing then (`-[DewEngineCore quietInstallOwningTabURL:]`). Nil when neither knows.
