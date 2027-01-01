@@ -1771,7 +1771,7 @@ public final class TabRuntime {
   @discardableResult
   private func free(_ tab: BrowserTab, orClose: Bool) -> Bool {
     // A Peek left waiting with it (`hasPopup` doesn't count one) closes with it, quietly: nothing would show it again.
-    func closeItsPeek() { if livePeek(of: tab) != nil { actions.fx.closePeekQuietly(of: tab) } }
+    func closeItsPeek() { if livePeek(of: tab) != nil { actions.fx.closePeekQuietly(of: tab, comesBack: false) } }
     if discard(tab) { closeItsPeek(); return true }
     guard orClose else { return false }
     closeItsPeek()
@@ -2370,6 +2370,7 @@ public final class TabRuntime {
     popups[child.id] = source.id
     popupHandles[child.id] = child
     peeks.insert(child.id)
+    source.liveState.closedPeek = nil  // one closed with its workspace isn't brought back over, or after, this one
     peekFinds[child.id] = PeekFindState()
     child.delegate = delegateProxy
     child.setAutomaticPageWidthFit(preferences.automaticPageWidthFit)
@@ -2408,13 +2409,12 @@ public final class TabRuntime {
   /// Peek closed in place reopens where its page is, as before.
   public func closePeek(_ popup: any BrowserHandle, windowMovedOn toast: ((ActionToast) -> Void)? = nil) {
     let source = popupSource(of: popup)
-    let url = popup.state.url
-    let signIn = signInTrails[registeredID(of: popup)]
+    let closed = closedPeek(of: popup)
     closePopup(popup)
-    guard let source, let url else { return }
+    guard let source, let closed else { return }
     // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
     // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
-    if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
+    if closed.signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(closed.url) { reload(source) }
     let movedOn = toast != nil
     // Peek again over its page (nothing if that page went).
     actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, scope: .pages([source]),
@@ -2423,15 +2423,52 @@ public final class TabRuntime {
       guard let self, let source, !source.liveState.pendingDeletion, source.workspace != nil || source.isFavorite,
             self.livePeek(of: source) == nil else { return }
       // In a mini-window it never moved on (nothing switches under it): reopened there, as a Peek closed in place.
-      guard movedOn, source.liveState.miniWindowID == nil else { return self.showInPeek(url, over: source, signIn: signIn) }
+      guard movedOn, source.liveState.miniWindowID == nil else { return self.showInPeek(closed, over: source) }
       self.actions.goToTab(source, userInitiated: false)
       self.host?.reopenPeek(over: source) { [weak self, weak source] in
         guard let self, let source, self.livePeek(of: source) == nil else { return }
-        self.showInPeek(url, over: source, signIn: signIn)
+        self.showInPeek(closed, over: source)
       }
     }, cleanup: nil)
-    let closed = ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true)
-    if let toast { toast(closed) } else { actions.fx.present(toast: closed) }
+    let said = ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true)
+    if let toast { toast(said) } else { actions.fx.present(toast: said) }
+  }
+
+  /// What opens `popup`, a Peek, again once it's closed; nil with no address yet.
+  private func closedPeek(of popup: any BrowserHandle) -> ClosedPeek? {
+    popup.state.url.map {
+      ClosedPeek(url: $0, signIn: signInTrails[registeredID(of: popup)], pageEngine: popup.pageEngine, profile: popup.profile)
+    }
+  }
+
+  /// `source`'s workspace is being archived or deleted and can come back: its Peek, about to close, opens again with it
+  /// (`bringBackClosedPeek`). One noted before, its page not shown since, stays noted.
+  public func noteClosedPeek(of source: BrowserTab) {
+    guard let peek = livePeek(of: source), let closed = closedPeek(of: peek) else { return }
+    source.liveState.closedPeek = closed
+  }
+
+  /// The Peek noted for `source` (`noteClosedPeek`) doesn't come back: its workspace can't, or the page was closed or freed
+  /// by hand.
+  public func forgetClosedPeek(of source: BrowserTab) { source.liveState.closedPeek = nil }
+
+  /// A Peek closed with `source`'s workspace waits to open again, the workspace being back.
+  public func hasClosedPeek(toBringBackOver source: BrowserTab) -> Bool {
+    source.liveState.closedPeek != nil && !source.liveState.pendingDeletion
+      && source.workspace.map { library.workspaces.contains($0) } == true
+  }
+
+  /// `source` shows again after its workspace came back (Undo, unarchive): the Peek closed with it opens again, once. Not
+  /// over a newer Peek, nor in other cookies than it had.
+  public func bringBackClosedPeek(over source: BrowserTab) {
+    guard hasClosedPeek(toBringBackOver: source), let closed = source.liveState.closedPeek else { return }
+    source.liveState.closedPeek = nil
+    guard livePeek(of: source) == nil, closed.profile.isSameJar(as: expectedProfile(for: source)) else { return }
+    showInPeek(closed, over: source)
+  }
+
+  private func showInPeek(_ closed: ClosedPeek, over source: BrowserTab) {
+    showInPeek(closed.url, over: source, signIn: closed.signIn, pageEngine: webKitRouting.watches ? closed.pageEngine : .chromium)
   }
 
   /// Peek's browser is made at once, before its card shows, as before (`DEW_PEEK_OPEN_OLD=1`; kill switch).

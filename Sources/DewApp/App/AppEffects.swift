@@ -634,7 +634,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func present(confirmation: ConfirmationRequest) { app.modals.present(.confirmation(confirmation)) }
   func dismissModal() { app.modals.dismiss() }
-  func closePeekQuietly(of tab: BrowserTab) {
+  func closePeekQuietly(of tab: BrowserTab, comesBack: Bool) {
+    if comesBack { app.runtime.noteClosedPeek(of: tab) } else { app.runtime.forgetClosedPeek(of: tab) }
     PeekParking.drop(tab.id, app: app)
     guard let peek = app.runtime.livePeek(of: tab) else { return }
     // Drawn in a browser window (a favorite's may be another's) or its mini-window: its card and what's over it go, the
@@ -655,13 +656,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.refreshDisplayedTabs(immediately: true)
     }
     if tab.liveState.pendingDeletion {
+      app.runtime.forgetClosedPeek(of: tab)
       PageCards.pageClosed(tab, app: app)
       app.autoCollapseAskDewIfNeeded()
     }
     // A closed page (marked done before its unload): its browser closes after the window's commit.
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }
-  func closePopups(ofUnloaded tab: BrowserTab, forGood: Bool) { PageCards.pageClosed(tab, app: app, keepsPeek: !forGood) }
+  func closePopups(ofUnloaded tab: BrowserTab) { PageCards.pageClosed(tab, app: app) }
   func lastTitle(for url: URL) -> String? { app.historyIndex.title(for: url) }
   func showSidebarAfterUnload(in workspace: Workspace) {
     guard app.currentWorkspace === workspace, app.showsNoPage, !app.layout.showLeftPanel else { return }

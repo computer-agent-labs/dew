@@ -201,7 +201,11 @@ extension BrowserActions {
           goToLastAccessedWorkspace()
         }
       }
-      for tab in ws.tabs { fx.unload(tab) }
+      for tab in ws.tabs {
+        fx.closePeekQuietly(of: tab, comesBack: true)
+        fx.unload(tab)
+        fx.closePopups(ofUnloaded: tab)
+      }
       WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
       WorkspaceArchivalUseCase.archive(ws, in: library, timestamp: now)
       record.archived.append(ws.id)

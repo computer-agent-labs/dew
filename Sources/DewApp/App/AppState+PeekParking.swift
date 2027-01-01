@@ -33,8 +33,12 @@ extension AppState {
   /// Its page's own focus waits for it (the keyboard goes to the Peek, or to a question over it). Pages with a waiting
   /// Peek popped out to a mini-window hand it there. Whatever the setting says now: a Peek parked before it was turned off
   /// still comes back (and closes the next time the window leaves its page).
+  ///
+  /// A Peek closed with its page's workspace, archived or deleted, opens again here too, now that the workspace is back.
   func reconcileParkedPeek() {
-    guard PeekParking.count > 0, !isClosed, presentationHold == nil else { return }
+    guard !isClosed, presentationHold == nil else { return }
+    bringBackClosedPeeks()
+    guard PeekParking.count > 0 else { return }
     handParkedPeeksToMiniWindows()
     guard let page = focusedDisplayedPage, PeekParking.isParked(page.id), modals.current == nil,
           page.liveState.miniWindowID == nil else { return }
@@ -52,6 +56,21 @@ extension AppState {
             top.view.window === window else { return }
       self.runtime.focusPage(top, in: window)
     }
+  }
+
+  /// A Peek closed with its page's workspace waits to open over the page this window's focused pane shows. Not while the
+  /// focused side page's pane is still opening: the main page's would open first, and give way to the side page's.
+  var hasClosedPeekToBringBack: Bool {
+    if currentWorkspace?.liveState.focusedOn == .secondary, splitScreenWillShowSideTab, displayedSecondaryTab !== sidePaneTab { return false }
+    return focusedDisplayedPage.map(runtime.hasClosedPeek(toBringBackOver:)) ?? false
+  }
+
+  /// Opens the Peek closed with the workspace of the page this window's focused pane shows, once no other card of the
+  /// window's is up, and those of pages a mini-window shows. Each opens where its page is, loaded from its address.
+  private func bringBackClosedPeeks() {
+    for tab in effects.miniWindowTabs { runtime.bringBackClosedPeek(over: tab) }
+    guard hasClosedPeekToBringBack, modals.current == nil, let page = focusedDisplayedPage, page.liveState.miniWindowID == nil else { return }
+    runtime.bringBackClosedPeek(over: page)
   }
 
   /// Waiting Peeks whose pages now show in a mini-window (⌥⌘N's bar, a pop-out) show there, over the page, as one opened

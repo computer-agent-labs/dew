@@ -267,6 +267,9 @@ public final class TabLiveState {
   /// shown in the corner of the page's icon in the sidebar while it waits (`PeekBadge`). Set as it opens, kept up as it goes on, nil
   /// once it's no longer a Peek (`TabRuntime.updatePeekFace`). In memory only.
   public var peekFace: PeekFace?
+  /// The Peek that was over this page when its workspace was archived or deleted, to open again once the page shows
+  /// (`TabRuntime.bringBackClosedPeek`). In memory only: never saved, synced or logged, and gone with the page.
+  @ObservationIgnored var closedPeek: ClosedPeek?
   /// The sizes extensions' popup windows shown over this page asked for (`chrome.windows.create` / `update` width and
   /// height), by browser: their cards take them (`TabRuntime.popupContentSize(of:)`).
   public var popupContentSizes: [BrowserID: CGSize] = [:]
@@ -430,6 +433,15 @@ struct SideTrip {
     weak var tab: BrowserTab?
     var url: URL?
   }
+}
+
+/// What opens a closed Peek again over its page, loaded from its address (`TabRuntime.showInPeek`): a sign-in it was in
+/// is followed on, in the engine it was in. `profile`: whose cookies it had.
+struct ClosedPeek {
+  let url: URL
+  let signIn: LeftoverPages.SignInTrail?
+  let pageEngine: PageEngine
+  let profile: ProfileKind
 }
 
 /// What a page's Peek shows of itself in the sidebar (`TabLiveState.peekFace`): its browser (by the id it was registered

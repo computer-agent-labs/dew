@@ -310,12 +310,11 @@ enum PageCards {
 
   /// The page closed (marked done, its workspace archived or deleted, closed on another Mac): its pop-up closes with it,
   /// its questions are answered as a click beside them does, and its list goes. Nothing would show the page again to bring
-  /// its pop-up back. `keepsPeek`: an Undo can bring the page back (`closePopups(ofUnloaded:forGood:)`), so its Peek and
-  /// what's over it stay.
-  static func pageClosed(_ tab: BrowserTab, app: AppState, keepsPeek: Bool = false) {
+  /// its pop-up back.
+  static func pageClosed(_ tab: BrowserTab, app: AppState) {
     // Its Peek waiting with it (`PeekParking`) goes too, what was over it answered as a click beside it.
-    if !keepsPeek { PeekParking.drop(tab.id, app: app) }
-    if let popup = app.runtime.popupHandle(for: tab), !(keepsPeek && (app.runtime.isPeek(popup) || app.runtime.isOverPeek(popup))) {
+    PeekParking.drop(tab.id, app: app)
+    if let popup = app.runtime.popupHandle(for: tab) {
       app.runtime.closePopup(popup)
       app.services.windows?.popupDidClose(popup)
     }

@@ -406,6 +406,23 @@ final class SetupTests: XCTestCase {
     XCTAssertFalse(library.workspaces.contains(recipes))
   }
 
+  /// A workspace setup archives takes what's open over its New Page (an extension's can have a Peek) with it, as one
+  /// archived by hand does: a moved page keeps its own.
+  func testAWorkspaceSetupArchivesClosesWhatIsOverItsPages() {
+    let app = UndoStackEffects()
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("setup-"))!),
+                             effects: app)
+    page("a", "https://a.example", in: w1)
+    let moved = page("b", "https://b.example", in: w2)
+    page("New", BrowserTab.newPageURL.absoluteString, in: w2)
+    let s = scope()
+    guard let change = change(#"{"workspaces": [{"ws": "w1", "items": ["\#(id(moved, in: s))"]}], "archive": ["w2"]}"#, s) else { return }
+    _ = actions.applySetup(change, scope: s)
+    XCTAssertTrue(library.archivedWorkspaces.contains(w2))
+    XCTAssertTrue(moved.workspace === w1)
+    XCTAssertEqual(app.pageCalls, ["peek, comes back: true", "unload", "pop-ups"], "its New Page's only")
+  }
+
   func testUndoLeavesWhatThePersonChangedSince() throws {
     let a = page("a", "https://a.example", in: w1)
     let b = page("b", "https://b.example", in: w1)

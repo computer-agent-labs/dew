@@ -2373,8 +2373,9 @@ public final class BrowserActions {
     }
     let tabs = ws.tabs
     for tab in tabs {
+      fx.closePeekQuietly(of: tab, comesBack: true)
       fx.unload(tab)
-      fx.closePopups(ofUnloaded: tab, forGood: false)
+      fx.closePopups(ofUnloaded: tab)
     }
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     let home = leaveWorkspace(ws)
@@ -2409,8 +2410,9 @@ public final class BrowserActions {
     let wasArchived = ws.archivedTimestamp != nil
     let canUndo = undoable && originalIndex != nil && !ws.isPrivate
     for tab in ws.tabs {
+      fx.closePeekQuietly(of: tab, comesBack: canUndo)
       fx.unload(tab)
-      fx.closePopups(ofUnloaded: tab, forGood: !canUndo)
+      fx.closePopups(ofUnloaded: tab)
     }
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     // Its "always open in" rules go with it (nothing is kept); Undo brings them back, and the

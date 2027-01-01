@@ -34,9 +34,9 @@ extension BrowserActions {
     func add(_ page: BrowserTab) { if !unloads.contains(where: { $0 === page }) { unloads.append(page) } }
     for page in pages {
       add(page)
-      fx.closePeekQuietly(of: page)
+      fx.closePeekQuietly(of: page, comesBack: false)
       if let side = leavePanes(page, spots: &spots), sideGoes(side) {
-        fx.closePeekQuietly(of: side)
+        fx.closePeekQuietly(of: side, comesBack: false)
         add(side)
       }
     }

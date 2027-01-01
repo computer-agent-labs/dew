@@ -365,7 +365,7 @@ final class AppState {
       guard let self else { return }
       self.peekQuestionKeyboard.listChanged(self.modals, app: self, window: self.window)
       // The card that kept a waiting Peek from showing went: it shows now, on the next turn (`reconcileParkedPeek`).
-      if self.modals.current == nil, PeekParking.count > 0 {
+      if self.modals.current == nil, PeekParking.count > 0 || self.hasClosedPeekToBringBack {
         Task { @MainActor [weak self] in self?.reconcileParkedPeek() }
       }
     }

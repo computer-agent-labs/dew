@@ -2275,6 +2275,39 @@ final class BrowserActionsTests: XCTestCase {
                    "the delete's Undo brings it back too")
   }
 
+  /// An archived or deleted workspace's Peeks close before its pages unload (a mini-window's goes with its page), with no
+  /// Undo step of their own, and come back only when the workspace can.
+  func testAWorkspacesPeeksCloseWithItAndComeBackOnlyIfItCan() {
+    let app = UndoStackEffects()
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("peek-undo-"))!),
+                                 effects: app)
+    func workspace(incognito: Bool = false) -> Workspace {
+      let ws = Fixture.workspace("w", in: library)
+      ws.isPrivate = incognito
+      _ = Fixture.tab("https://a.com", in: ws)
+      return ws
+    }
+    let rows: [(name: String, go: () -> Void, comesBack: Bool, steps: Int)] = [
+      ("archived", { actions.archiveWorkspace(workspace()) }, true, 1),
+      ("incognito, archived", { actions.archiveWorkspace(workspace(incognito: true)) }, true, 1),
+      ("deleted", { actions.deleteWorkspace(workspace()) }, true, 1),
+      ("deleted without Undo", { actions.deleteWorkspace(workspace(), undoable: false) }, false, 0),
+      ("incognito, deleted", { actions.deleteWorkspace(workspace(incognito: true)) }, false, 0),
+    ]
+    for row in rows {
+      app.pageCalls = []
+      let steps = app.stack.actions.count
+      row.go()
+      XCTAssertEqual(app.pageCalls, ["peek, comes back: \(row.comesBack)", "unload", "pop-ups"], row.name)
+      XCTAssertEqual(app.stack.actions.count - steps, row.steps, row.name)
+    }
+    let archived = workspace()
+    actions.archiveWorkspace(archived)
+    app.pageCalls = []
+    actions.deleteWorkspace(archived)
+    XCTAssertEqual(app.pageCalls.first, "peek, comes back: false", "deleted from Archived")
+  }
+
   /// Esc on a workspace's name field cancels a new one; one that holds pages, never named, keeps them.
   func testEscOnAnUnnamedWorkspacesNameCancelsItOnlyWhileNothingIsInIt() {
     let fresh = actions.createUntitledWorkspace()
@@ -2668,6 +2701,11 @@ final class UndoStackEffects: ActionEffects {
   private(set) var toasts: [ActionToast] = []
   /// Holds what `askBeforeLeaving` would run after Leave, for a test to run; nil: it runs at once.
   var heldLeaves: [@MainActor () -> Void]?
+  /// What pages were asked to let go of, in order.
+  var pageCalls: [String] = []
+  func closePeekQuietly(of tab: BrowserTab, comesBack: Bool) { pageCalls.append("peek, comes back: \(comesBack)") }
+  func unload(_ tab: BrowserTab) { pageCalls.append("unload") }
+  func closePopups(ofUnloaded tab: BrowserTab) { pageCalls.append("pop-ups") }
   func present(toast: ActionToast) { toasts.append(toast) }
   func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
     if heldLeaves == nil { go() } else { heldLeaves?.append(go) }

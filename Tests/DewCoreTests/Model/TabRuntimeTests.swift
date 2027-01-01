@@ -1272,6 +1272,55 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(again.profile, runtime.expectedProfile(for: source))
   }
 
+  /// A Peek closed with its page's workspace (archived or deleted) opens again, loaded from its address, when the page
+  /// shows after the workspace came back: once, and not before, nor over a newer Peek, a page closed since, in other
+  /// cookies, or for a workspace gone for good.
+  func testAPeekClosedWithItsWorkspaceOpensAgainOnceTheWorkspaceIsBack() async throws {
+    enum Case: CaseIterable { case back, incognito, newerPeek, pageClosed, otherCookies, goneForGood }
+    for c in Case.allCases {
+      ws.isPrivate = c == .incognito
+      let source = pinnedTab("https://roadmap.test")
+      mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)
+      await nextTurn()
+      let peek = try XCTUnwrap(runtime.livePeek(of: source) as? MockBrowserHandle, "\(c)")
+      runtime.noteClosedPeek(of: source)
+      runtime.closePopup(peek)
+      XCTAssertTrue(peek.isClosed, "\(c)")
+      WorkspaceArchivalUseCase.archive(ws, in: library)
+      runtime.bringBackClosedPeek(over: source)
+      XCTAssertNil(runtime.livePeek(of: source), "\(c): its workspace is away")
+      // Away again before the page showed: what was noted stays.
+      runtime.noteClosedPeek(of: source)
+      WorkspaceArchivalUseCase.unarchive(ws, in: library)
+      XCTAssertTrue(runtime.hasClosedPeek(toBringBackOver: source), "\(c)")
+
+      switch c {
+      case .back, .incognito: break
+      case .newerPeek:
+        mock(source).simulateWindowOpen(url: URL(string: "https://docs.test/newer")!, disposition: .newForegroundTab)
+        await nextTurn()
+      case .pageClosed: source.liveState.pendingDeletion = true
+      case .otherCookies: ws.isPrivate = true
+      case .goneForGood: runtime.forgetClosedPeek(of: source)
+      }
+      runtime.bringBackClosedPeek(over: source)
+      let now = runtime.livePeek(of: source) as? MockBrowserHandle
+      switch c {
+      case .back, .incognito:
+        XCTAssertEqual(now?.loadedURLs.last?.absoluteString, "https://figma.test/file")
+        XCTAssertEqual(now?.profile, runtime.expectedProfile(for: source))
+        XCTAssertEqual(now?.profile.isIncognito, c == .incognito)
+      case .newerPeek: XCTAssertEqual(now?.loadedURLs.last?.host() ?? now?.state.url?.host(), "docs.test", "the newer one stays")
+      default: XCTAssertNil(now, "\(c)")
+      }
+      // Once: closed by the person since, it doesn't come back.
+      if let now { runtime.closePopup(now) }
+      runtime.bringBackClosedPeek(over: source)
+      XCTAssertNil(runtime.livePeek(of: source), "\(c): once")
+      ws.isPrivate = false
+    }
+  }
+
   func testAKeptPeekIsASubpageOfItsPageAndShown() async throws {
     let source = pinnedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://figma.test/file")!, disposition: .newForegroundTab)

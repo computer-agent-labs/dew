@@ -790,8 +790,8 @@ extension BrowserWindows: ActionEffects {
     let displaying = entries.first { !$0.app.isClosed && $0.app.displayedPrimaryTab === tab }?.app
     (displaying?.effects ?? effects(for: tab)).unload(tab)
   }
-  func closePopups(ofUnloaded tab: BrowserTab, forGood: Bool) { activeEffects.closePopups(ofUnloaded: tab, forGood: forGood) }
-  func closePeekQuietly(of tab: BrowserTab) { activeEffects.closePeekQuietly(of: tab) }
+  func closePopups(ofUnloaded tab: BrowserTab) { activeEffects.closePopups(ofUnloaded: tab) }
+  func closePeekQuietly(of tab: BrowserTab, comesBack: Bool) { activeEffects.closePeekQuietly(of: tab, comesBack: comesBack) }
   func lastTitle(for url: URL) -> String? { activeEffects.lastTitle(for: url) }
   func showSidebarAfterUnload(in workspace: Workspace) {
     effects(showing: workspace).showSidebarAfterUnload(in: workspace)

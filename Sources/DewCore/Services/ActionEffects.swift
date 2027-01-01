@@ -127,12 +127,12 @@ public protocol ActionEffects: AnyObject {
   /// Drop the tab's engine browser (done / suspend / archive).
   func unload(_ tab: BrowserTab)
   /// `tab`'s workspace is archived or deleted, `tab` just unloaded: its pop-ups close with it, as a closed page's do. An
-  /// Undo loads the page again, which no longer knows a pop-up it opened before. Its Peek is a page of its own: it stays
-  /// for the Undo, and goes too when the workspace goes `forGood`.
-  func closePopups(ofUnloaded tab: BrowserTab, forGood: Bool)
-  /// Free (unload) by hand: the page's Peek, drawn or waiting with it, closes first, with no toast or Undo (nothing is
-  /// left to show it over), before its pane lets the page go.
-  func closePeekQuietly(of tab: BrowserTab)
+  /// Undo loads the page again, which no longer knows a pop-up it opened before.
+  func closePopups(ofUnloaded tab: BrowserTab)
+  /// Free (unload) by hand, or its workspace archived or deleted: the page's Peek, drawn or waiting with it, closes first,
+  /// with no toast or Undo of its own (nothing is left to show it over), before its pane lets the page go.
+  /// `comesBack`: the workspace can (Undo, unarchive), and the Peek opens again with it, once its page shows.
+  func closePeekQuietly(of tab: BrowserTab, comesBack: Bool)
   /// The person unloaded a page that was selected in `workspace`. If that leaves the window with no selected page,
   /// reveal its sidebar so the page list remains visible.
   func showSidebarAfterUnload(in workspace: Workspace)
@@ -227,8 +227,8 @@ public extension ActionEffects {
   func present(confirmation: ConfirmationRequest) {}
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
-  func closePopups(ofUnloaded tab: BrowserTab, forGood: Bool) {}
-  func closePeekQuietly(of tab: BrowserTab) {}
+  func closePopups(ofUnloaded tab: BrowserTab) {}
+  func closePeekQuietly(of tab: BrowserTab, comesBack: Bool) {}
   func showSidebarAfterUnload(in workspace: Workspace) {}
   func lastTitle(for url: URL) -> String? { nil }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { nil }
@@ -275,8 +275,8 @@ final class UndoMutedEffects: ActionEffects {
   func present(confirmation: ConfirmationRequest) { base.present(confirmation: confirmation) }
   func dismissModal() { base.dismissModal() }
   func unload(_ tab: BrowserTab) { base.unload(tab) }
-  func closePopups(ofUnloaded tab: BrowserTab, forGood: Bool) { base.closePopups(ofUnloaded: tab, forGood: forGood) }
-  func closePeekQuietly(of tab: BrowserTab) { base.closePeekQuietly(of: tab) }
+  func closePopups(ofUnloaded tab: BrowserTab) { base.closePopups(ofUnloaded: tab) }
+  func closePeekQuietly(of tab: BrowserTab, comesBack: Bool) { base.closePeekQuietly(of: tab, comesBack: comesBack) }
   func showSidebarAfterUnload(in workspace: Workspace) { base.showSidebarAfterUnload(in: workspace) }
   func lastTitle(for url: URL) -> String? { base.lastTitle(for: url) }
   func closeFavoriteInOtherWindow(_ tab: BrowserTab) -> Workspace? { base.closeFavoriteInOtherWindow(tab) }
