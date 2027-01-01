@@ -50,7 +50,7 @@ public struct ScreenSharePicker: Equatable, Sendable {
       pages = pages.filter { !$0.isAskingPage }
     }
     self.pages = pages.filter { !$0.isAskingPage } + pages.filter(\.isAskingPage)
-    offersWindow = !options.thisPageOnly
+    offersWindow = !options.thisPageOnly && options.offersWindows
     offersScreen = !options.thisPageOnly && options.offersScreens
   }
 
@@ -104,6 +104,8 @@ public struct ScreenSharePicker: Equatable, Sendable {
   // MARK: Copy
 
   public static let prompt = "Choose what to share"
+  /// An extension's request (`DesktopPickRequest`): who gets the recording.
+  public static func extensionPrompt(recipient: String?) -> String { "Choose what to share with \(recipient ?? "this extension")" }
   public static let thisPagePrompt = "Share this page?"
   public static let pagesSection = "Pages"
   public static let windowLabel = "A window"

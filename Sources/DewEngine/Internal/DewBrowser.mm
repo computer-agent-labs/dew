@@ -4909,6 +4909,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   [self endLoginPopupGrants];
   [self endLoadingHeldUntilCreated];  // closed while held: no report will end it
+  [self stopExtensionCaptures];  // a window or a screen an extension records, shown on this page's row alone
   _closed = YES;
   [self updateLoadingPumpCount];
   _pendingInitialURL = nil;

@@ -348,6 +348,10 @@ public enum DewEngineBootstrap {
   /// marked on the page's row. Without it they're refused.
   @MainActor public static var extensionCaptures: Bool { DewEngineCore.extensionCapturesSupported() }
 
+  /// The engine has 0053's later version, which asks Dew what an extension may record (`chrome.desktopCapture`). Without
+  /// it Chromium's own picker shows and its pick is refused.
+  @MainActor public static var desktopPicks: Bool { DewEngineCore.desktopPicksSupported() }
+
   /// Test hook: a Chromium page's context menu being shown now, if any.
   @MainActor public static var testShownContextMenu: NSMenu? { DewBrowser.testShownContextMenu() }
 

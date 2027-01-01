@@ -20,7 +20,17 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+`0026-COVERAGE.md` stays here, which code links to. Waiting now:
+
+- `0053-screen-share-picker-in-embedder.patch`, an **update** of the top-level patch (the app says what an extension may
+  record). It asks the app where `chrome.desktopCapture.chooseDesktopMedia` opened Chrome's own dialog, whose pick was
+  then refused. The app installs the handler (`dew_desktop_picker_set_handler_v1`), reads what was asked (`_hints_v1`),
+  asks whether a page may be offered (`_offers_v1`: only one of the same browser context as the page that gets the
+  recording) and answers (`_choose_v1`: nothing, a page, or a window or a screen picked next in macOS's picker).
+  Chromium's `DesktopStreamsRegistry` makes the stream id, good once, for 10 seconds, for that frame and origin. Its
+  `getUserMedia` is answered only when its source is one picked that way; any other "desktop" request goes on to the
+  client, which refuses it. The picker is put in through `SetPickerFactoryForTests`, so no file under `chrome/` changes.
+  Without the exports Chrome's dialog shows and its pick is refused, as before.
 
 On 2027-01-01: 0053's update (an extension's capture of a page is reported and can be stopped,
 `dew_display_capture_reports_tabs_v1`), 0060's update (a tab an extension opens in the background stays there,

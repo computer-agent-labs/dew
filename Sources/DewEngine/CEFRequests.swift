@@ -381,6 +381,61 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   }
 }
 
+/// An extension's `chrome.desktopCapture.chooseDesktopMedia` (Chromium patch 0053's later version).
+@MainActor
+final class CEFDesktopPickRequest: DesktopPickRequest {
+  let core: DewDesktopPickRequest
+  /// The page that gets the recording.
+  let origin: URL?
+  let site: URL? = nil
+  let extensionName: String
+  let recipient: String?
+  let screenShare: ScreenShareOptions?
+  var mark = DesktopPickMark.recorder
+  var onClose: (@MainActor () -> Void)?
+
+  init(core: DewDesktopPickRequest, origin: URL?) {
+    self.core = core
+    self.origin = origin
+    let name = core.hints["app"] as? String ?? "", target = core.hints["target"] as? String ?? ""
+    extensionName = name.isEmpty ? "An extension" : name
+    // Chromium names the extension twice where no page gets the recording.
+    recipient = target.isEmpty || target == name ? nil : target.hasPrefix("www.") ? String(target.dropFirst(4)) : target
+    screenShare = ScreenShareOptions(desktopPickHints: core.hints)
+    core.onClose = { [weak self] in MainActor.assumeIsolated { self?.onClose?() } }
+  }
+
+  var kinds: Set<MediaCaptureKind> { core.hints["audio"] as? Bool == true ? [.screenVideo, .screenAudio] : [.screenVideo] }
+  func offers(_ page: BrowserID) -> Bool { core.offersBrowser(page.rawValue) }
+
+  /// An Allow from elsewhere (`dew dialog`) still records only what the person then picks in macOS's picker.
+  func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
+    let options = screenShare
+    if allowed.contains(.screenVideo), mark != .recordedPageOnly, options?.offersScreens == true || options?.offersWindows == true {
+      share(options?.offersScreens == true ? .screen : .window, sound: false)
+    } else {
+      core.chooseKind(0, page: 0, sound: false, row: 0)
+    }
+  }
+
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    let picked: Int = if case .page(let page) = source { page.rawValue } else { 0 }
+    let row: Int = switch mark {
+    case .recorder: 0
+    case .page(let page): page.rawValue
+    case .recordedPageOnly: picked
+    }
+    // Nowhere to show a window or a screen being recorded.
+    if mark == .recordedPageOnly, picked == 0 {
+      respond(allowed: [], remember: false)
+      return false
+    }
+    let kind = switch source { case .page: 1; case .window: 2; case .screen: 3 }
+    return core.chooseKind(kind, page: picked, sound: sound, row: row)
+  }
+}
+
 @MainActor
 final class CEFDownloadItem: DownloadItem {
   let core: DewDownload

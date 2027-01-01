@@ -167,6 +167,10 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
     var rendererEnded: (@MainActor (String) -> Void)?
     init(page: WebKitBrowserHandle) { self.page = page }
     func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) { rendererEnded?(reason) }
+    /// What an extension records is marked on the stand-in, whose page's row shows it (`AppEffects.desktopPickMark`).
+    func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
+      if changed.contains(.capture) { page?.followStandInCapture(browser.state.isCapturedByExtension) }
+    }
     func browserDidRequestClose(_ browser: any BrowserHandle) {
       guard let page else { return }
       page.delegate?.browserDidRequestClose(page)
@@ -685,8 +689,9 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
       if route.pageKey != key { pageKeys[route.pageKey] = nil }
     }
     // Closed still marked: un-marking would lift what keeps a stand-in to itself in the stand-ins' shared process while it's
-    // still there. Chromium ends the bridge's work for it as it goes.
+    // still there. Chromium ends the bridge's work for it as it goes, and what an extension records on its mark.
     standIn.handle.close(force: true)
+    page.followStandInCapture(false)
   }
 
   /// `page` muted or unmuted (Dew's sound button, or an extension's `tabs.update`): its stand-in follows, so the tab's

@@ -229,6 +229,22 @@ NS_SWIFT_UI_ACTOR
 - (void)answer:(NSInteger)answer;
 @end
 
+/// An extension asking what to record (chrome.desktopCapture.chooseDesktopMedia), picked in the app instead of Chrome's
+/// dialog (a later version of Chromium patch 0053). `hints` is the export's JSON: `app` (the extension's name), `target`
+/// (who gets the recording: a site, or that name again), `page`, `window`, `screen` (kinds it asked for), `audio`,
+/// `screenSound`. `onClose`: it ended unanswered. A request dropped unanswered picked nothing.
+NS_SWIFT_UI_ACTOR
+@interface DewDesktopPickRequest : NSObject
+@property(nonatomic, readonly, copy) NSDictionary<NSString*, id>* hints;
+@property(nonatomic, readonly) BOOL hasAnswered;
+@property(nonatomic, copy, nullable) void (^onClose)(void);
+- (BOOL)offersBrowser:(NSInteger)browser;
+/// `kind`: 0 nothing, 1 the page `page`, 2 a window or 3 a screen picked next in macOS's picker. `row`: the page whose
+/// row shows the recording when the page that records has none, else 0. NO when the engine refused it (then nothing was
+/// picked).
+- (BOOL)chooseKind:(NSInteger)kind page:(NSInteger)page sound:(BOOL)sound row:(NSInteger)row;
+@end
+
 /// A site's passkey request (WebAuthn) that needs the person, a phone (QR code) or a security key, which the app shows
 /// instead of Chromium's dialog (Chromium patch 0029). `state` is patch 0029's JSON (`step`, `create`, `rpId`, `qr`,
 /// `securityKeyOnQR`, `bluetoothOn`, `offTheRecord`, `uiDisabled`, `canTryAgain`, `mechanisms` [{`type`, `name`,

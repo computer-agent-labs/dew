@@ -5054,6 +5054,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"devToolsDock" : @(dew::DevToolsDockEnabled()),
     @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
     @"extensionCaptures" : @(dew::DisplayCaptureReportsTabs()),
+    @"desktopPicks" : @(dew::DesktopPicksSupported()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),
     @"nativeMediaHook" : @(dew::NativeMediaHookExported()),
     @"singleProfileBoot" : @(_singleProfileBoot),

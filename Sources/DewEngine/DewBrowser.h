@@ -94,6 +94,9 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser requestsDeviceChooser:(DewDeviceChooserRequest*)request;
 /// A question about files (Chromium patch 0018); unimplemented → dismissed.
 - (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
+/// An extension asking what to record, for this page (a later version of Chromium patch 0053); unimplemented → nothing
+/// picked.
+- (void)browser:(DewBrowser*)browser requestsDesktopPick:(DewDesktopPickRequest*)request;
 /// A passkey request that needs the person (Chromium patch 0029); unimplemented → canceled.
 - (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
 /// FedCM's account chooser for this page doesn't fit whole in it and asks for the page to be `width` points wide

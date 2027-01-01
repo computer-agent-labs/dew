@@ -831,6 +831,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     delegate.browser(self, asksFileAccess: fileAccess)
   }
 
+  @objc(browser:requestsDesktopPick:)
+  func browser(_ browser: DewBrowser, requestsDesktopPick request: DewDesktopPickRequest) {
+    let pick = CEFDesktopPickRequest(core: request, origin: state.url)
+    // A page loaded ahead, which nobody sees, never asks.
+    guard let delegate, !delegate.browserSuppressesPreapprovedMedia(self) else { pick.respond(allowed: [], remember: false); return }
+    delegate.browser(self, requestsMediaCapture: pick)
+  }
+
   func browser(_ browser: DewBrowser, requestsPrompt request: DewPromptRequest) {
     guard let delegate else { request.cancel(); return }
     switch request.kind {
@@ -841,8 +849,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))
     case .mediaCapture:
       // getUserMedia's "desktop" source (`chromeMediaSource: 'desktop'`, an extension's desktopCapture id) with the screen
-      // share picker on (patch 0053): every screen capture goes through what macOS's picker gives, which such a request
-      // never opens, so its capture can't start. Refused now, before any card or System Settings guide.
+      // share picker on (patch 0053): nothing was picked for it. An id from a pick made in Dew's picker
+      // (`requestsDesktopPick`) is answered in the engine and never comes here; one without an id, made up, used already,
+      // expired or given to another page does. Refused, before any card or System Settings guide: a page records the
+      // screen only after a pick.
       if request.displayHints == nil, !request.mediaKinds.isDisjoint(with: [.screenVideo, .screenAudio]),
          DewEngineCore.screenSharePickerSupported() {
         request.respondMediaAllowed([], remember: false)

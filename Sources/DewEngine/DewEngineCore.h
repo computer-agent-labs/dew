@@ -305,6 +305,9 @@ NS_SWIFT_UI_ACTOR
 /// The engine reports extensions' captures of a page (a later version of patch 0053), so they're let through and shown;
 /// without it they're refused.
 + (BOOL)extensionCapturesSupported;
+/// The engine asks the app what an extension may record (chrome.desktopCapture.chooseDesktopMedia, a later version of
+/// patch 0053); without it Chrome's own dialog shows, and what is picked there is refused.
++ (BOOL)desktopPicksSupported;
 /// Whether `host` only allows secure connections in the profile (HSTS: Chromium's preload list and what sites asked
 /// for there; for a private profile or one not loaded, the preload list only). NO when the engine can't say (an
 /// engine without 0024).
