@@ -1,118 +1,8 @@
-diff --git a/chrome/browser/extensions/open_tab_helper.h b/chrome/browser/extensions/open_tab_helper.h
---- a/chrome/browser/extensions/open_tab_helper.h
-+++ b/chrome/browser/extensions/open_tab_helper.h
-@@ -65,6 +65,19 @@
-                                         NavigateParams& navigate_params);
- };
- 
-+// Dew (patch 0060): the extension whose tabs.create or windows.create made
-+// `contents`, and whether the person's click asked for it (the extension
-+// function's user gesture: Navigate() gets none from these calls). The
-+// embedder reads it (dew_extension_opened_tab_v1) to tell an extension's
-+// welcome page from one the person opened.
-+void DewSetExtensionOpener(content::WebContents* contents,
-+                           const std::string& extension_id,
-+                           bool user_gesture);
-+// False when no extension's tabs.create / windows.create made `contents`.
-+bool DewGetExtensionOpener(content::WebContents* contents,
-+                           std::string* extension_id,
-+                           bool* user_gesture);
-+
- }  // namespace extensions
- 
- #endif  // CHROME_BROWSER_EXTENSIONS_OPEN_TAB_HELPER_H_
-diff --git a/chrome/browser/extensions/open_tab_helper.cc b/chrome/browser/extensions/open_tab_helper.cc
---- a/chrome/browser/extensions/open_tab_helper.cc
-+++ b/chrome/browser/extensions/open_tab_helper.cc
-@@ -6,6 +6,7 @@
- 
- #include "base/memory/weak_ptr.h"
- #include "base/strings/string_number_conversions.h"
-+#include "base/supports_user_data.h"
- #include "base/types/expected_macros.h"
- #include "chrome/browser/extensions/api/tabs/tabs_constants.h"
- #include "chrome/browser/extensions/browser_window_util.h"
-@@ -260,6 +261,12 @@
-   // This happens in locked fullscreen mode.
-   if (!new_contents) {
-     return base::unexpected(ExtensionTabUtil::kLockedFullscreenModeNewTabError);
-+  }
-+
-+  // Dew (patch 0060).
-+  if (extension) {
-+    DewSetExtensionOpener(new_contents, extension->id(),
-+                          function.user_gesture());
-   }
- 
-   // Split the tab if the splitWithTabId is specified and the tab is valid.
-@@ -298,5 +305,47 @@
-       function.browser_context(), navigate_params.initiator_origin->GetURL());
-   return true;
- }
-+
-+// Dew (patch 0060).
-+namespace {
-+
-+const char kDewExtensionOpenerKey[] = "dew_extension_opener";
-+
-+struct DewExtensionOpenerData : public base::SupportsUserData::Data {
-+  std::string extension_id;
-+  bool user_gesture = false;
-+};
- 
-+}  // namespace
-+
-+void DewSetExtensionOpener(content::WebContents* contents,
-+                           const std::string& extension_id,
-+                           bool user_gesture) {
-+  if (!contents || extension_id.empty()) {
-+    return;
-+  }
-+  auto data = std::make_unique<DewExtensionOpenerData>();
-+  data->extension_id = extension_id;
-+  data->user_gesture = user_gesture;
-+  contents->SetUserData(kDewExtensionOpenerKey, std::move(data));
-+}
-+
-+bool DewGetExtensionOpener(content::WebContents* contents,
-+                           std::string* extension_id,
-+                           bool* user_gesture) {
-+  auto* data = contents ? static_cast<DewExtensionOpenerData*>(
-+                              contents->GetUserData(kDewExtensionOpenerKey))
-+                        : nullptr;
-+  if (!data) {
-+    return false;
-+  }
-+  if (extension_id) {
-+    *extension_id = data->extension_id;
-+  }
-+  if (user_gesture) {
-+    *user_gesture = data->user_gesture;
-+  }
-+  return true;
-+}
-+
- }  // namespace extensions
-diff --git a/chrome/browser/extensions/api/tabs/windows_api.cc b/chrome/browser/extensions/api/tabs/windows_api.cc
---- a/chrome/browser/extensions/api/tabs/windows_api.cc
-+++ b/chrome/browser/extensions/api/tabs/windows_api.cc
-@@ -823,6 +823,12 @@
-       NavigateParams navigate_params = create_nav_params(url, is_first_nav);
-       is_first_nav = false;
-       Navigate(&navigate_params);
-+      // Dew (patch 0060): which extension made the window's page, and
-+      // whether a click asked for it.
-+      if (extension() && navigate_params.navigated_or_inserted_contents) {
-+        DewSetExtensionOpener(navigate_params.navigated_or_inserted_contents,
-+                              extension_id(), user_gesture());
-+      }
-     }
-   }
- 
 diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc b/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc
+index 8fa2f60..406efe7 100644
 --- a/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc
 +++ b/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc
-@@ -38,8 +38,10 @@
+@@ -37,8 +37,10 @@
  #include "base/scoped_observation.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/values.h"
@@ -123,7 +13,7 @@ diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc b/ce
  #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
  #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
  #include "chrome/browser/profiles/profile.h"
-@@ -284,3 +286,32 @@
+@@ -283,3 +285,56 @@ dew_unpacked_load_v1(const char* profile_path,
    installer->Load(base::FilePath(directory));
    return true;
  }
@@ -156,3 +46,395 @@ diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_installs.cc b/ce
 +  }
 +  return true;
 +}
++
++// Dew (patch 0060): whether an extension opened the page of the CefBrowser
++// `browser_id` in the background (tabs.create({active: false})) and it hasn't
++// been shown since. UI thread only.
++extern "C" __attribute__((visibility("default"))) bool
++dew_extension_tab_behind_v1(int browser_id) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return false;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return browser && extensions::DewIsTabBehind(browser->GetWebContents());
++}
++
++// Dew (patch 0060): the embedder shows that page: extensions are told it's
++// active from now on. Nothing for any other page. UI thread only.
++extern "C" __attribute__((visibility("default"))) void
++dew_extension_tab_shown_v1(int browser_id) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return;
++  }
++  if (auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id)) {
++    extensions::DewTabShown(browser->GetWebContents());
++  }
++}
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index fa19033..3274059 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -727,11 +727,15 @@ bool TabsQueryFunction::MatchesTab(::tabs::TabInterface* candidate_tab,
+     return false;
+   }
+ 
+-  if (!MatchesBool(query_info_.highlighted, candidate_tab->IsSelected())) {
++  // Dew (patch 0060): a tab opened behind isn't active until it's shown.
++  const bool behind = DewIsTabBehind(web_contents);
++  if (!MatchesBool(query_info_.highlighted,
++                   !behind && candidate_tab->IsSelected())) {
+     return false;
+   }
+ 
+-  if (!MatchesBool(query_info_.active, candidate_tab->IsActivated())) {
++  if (!MatchesBool(query_info_.active,
++                   !behind && candidate_tab->IsActivated())) {
+     return false;
+   }
+ 
+@@ -1417,6 +1421,17 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
+                               *target_tab, error)) {
+       return RespondNow(Error(std::move(error)));
+     }
++    // Dew (patch 0060): a page is alone in its window, where it's always the
++    // active tab: made active, its window asks to come forward and the
++    // embedder shows the page. An extension's popup window stays where it is,
++    // as tabs.update focuses no window.
++    if (params->update_properties.active.value_or(
++            params->update_properties.selected.value_or(false)) &&
++        tab_list->GetTabCount() == 1 &&
++        window->GetWindowTypeText() == "normal") {
++      DewTabShown(contents);
++      window->GetBrowserWindowInterface()->GetWindow()->Activate();
++    }
+   }
+ 
+   // Cache the original web contents.
+diff --git a/chrome/browser/extensions/api/tabs/tabs_event_router.cc b/chrome/browser/extensions/api/tabs/tabs_event_router.cc
+index f575867..5b484ff 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_event_router.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_event_router.cc
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/extensions/api/tabs/tabs_api.h"
+ #include "chrome/browser/extensions/api/tabs/tabs_constants.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
++#include "chrome/browser/extensions/open_tab_helper.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/recently_audible_helper.h"
+@@ -21,6 +22,7 @@
+ #include "components/favicon/content/content_favicon_driver.h"
+ #include "components/sessions/core/session_id.h"
+ #include "components/tab_groups/tab_group_id.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/favicon_status.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+@@ -467,6 +469,7 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
+ 
+   // We've never seen this tab. Begin tracking it.
+   RegisterForTabNotifications(*contents, index);
++  DewMarkTabMadeBehind(contents);  // Dew (patch 0060).
+ 
+   // If we're still initializing the event router, assume this is
+   // bootstrapping instead of a new tab.
+@@ -475,7 +478,8 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
+   }
+ 
+   // Otherwise, dispatch the `onCreated` event.
+-  DispatchTabCreatedEvent(contents, tab->IsActivated());
++  DispatchTabCreatedEvent(contents,
++                          tab->IsActivated() && !DewIsTabBehind(contents));
+ }
+ 
+ void TabsEventRouter::OnActiveTabChanged(TabListInterface& tab_list,
+@@ -483,6 +487,11 @@ void TabsEventRouter::OnActiveTabChanged(TabListInterface& tab_list,
+   content::WebContents* tab_contents = tab->GetContents();
+   CHECK(tab_contents);
+ 
++  // Dew (patch 0060): told once it's shown (DewTabShown).
++  if (DewIsTabBehind(tab_contents)) {
++    return;
++  }
++
+   auto args = base::MakeRefCounted<EventArgs>();
+   int tab_id = ExtensionTabUtil::GetTabId(tab_contents);
+   args->data.Append(tab_id);
+@@ -513,6 +522,19 @@ void TabsEventRouter::OnActiveTabChanged(TabListInterface& tab_list,
+       std::move(on_activated_args), EventRouter::UserGestureState::kUnknown);
+ }
+ 
++void TabsEventRouter::DewTabShown(content::WebContents* contents) {
++  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  BrowserWindowInterface* browser =
++      tab ? tab->GetBrowserWindowInterface() : nullptr;
++  TabListInterface* tab_list =
++      browser ? TabListInterface::From(browser) : nullptr;
++  if (!tab_list || !GetTabEntry(*contents)) {
++    return;
++  }
++  OnActiveTabChanged(*tab_list, tab);
++  OnHighlightedTabsChanged(*tab_list, {tab});
++}
++
+ void TabsEventRouter::OnTabRemoved(TabListInterface& tab_list,
+                                    tabs::TabInterface* tab,
+                                    TabRemovedReason removed_reason) {
+@@ -586,6 +608,11 @@ void TabsEventRouter::OnHighlightedTabsChanged(
+     content::WebContents* web_contents = tab->GetContents();
+     CHECK(web_contents);
+ 
++    // Dew (patch 0060): alone in its window, and told once it's shown.
++    if (DewIsTabBehind(web_contents)) {
++      return;
++    }
++
+     // All the tabs should be in the same window, so just grab the window ID and
+     // browser context from the first.
+     if (highlight_info.window_id == -1) {
+diff --git a/chrome/browser/extensions/api/tabs/tabs_event_router.h b/chrome/browser/extensions/api/tabs/tabs_event_router.h
+index d403f7f..0b740c0 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_event_router.h
++++ b/chrome/browser/extensions/api/tabs/tabs_event_router.h
+@@ -66,6 +66,9 @@ class TabsEventRouter : public favicon::FaviconDriverObserver,
+   TabsEventRouter& operator=(const TabsEventRouter&) = delete;
+   ~TabsEventRouter() override;
+ 
++  // Dew (patch 0060): the events a tab opened behind held back until now.
++  void DewTabShown(content::WebContents* contents);
++
+  private:
+   // The platform delegate is basically a platform-specific addendum to this
+   // class, so we allow it to reach into this class's internal state.
+diff --git a/chrome/browser/extensions/api/tabs/windows_api.cc b/chrome/browser/extensions/api/tabs/windows_api.cc
+index 1d7e8f5..240399f 100644
+--- a/chrome/browser/extensions/api/tabs/windows_api.cc
++++ b/chrome/browser/extensions/api/tabs/windows_api.cc
+@@ -823,6 +823,12 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
+       NavigateParams navigate_params = create_nav_params(url, is_first_nav);
+       is_first_nav = false;
+       Navigate(&navigate_params);
++      // Dew (patch 0060): which extension made the window's page, and
++      // whether a click asked for it.
++      if (extension() && navigate_params.navigated_or_inserted_contents) {
++        DewSetExtensionOpener(navigate_params.navigated_or_inserted_contents,
++                              extension_id(), user_gesture());
++      }
+     }
+   }
+ 
+diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/extensions/extension_tab_util.cc
+index 87327fc..2dac06f 100644
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/extensions/browser_window_util.h"
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
+ #include "chrome/browser/extensions/extension_management.h"
++#include "chrome/browser/extensions/open_tab_helper.h"
+ #include "chrome/browser/extensions/window_controller_list.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
+@@ -380,10 +381,14 @@ api::tabs::Tab ExtensionTabUtil::CreateTabObject(
+   tabs::TabInterface* tab_interface =
+       tab_list ? tab_list->GetTab(tab_index) : nullptr;
+ 
+-  bool is_active = tab_interface ? tab_interface->IsActivated() : true;
++  // Dew (patch 0060): not a tab opened behind, until it's shown.
++  const bool behind = DewIsTabBehind(contents);
++  bool is_active =
++      !behind && (tab_interface ? tab_interface->IsActivated() : true);
+   tab_object.active = is_active;
+   tab_object.selected = is_active;
+-  tab_object.highlighted = tab_interface && tab_interface->IsSelected();
++  tab_object.highlighted =
++      !behind && tab_interface && tab_interface->IsSelected();
+   tab_object.pinned = tab_interface && tab_interface->IsPinned();
+ 
+   tab_object.group_id = -1;
+diff --git a/chrome/browser/extensions/open_tab_helper.cc b/chrome/browser/extensions/open_tab_helper.cc
+index e18669b..b012989 100644
+--- a/chrome/browser/extensions/open_tab_helper.cc
++++ b/chrome/browser/extensions/open_tab_helper.cc
+@@ -4,10 +4,14 @@
+ 
+ #include "chrome/browser/extensions/open_tab_helper.h"
+ 
++#include "base/auto_reset.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/supports_user_data.h"
+ #include "base/types/expected_macros.h"
+ #include "chrome/browser/extensions/api/tabs/tabs_constants.h"
++#include "chrome/browser/extensions/api/tabs/tabs_event_router.h"
++#include "chrome/browser/extensions/api/tabs/tabs_windows_api.h"
+ #include "chrome/browser/extensions/browser_window_util.h"
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
+ #include "chrome/browser/extensions/extension_tab_util.h"
+@@ -39,6 +43,21 @@
+ #endif
+ 
+ namespace extensions {
++
++// Dew (patch 0060).
++namespace {
++
++const char kDewTabBehindKey[] = "dew_tab_behind";
++
++// While OpenTab makes the tab of a tabs.create({active: false}).
++bool g_dew_making_tab_behind = false;
++
++void DewMarkTabBehind(content::WebContents* contents) {
++  contents->SetUserData(kDewTabBehindKey,
++                        std::make_unique<base::SupportsUserData::Data>());
++}
++
++}  // namespace
+ namespace {
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+@@ -247,7 +266,19 @@ base::expected<content::WebContents*, std::string> OpenTabHelper::OpenTab(
+ 
+   MaybeSetPdfNavigateParams(function, navigate_params);
+ 
+-  base::WeakPtr<content::NavigationHandle> handle = Navigate(&navigate_params);
++  // Dew (patch 0060): alone in its new window, a tab opened in the background
++  // would come up as that window's active tab, and Navigate() would activate
++  // the window to show it.
++  const bool behind = extension && !active;
++  if (behind) {
++    navigate_params.window_action =
++        NavigateParams::WindowAction::kShowWindowInactive;
++  }
++  base::WeakPtr<content::NavigationHandle> handle;
++  {
++    base::AutoReset<bool> making_behind(&g_dew_making_tab_behind, behind);
++    handle = Navigate(&navigate_params);
++  }
+   if (handle && params.bookmark_id) {
+     ChromeNavigationUIData* ui_data =
+         static_cast<ChromeNavigationUIData*>(handle->GetNavigationUIData());
+@@ -262,6 +293,15 @@ base::expected<content::WebContents*, std::string> OpenTabHelper::OpenTab(
+     return base::unexpected(ExtensionTabUtil::kLockedFullscreenModeNewTabError);
+   }
+ 
++  // Dew (patch 0060).
++  if (extension) {
++    DewSetExtensionOpener(new_contents, extension->id(),
++                          function.user_gesture());
++  }
++  if (behind) {
++    DewMarkTabBehind(new_contents);
++  }
++
+   // Split the tab if the splitWithTabId is specified and the tab is valid.
+   // Returns an error and cleans up the newly created tab if the split view
+   // cannot be created.
+@@ -299,4 +339,70 @@ bool OpenTabHelper::MaybeSetPdfNavigateParams(const ExtensionFunction& function,
+   return true;
+ }
+ 
++// Dew (patch 0060).
++namespace {
++
++const char kDewExtensionOpenerKey[] = "dew_extension_opener";
++
++struct DewExtensionOpenerData : public base::SupportsUserData::Data {
++  std::string extension_id;
++  bool user_gesture = false;
++};
++
++}  // namespace
++
++void DewSetExtensionOpener(content::WebContents* contents,
++                           const std::string& extension_id,
++                           bool user_gesture) {
++  if (!contents || extension_id.empty()) {
++    return;
++  }
++  auto data = std::make_unique<DewExtensionOpenerData>();
++  data->extension_id = extension_id;
++  data->user_gesture = user_gesture;
++  contents->SetUserData(kDewExtensionOpenerKey, std::move(data));
++}
++
++bool DewGetExtensionOpener(content::WebContents* contents,
++                           std::string* extension_id,
++                           bool* user_gesture) {
++  auto* data = contents ? static_cast<DewExtensionOpenerData*>(
++                              contents->GetUserData(kDewExtensionOpenerKey))
++                        : nullptr;
++  if (!data) {
++    return false;
++  }
++  if (extension_id) {
++    *extension_id = data->extension_id;
++  }
++  if (user_gesture) {
++    *user_gesture = data->user_gesture;
++  }
++  return true;
++}
++
++bool DewIsTabBehind(content::WebContents* contents) {
++  return contents && contents->GetUserData(kDewTabBehindKey);
++}
++
++void DewMarkTabMadeBehind(content::WebContents* contents) {
++  if (g_dew_making_tab_behind) {
++    DewMarkTabBehind(contents);
++  }
++}
++
++void DewTabShown(content::WebContents* contents) {
++  if (!DewIsTabBehind(contents)) {
++    return;
++  }
++  contents->RemoveUserData(kDewTabBehindKey);
++  // No router until an extension listens to a tabs event.
++  auto* api = TabsWindowsAPI::Get(
++      Profile::FromBrowserContext(contents->GetBrowserContext())
++          ->GetOriginalProfile());
++  if (TabsEventRouter* router = api ? api->tabs_event_router() : nullptr) {
++    router->DewTabShown(contents);
++  }
++}
++
+ }  // namespace extensions
+diff --git a/chrome/browser/extensions/open_tab_helper.h b/chrome/browser/extensions/open_tab_helper.h
+index 0406dca..2b5edc3 100644
+--- a/chrome/browser/extensions/open_tab_helper.h
++++ b/chrome/browser/extensions/open_tab_helper.h
+@@ -65,6 +65,32 @@ class OpenTabHelper {
+                                         NavigateParams& navigate_params);
+ };
+ 
++// Dew (patch 0060): the extension whose tabs.create or windows.create made
++// `contents`, and whether the person's click asked for it (the extension
++// function's user gesture: Navigate() gets none from these calls). The
++// embedder reads it (dew_extension_opened_tab_v1) to tell an extension's
++// welcome page from one the person opened.
++void DewSetExtensionOpener(content::WebContents* contents,
++                           const std::string& extension_id,
++                           bool user_gesture);
++// False when no extension's tabs.create / windows.create made `contents`.
++bool DewGetExtensionOpener(content::WebContents* contents,
++                           std::string* extension_id,
++                           bool* user_gesture);
++
++// Dew (patch 0060): whether an extension's tabs.create({active: false}) made
++// `contents` and it hasn't been shown since. Each such tab is alone in a
++// window of its own, where Chromium counts it as the active one: extensions
++// are told it isn't, until the embedder shows it (DewTabShown).
++bool DewIsTabBehind(content::WebContents* contents);
++// For the tabs event router, as it first sees a tab: marks `contents` as
++// behind when a tabs.create({active: false}) is making it now, so the tab's
++// first events agree with what the call answers.
++void DewMarkTabMadeBehind(content::WebContents* contents);
++// `contents` is shown: no longer behind, and extensions get the onActivated
++// that waited for it. Nothing for any other tab.
++void DewTabShown(content::WebContents* contents);
++
+ }  // namespace extensions
+ 
+ #endif  // CHROME_BROWSER_EXTENSIONS_OPEN_TAB_HELPER_H_

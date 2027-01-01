@@ -49,7 +49,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
  namespace media_access_query {
  
  namespace {
-@@ -75,6 +98,228 @@ void GetRequestedDevice(const std::string& requested_device_id,
+@@ -75,6 +98,233 @@ void GetRequestedDevice(const std::string& requested_device_id,
    }
  }
  
@@ -61,7 +61,8 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
 +// turns on UseSCContentSharingPicker). Devices are built by Chrome's
 +// GetDevicesForDesktopCapture, without its notification UI (the app shows its
 +// own), and each share reports to the handler: started, switched to another
-+// page, ended. UI thread only.
++// page, ended. An extension's capture of a page (chrome.tabCapture) reports
++// too, once Chrome allowed it: no capturer (0), not switchable. UI thread only.
 +using DewDisplayHandler = void (*)(void* context,
 +                                       uint64_t share_id,
 +                                       int capturer_browser_id,
@@ -122,6 +123,8 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
 +  // Live MediaStreamUIs for the share: a page switch makes a new one before
 +  // the old one goes. The share ends with the last.
 +  int live_uis = 0;
++  // An extension's capture: another page can't take its place.
++  bool fixed_source = false;
 +  base::RepeatingClosure stop;
 +  content::MediaStreamUI::SourceCallback source;
 +  // macOS's picker session to let go of when the share ends.
@@ -232,7 +235,9 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
 +      // Only a page can be switched to another page (Chrome's "Share this
 +      // tab instead").
 +      it->second.source =
-+          it->second.kind == kDewPage ? source : SourceCallback();
++          it->second.kind == kDewPage && !it->second.fixed_source
++              ? source
++              : SourceCallback();
 +      DewNotify(share_id_, it->second, 1);
 +    }
 +    return id;
@@ -278,7 +283,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
  class CefMediaAccessQuery {
   public:
    using CallbackType = content::MediaResponseCallback;
-@@ -121,6 +366,79 @@ class CefMediaAccessQuery {
+@@ -121,6 +371,79 @@ class CefMediaAccessQuery {
      return std::move(callback_);
    }
  
@@ -358,7 +363,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
    void ExecuteCallback(uint32_t allowed_permissions) {
      CEF_REQUIRE_UIT();
  
-@@ -179,7 +497,11 @@ class CefMediaAccessQuery {
+@@ -179,7 +502,11 @@ class CefMediaAccessQuery {
      return (request_.video_type ==
              blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE) ||
             (request_.video_type ==
@@ -371,7 +376,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
    }
  
    blink::mojom::StreamDevicesSetPtr GetRequestedMediaDevices() const {
-@@ -303,13 +625,42 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
+@@ -303,13 +630,42 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
    using CallbackType = CefMediaAccessQuery;
  
    explicit CefMediaAccessCallbackImpl(CallbackType&& callback)
@@ -415,7 +420,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
      if (!callback_.is_null()) {
        // The callback is still pending. Cancel it now.
        if (CEF_CURRENTLY_ON_UIT()) {
-@@ -345,7 +696,14 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
+@@ -345,7 +701,14 @@ class CefMediaAccessCallbackImpl : public CefMediaAccessCallback {
      callback.ExecuteCallback(allowed_permissions);
    }
  
@@ -430,7 +435,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
  
    IMPLEMENT_REFCOUNTING(CefMediaAccessCallbackImpl);
  };
-@@ -356,6 +714,174 @@ bool CheckCommandLinePermission() {
+@@ -356,6 +719,209 @@ bool CheckCommandLinePermission() {
    return command_line->HasSwitch(switches::kEnableMediaStream);
  }
  
@@ -602,10 +607,45 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
 +  return true;
 +}
 +
++// Dew (patch 0053). An extension's capture of a page (chrome.tabCapture),
++// which Chrome's own handler decides (TabCaptureAccessHandler: the extension
++// has to have registered it).
++bool DewIsTabCapture(const content::MediaStreamRequest& request) {
++  return request.video_type ==
++             blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE ||
++         request.audio_type ==
++             blink::mojom::MediaStreamType::GUM_TAB_AUDIO_CAPTURE;
++}
++
++// Answers a tab capture of the page of browser |browser_id| with what Chrome
++// decided, reported as a share when it was allowed. Such a request is asked on
++// the captured page, whichever page or extension document asked, so there is
++// no capturer to name. Chrome's UI is kept: it ends the capture when the page
++// goes somewhere the extension may not capture.
++void DewOnTabCaptureAnswered(
++    int browser_id,
++    content::MediaResponseCallback callback,
++    const blink::mojom::StreamDevicesSet& stream_devices_set,
++    blink::mojom::MediaStreamRequestResult result,
++    std::unique_ptr<content::MediaStreamUI> chrome_ui) {
++  CEF_REQUIRE_UIT();
++  if (result == blink::mojom::MediaStreamRequestResult::OK &&
++      DewDisplayEnabled()) {
++    const uint64_t share_id = ++g_dew_display_next_id;
++    DewShare& share = DewShares()[share_id];
++    share.kind = kDewPage;
++    share.shared_browser_id = browser_id;
++    share.fixed_source = true;
++    chrome_ui = std::make_unique<DewShareUI>(share_id, /*cef_ui=*/nullptr,
++                                             std::move(chrome_ui));
++  }
++  std::move(callback).Run(stream_devices_set, result, std::move(chrome_ui));
++}
++
  }  // namespace
  
  bool CheckMediaAccessPermission(CefBrowserHostBase* browser,
-@@ -381,6 +907,11 @@ content::MediaResponseCallback RequestMediaAccessPermission(
+@@ -381,6 +947,11 @@ content::MediaResponseCallback RequestMediaAccessPermission(
      return base::NullCallback();
    }
  
@@ -617,7 +657,7 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
    bool handled = false;
  
    if (auto client = browser->GetClient()) {
-@@ -395,9 +926,14 @@ content::MediaResponseCallback RequestMediaAccessPermission(
+@@ -395,9 +966,14 @@ content::MediaResponseCallback RequestMediaAccessPermission(
        if (!frame) {
          frame = browser->GetMainFrame();
        }
@@ -632,7 +672,29 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
        if (!handled) {
          LOG_IF(ERROR, callbackImpl->IsDisconnected())
              << "Should return true from OnRequestMediaAccessPermission when "
-@@ -513,3 +1049,208 @@ dew_media_allowed_once_v1(int browser_id, const char* site_url) {
+@@ -412,6 +988,21 @@ content::MediaResponseCallback RequestMediaAccessPermission(
+       // Disallow access by default.
+       query.ExecuteCallback(CEF_MEDIA_PERMISSION_NONE);
+     } else {
++      // Dew (patch 0053): Chrome decides an extension's tab capture; the
++      // app hears of it. Any other request that lists no permission (every
++      // screen at once, DISPLAY_VIDEO_CAPTURE_SET) is refused: the app could
++      // neither show nor stop it.
++      if (DewDisplayEnabled()) {
++        if (DewIsTabCapture(request)) {
++          return base::BindOnce(&DewOnTabCaptureAnswered,
++                                browser->GetIdentifier(),
++                                query.DisconnectCallback());
++        }
++        if (query.requested_permissions() == CEF_MEDIA_PERMISSION_NONE) {
++          query.ExecuteCallback(CEF_MEDIA_PERMISSION_NONE);
++          return base::NullCallback();
++        }
++      }
+       // Proceed with default handling.
+       return query.DisconnectCallback();
+     }
+@@ -513,3 +1104,217 @@ dew_media_allowed_once_v1(int browser_id, const char* site_url) {
    }
    return once;
  }
@@ -659,6 +721,15 @@ diff --git a/cef/libcef/browser/media_access_query.cc b/cef/libcef/browser/media
 +  }
 +  media_access_query::g_dew_display_handler = handler;
 +  media_access_query::g_dew_display_context = context;
++  return 1;
++}
++
++// Extensions' captures of a page (chrome.tabCapture) report to the handler as
++// shares of that page: |capturer_browser_id| 0, |can_switch| 0, stopped with
++// dew_display_capture_stop_v1. Returns 1. An engine without this export says
++// nothing of such a capture, so the app refuses it there.
++extern "C" __attribute__((visibility("default"))) int
++dew_display_capture_reports_tabs_v1() {
 +  return 1;
 +}
 +
