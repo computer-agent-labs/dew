@@ -96,11 +96,8 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
-  /// Only workspaces the page can move to, the page's own first (`OpenInWorkspaceList.workspaces`).
-  private var all: [Workspace] {
-    let current = tab.workspace
-    return (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
-  }
+  /// Only workspaces the page can move to, the page's own first.
+  private var all: [Workspace] { OpenInWorkspaceList.workspaces(for: tab, app: app) }
 
   private var shown: [Workspace] {
     let trimmed = session.query.trimmingCharacters(in: .whitespaces)

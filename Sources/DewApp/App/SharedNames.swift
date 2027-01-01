@@ -61,12 +61,14 @@ enum CommandModalLayer {
     || CommandRegistry.fixedRowCacheOff
 }
 
-/// The mini-window's "Open in workspace" list (Window/MiniWindowWorkspaceList.swift): which workspaces it offers.
+/// The mini-window's "Open in workspace" list (Window/MiniWindowWorkspaceList.swift): which workspaces it offers. Not
+/// Dew's store of agents' chats (`Workspace.isMoveTarget`), which no window shows, as every other Move to list.
 @MainActor
 enum OpenInWorkspaceList {
   static func workspaces(for tab: BrowserTab, app: AppState) -> [Workspace] {
     let current = tab.workspace
-    return (current.map { [$0] } ?? []) + app.library.workspacesArray.filter { $0 !== current && app.actions.canMove(tab, to: $0) }
+    return (current.map { [$0] } ?? [])
+      + app.library.workspacesArray.filter { $0 !== current && $0.isMoveTarget && app.actions.canMove(tab, to: $0) }
   }
 }
 

@@ -289,6 +289,9 @@ extension UISuites {
       ctx.env.registerOwnWindow(list)
       let listed = OpenInWorkspaceList.workspaces(for: tab, app: app)
       ctx.expect(listed.first === tab.workspace && listed.contains { $0 === target }, "the page's workspace first, the target listed")
+      ctx.expect(!listed.contains { $0.isAgents }
+                   && E2EViewFrames.frame("miniWindow.openIn.workspace.\(Workspace.agentsWorkspaceId.uuidString)", in: list) == nil,
+                 "Dew's store of agents' chats isn't offered, in the list or drawn: no window shows it", "\(listed.map(\.displayTitle))")
       if listed.count > 1, let first = E2EViewFrames.frame("miniWindow.openIn.workspace.\(listed[0].id.uuidString)", in: list),
          let second = E2EViewFrames.frame("miniWindow.openIn.workspace.\(listed[1].id.uuidString)", in: list) {
         ctx.expect(first.minY > second.minY, "the page's workspace is the top row", "\(Int(first.minY)) vs \(Int(second.minY))")
