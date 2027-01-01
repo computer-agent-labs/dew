@@ -192,10 +192,10 @@ extension UISuites {
 
       try await ctx.waitUntil("the column's last tile shows", timeout: 3) { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) != nil }
       let tile = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "the All workspaces tile")
-      // Agent hub comes last: the tile is under it.
-      ctx.expect(app.library.visibleWorkspaces.last?.isSpecial == true, "Agent hub is the last workspace")
-      let special = app.library.visibleWorkspaces.last(where: \.isSpecial).flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }
-      if let special { ctx.expect(tile.maxY <= special.minY + 0.5, "it is under the special workspaces' tiles", "tile \(tile) last special \(special)") }
+      // The tile comes last: under the column's last workspace.
+      let last = try ctx.unwrap(app.drawnWorkspaces.last, "the column's last workspace")
+      let lastTile = try ctx.unwrap(d.e2eWorkspaceTileFrame(workspaceID: last.id.uuidString), "the last workspace's tile")
+      ctx.expect(tile.maxY <= lastTile.minY + 0.5, "it is under the column's last workspace tile", "tile \(tile) last \(lastTile)")
       // Its box at rest, then hovered: the lid up and the clutter hopped (`ClutterBoxGlyph`).
       ctx.log("All workspaces tile \(tile)")
       _ = ctx.capture(w, "all-workspaces-tile-rest")
