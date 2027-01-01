@@ -518,11 +518,11 @@ extension UISuites {
       rig.extensions.closePopup()
     }
 
-    try await ctx.step("asked with no page to show it on: nothing is picked, and Dew says to open one") {
+    try await ctx.step("asked with no page to show it on: nothing is picked, and Dew says so") {
       let pick = PagelessPick()
       rig.app.effects.present(mediaCapture: pick, for: nil)
       ctx.expectEqual(pick.allowed, [], "answered at once, nothing picked")
-      let said = rig.app.toasts.toasts.filter { $0.title == "Open a page first" }
+      let said = rig.app.toasts.toasts.filter { $0.title == "Nothing to record here" }
       ctx.expect(!said.isEmpty, "said")
       for toast in said { rig.app.toasts.dismiss(id: toast.id) }
     }

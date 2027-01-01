@@ -1331,7 +1331,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // empty picker.
     if let pick = watched.desktopPick, watched.picker?.choices.isEmpty == true {
       pick.respond(allowed: [], remember: false)
-      app.showToast(ToastRequest(title: "Open a page first", subtitle: "\(pick.extensionName) needs one to record.",
+      app.showToast(ToastRequest(title: "Nothing to record here", subtitle: "\(pick.extensionName) found no page it can record.",
                                  icon: "puzzlepiece.extension.fill"))
       return
     }
