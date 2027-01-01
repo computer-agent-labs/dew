@@ -158,7 +158,8 @@ extension UISuites {
         // has windows elsewhere: made active, macOS may go to them).
         var cover: CoverWindow?
         if coverInFront {
-          let area = try ctx.unwrap(NSScreen.screens.first, "primary display").visibleFrame
+          // On the main window's display: on a Mac with several, the primary one may show another desktop.
+          let area = try ctx.unwrap(w.screen, "\(label): the main window's display").visibleFrame
           let window = try await CoverWindow(ctx, NSRect(x: area.minX + 80, y: area.minY + 80, width: 700, height: 500))
           cover = window
           ctx.onCleanup { window.close() }
@@ -166,6 +167,7 @@ extension UISuites {
           try await ctx.waitUntil("\(label): the other app in front", timeout: 8) {
             !NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
           }
+          try await DesktopSpaces.requireInFront(window, near: w, label, ctx)
         } else {
           otherPID = finder.processIdentifier
           try UISuites.launchServicesOpen(["-a", "Finder", folder.path])
@@ -208,7 +210,7 @@ extension UISuites {
           let onScreen = try ctx.unwrap(button.window, "\(label): the button's window").convertPoint(toScreen: inWindow)
           let primary = try ctx.unwrap(NSScreen.screens.first, "primary display")
           let point = CGPoint(x: onScreen.x, y: primary.frame.maxY - onScreen.y)
-          if let shots, let screen = NSScreen.screens.first { ctx.captureScreen(screen, "\(shots)-asked") }
+          if let shots, let screen = mini.screen ?? NSScreen.screens.first { ctx.captureScreen(screen, "\(shots)-asked") }
           let source = CGEventSource(stateID: .hidSystemState)
           E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
           await ctx.sleep(0.2)
@@ -225,7 +227,7 @@ extension UISuites {
           NSApp.isActive && window.isKeyWindow && !window.isMiniaturized && window.isOnActiveSpace && target.mainPaneTab?.id.uuidString == child
         }
         await ctx.sleep(0.3)
-        if let shots, let screen = NSScreen.screens.first { ctx.captureScreen(screen, "\(shots)-after") }
+        if let shots, let screen = window.screen ?? NSScreen.screens.first { ctx.captureScreen(screen, "\(shots)-after") }
         let names = order([(window, "target")] + (w === window ? [] : [(w, "main")]))
         let targetAt = names.firstIndex(of: "target"), finderAt = names.firstIndex(of: "Finder")
         ctx.expect(forward, "\(label): the window showing the subpage comes forward with the keyboard, Dew active",
@@ -388,14 +390,14 @@ extension UISuites {
           ctx.onCleanup {
             if !restored { await dockSwitches(true) }
             if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
-            if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+            if DesktopSpaces.shown(with: home) != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.shown(with: home), ctx) }
           }
           try await confirm(label, expected: { _ in app }, prepare: {
             DesktopSpaces.move(w, to: space)
             let moved = await ctx.poll(timeout: 5) { DesktopSpaces.desktops(of: w) == [space] }
             try ctx.require(moved && !w.isOnActiveSpace, "\(label): the main window on the other desktop")
           })
-          let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: w)
+          let now = DesktopSpaces.shown(with: home), on = DesktopSpaces.desktops(of: w)
           ctx.expect(now == home && on == [home], "\(label): the window comes to the person's desktop",
                      "desktop \(now), was \(home); the main window on \(on)")
           await enginesWithWindow(label)
@@ -423,14 +425,14 @@ extension UISuites {
           let away = try ctx.unwrap(DesktopSpaces.other(than: home), "\(label): a second desktop (added in Mission Control)")
           ctx.onCleanup {
             if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
-            if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+            if DesktopSpaces.shown(with: home) != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.shown(with: home), ctx) }
           }
           try await confirm(label, expected: { _ in app }, byClick: true, coverInFront: true, prepare: {
             await MissionControlDesktops.step(toward: away, from: home, ctx)
-            try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away }
+            try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.shown(with: home) == away }
             try ctx.require(!w.isOnActiveSpace, "\(label): the main window off the desktop showing")
           }, shots: "subpage-other-desktop")
-          let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: w)
+          let now = DesktopSpaces.shown(with: home), on = DesktopSpaces.desktops(of: w)
           ctx.expect(now == home && on == [home], "\(label): the person is taken back to the main window's desktop",
                      "desktop \(now), the window's \(home), the other \(away); the main window on \(on)")
           let kids = w.childWindows ?? []
@@ -464,15 +466,15 @@ extension UISuites {
             DesktopFollow.switchesOnForTests = false
             if !restored { await dockSwitches(true) }
             if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
-            if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+            if DesktopSpaces.shown(with: home) != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.shown(with: home), ctx) }
           }
           try await confirm(label, expected: { _ in app }, byClick: true, coverInFront: true, prepare: {
             await MissionControlDesktops.step(toward: away, from: home, ctx)
-            try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away }
+            try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.shown(with: home) == away }
             try ctx.require(!w.isOnActiveSpace, "\(label): the main window off the desktop showing")
           })
           DesktopFollow.switchesOnForTests = false
-          let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: w)
+          let now = DesktopSpaces.shown(with: home), on = DesktopSpaces.desktops(of: w)
           ctx.expect(now == away && on == [away], "\(label): the window comes to the person's desktop",
                      "desktop \(now), the person's \(away), the window's first \(home); the main window on \(on)")
           _ = await ctx.poll(timeout: 3) { !(w.childWindows ?? []).isEmpty }
@@ -511,7 +513,21 @@ extension UISuites {
   private static func symbol<T>(_ name: String, _: T.Type) -> T? { sky.flatMap { dlsym($0, name) }.map { unsafeBitCast($0, to: T.self) } }
   private static var connection: Int32 { symbol("SLSMainConnectionID", Connection.self)?() ?? 0 }
 
+  /// The desktop showing on the display that has the keyboard: another display's once another app's window there is in
+  /// front (a test Mac's other displays). For where the person is on a window's display, `shown(with:)`.
   static func active() -> UInt64 { symbol("SLSGetActiveSpace", Active.self)?(connection) ?? 0 }
+
+  /// The desktop showing on the display whose desktop `space` is (`active()` where SkyLight doesn't say).
+  static func shown(with space: UInt64) -> UInt64 {
+    guard let copy = symbol("SLSCopyManagedDisplaySpaces", DisplaySpaces.self),
+          let displays = copy(connection)?.takeRetainedValue() as? [[String: Any]] else { return active() }
+    for display in displays {
+      let spaces = (display["Spaces"] as? [[String: Any]]) ?? []
+      guard spaces.contains(where: { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value == space }) else { continue }
+      return ((display["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? NSNumber)?.uint64Value ?? active()
+    }
+    return active()
+  }
 
   /// The ordinary desktops of the display whose desktop `current` is, in their order.
   static func ordered(containing current: UInt64) -> [UInt64] {
@@ -548,9 +564,28 @@ extension UISuites {
     }.joined(separator: " ")
   }
 
-  static func desktops(of window: NSWindow) -> [UInt64] {
-    guard let copy = symbol("SLSCopySpacesForWindows", SpacesForWindows.self) else { return [] }
-    return ((copy(connection, 0x7, [NSNumber(value: window.windowNumber)] as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
+  static func desktops(of window: NSWindow) -> [UInt64] { desktops(ofWindows: [window.windowNumber]) }
+
+  /// The desktops another process's ordinary windows are on (a `CoverWindow`'s).
+  static func desktops(ofProcess pid: Int32) -> [UInt64] {
+    let all = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
+    let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+    return desktops(ofWindows: mine.compactMap { $0[kCGWindowNumber as String] as? Int })
+  }
+
+  /// Another app's window (`cover`) in front on the desktop showing on `window`'s display, where the person is.
+  static func requireInFront(_ cover: CoverWindow, near window: NSWindow, _ label: String, _ ctx: E2EContext) async throws {
+    let showing = shown(with: desktops(of: window).first ?? active())
+    let there = await ctx.poll(timeout: 3) {
+      desktops(ofProcess: cover.pid) == [showing] && NSWorkspace.shared.frontmostApplication?.processIdentifier == cover.pid
+    }
+    try ctx.require(there, "\(label): the other app's window in front on the person's desktop",
+                    "on \(desktops(ofProcess: cover.pid)), the person's \(showing), front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+  }
+
+  private static func desktops(ofWindows numbers: [Int]) -> [UInt64] {
+    guard !numbers.isEmpty, let copy = symbol("SLSCopySpacesForWindows", SpacesForWindows.self) else { return [] }
+    return ((copy(connection, 0x7, numbers.map { NSNumber(value: $0) } as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
   }
 
   static func move(_ window: NSWindow, to space: UInt64) {
@@ -731,7 +766,7 @@ extension OrderCase {
     let release = CGEvent(keyboardEventSource: source, virtualKey: 0x3B, keyDown: false)
     release?.flags = []
     E2ERealInput.post(release)
-    _ = await ctx.poll(timeout: 3) { DesktopSpaces.active() == to }
+    _ = await ctx.poll(timeout: 3) { DesktopSpaces.shown(with: to) == to }
     await ctx.sleep(0.5)
   }
 }

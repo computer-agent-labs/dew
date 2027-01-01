@@ -68,6 +68,9 @@ extension UISuites {
       let home = try ctx.unwrap(DesktopSpaces.desktops(of: w).first, "the main window's desktop")
       if DesktopSpaces.other(than: home) == nil { MissionControlDesktops.addDesktop() }
       let away = try ctx.unwrap(DesktopSpaces.other(than: home), "a second desktop (added in Mission Control)")
+      // The main window's display, taken while its desktop shows: the person's desktop is on it (the primary display, on a
+      // Mac with several, may show another desktop).
+      let display = try ctx.unwrap(w.screen, "the main window's display")
       ctx.log("DESKTOP setup: home \(home), away \(away), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
 
       let only = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--e2e-desktop-cases=") }
@@ -104,7 +107,7 @@ extension UISuites {
       @MainActor func backHome() async {
         if w.isMiniaturized { w.deminiaturize(nil) }
         if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
-        if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+        if DesktopSpaces.shown(with: home) != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.shown(with: home), ctx) }
         windows.activate(app)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
@@ -118,19 +121,20 @@ extension UISuites {
       @MainActor func goAway(_ label: String) async throws -> Bool {
         await backHome()
         await MissionControlDesktops.step(toward: away, from: home, ctx)
-        try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away }
+        try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.shown(with: home) == away }
         try ctx.require(!w.isOnActiveSpace, "\(label): the main window off the desktop showing")
         return modsClear(label, "⌃→")
       }
 
       /// Another app's window in front on the desktop showing.
       @MainActor func cover(_ label: String) async throws -> CoverWindow {
-        let area = try ctx.unwrap(NSScreen.screens.first, "primary display").visibleFrame
+        let area = display.visibleFrame
         let window = try await CoverWindow(ctx, NSRect(x: area.minX + 80, y: area.minY + 80, width: 700, height: 500))
         ctx.onCleanup { window.close() }
         try await ctx.waitUntil("\(label): the other app in front", timeout: 8) {
           !NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
         }
+        try await DesktopSpaces.requireInFront(window, near: w, label, ctx)
         return window
       }
 
@@ -157,11 +161,11 @@ extension UISuites {
       /// Where the person is after the path ran: the window's desktop (switched), still theirs with the window there
       /// (didn't switch), or the window brought to theirs.
       @MainActor func outcome(_ label: String, _ target: NSWindow, wait: TimeInterval = 3) async -> String {
-        _ = await ctx.poll(timeout: wait, interval: 0.05) { DesktopSpaces.active() == home && target.isOnActiveSpace }
+        _ = await ctx.poll(timeout: wait, interval: 0.05) { DesktopSpaces.shown(with: home) == home && target.isOnActiveSpace }
         await ctx.sleep(0.4)
-        let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: target)
+        let now = DesktopSpaces.shown(with: home), on = DesktopSpaces.desktops(of: target)
         let verdict = now == home ? "switched" : on.contains(now) ? "window came to the person's desktop" : "didn't switch"
-        if let screen = NSScreen.screens.first { ctx.captureScreen(screen, "desktop-\(label)") }
+        ctx.captureScreen(display, "desktop-\(label)")
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
         ctx.log("DESKTOP \(label): \(verdict) | showing \(now == home ? "home" : now == away ? "away" : "\(now)"), window on \(on), "
                   + "Dew active \(NSApp.isActive), window key \(target.isKeyWindow), front app \(front), "
@@ -190,7 +194,7 @@ extension UISuites {
       @MainActor func secondWindow(_ label: String) async throws -> (AppState, NSWindow) {
         let elsewhere = app.actions.createWorkspace(title: "Elsewhere \(Int.random(in: 100...999))", icon: "🗂️", goTo: false)
         ctx.onCleanup { await d.e2eDeleteWorkspace(id: elsewhere.id.uuidString) }
-        let area = try ctx.unwrap(NSScreen.screens.first, "primary display").visibleFrame
+        let area = display.visibleFrame
         let other = windows.openWindow(showing: elsewhere, frame: NSRect(x: area.minX + 60, y: area.minY + 40, width: 900, height: 640))
         let w2 = try ctx.unwrap(other.window, "\(label): the second window")
         ctx.env.registerOwnWindow(w2)
@@ -213,7 +217,7 @@ extension UISuites {
       @MainActor func enginesWithWindow(_ label: String) {
         let engines = NSApp.windows.filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible && $0.parent === w }
         let on = DesktopSpaces.desktops(of: w), at = engines.map { DesktopSpaces.desktops(of: $0) }
-        ctx.log("DESKTOP \(label): main window on \(on), its engine windows on \(at), showing \(DesktopSpaces.active())")
+        ctx.log("DESKTOP \(label): main window on \(on), its engine windows on \(at), showing \(DesktopSpaces.shown(with: home))")
         ctx.expect(!engines.isEmpty && at.allSatisfy { $0 == on } && engines.allSatisfy { !$0.isOnActiveSpace || w.isOnActiveSpace },
                    "\(label): the page's engine window is on the main window's desktop", "window on \(on), engine windows on \(at)")
       }
@@ -490,6 +494,9 @@ extension UISuites {
         _ = await ctx.poll(timeout: 3) { DesktopSpaces.desktops(of: w) == [shown] }
       }
       let home = try ctx.unwrap(DesktopSpaces.desktops(of: w).first, "the main window's desktop")
+      // Taken while its desktop shows: the person's desktop is on it (the primary display, on a Mac with several, may show
+      // another desktop).
+      let display = try ctx.unwrap(w.screen, "the main window's display")
       if DesktopSpaces.other(than: home) == nil, AXIsProcessTrusted() { MissionControlDesktops.addDesktop() }
       guard let away = DesktopSpaces.other(than: home) else {
         try ctx.envBlocked("no other desktop on the main window's display (\(w.screen?.localizedName ?? "none"), "
@@ -505,7 +512,7 @@ extension UISuites {
       @MainActor func backHome() async {
         if w.isMiniaturized { w.deminiaturize(nil) }
         if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
-        if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+        if DesktopSpaces.shown(with: home) != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.shown(with: home), ctx) }
         windows.activate(app)
         NSApp.activate(ignoringOtherApps: true)
         DesktopFollow.leavingAlone { w.makeKeyAndOrderFront(nil) }
@@ -517,17 +524,18 @@ extension UISuites {
       @MainActor func goAway(_ label: String) async throws {
         await backHome()
         await MissionControlDesktops.step(toward: away, from: home, ctx)
-        try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away }
+        try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.shown(with: home) == away }
         try ctx.require(!w.isOnActiveSpace, "\(label): the main window off the desktop showing")
       }
       /// Another app's window in front on the desktop showing.
       @MainActor func cover(_ label: String) async throws -> CoverWindow {
-        let area = try ctx.unwrap(NSScreen.screens.first, "primary display").visibleFrame
+        let area = display.visibleFrame
         let window = try await CoverWindow(ctx, NSRect(x: area.minX + 80, y: area.minY + 80, width: 700, height: 500))
         ctx.onCleanup { window.close() }
         try await ctx.waitUntil("\(label): the other app in front", timeout: 8) {
           !NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
         }
+        try await DesktopSpaces.requireInFront(window, near: w, label, ctx)
         return window
       }
       /// A link from the other app: its mini-window on the desktop showing, key, Dew active.
@@ -556,11 +564,13 @@ extension UISuites {
         try await act()
         // Past `DesktopFollow.switchWait` and a move's half second.
         await ctx.sleep(2.5)
-        let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: target)
-        if let screen = NSScreen.screens.first { ctx.captureScreen(screen, "desktop-off-\(label)") }
+        let now = DesktopSpaces.shown(with: home), on = DesktopSpaces.desktops(of: target)
+        ctx.captureScreen(display, "desktop-off-\(label)")
         ctx.log("DESKTOP OFF \(label): showing \(now == away ? "the person's" : now == home ? "the window's" : "\(now)") desktop, window on "
                   + "\(on == [home] ? "its own" : on == [away] ? "the person's" : "\(on)"), Space changes \(changes), Dew active \(NSApp.isActive), "
-                  + "window key \(target.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+                  + "window key \(target.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"), "
+                  + "the keyboard's display showing \(DesktopSpaces.active()), displays \(DesktopSpaces.layout()), "
+                  + "the main window's display \(target.screen == display ? "unchanged" : target.screen?.localizedName ?? "none")")
         return (now == away, on == [home])
       }
       /// A path that takes the person to `window`: to its desktop, or, where macOS doesn't switch as Dew orders it front,
