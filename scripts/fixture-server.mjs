@@ -611,6 +611,11 @@ async function route(req, res, url, isAlt) {
     await sleep(ms);
     return sendHTML(res, 200, page(q.get('title') || `Slow ${ms}ms`, `<h1>Slow page</h1><p>Delivered after ${ms} ms.</p><script>F.report('delivered', ${ms}); F.ready();</script>`));
   }
+  // A page that moves on by itself once loaded (a script, no click), to `to`.
+  if (p === '/back/moves') {
+    const js = JSON.stringify(q.get('to') || '/nav/b.html');
+    return sendHTML(res, 200, page('Welcome', `<h1>Welcome</h1><p>Taking you to the article.</p><script>F.ready();setTimeout(() => { location.href = ${js}; }, 300);</script>`));
+  }
   if (p === '/slow-body') {
     const ms = clampInt(q.get('ms'), 3000, 0, 300000);
     const chunks = clampInt(q.get('chunks'), 10, 1, 1000);

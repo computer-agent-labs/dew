@@ -80,6 +80,55 @@ extension UISuites {
       }
     }
 
+    s.test("leave page: Back on a page opened from another, whose first page moved on by itself, asks before it closes the page for its opener; Stay keeps it, Close goes back to the opener, and Undo brings the page back",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Leave page back", tree: [("links", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let opener = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["links"]), "its id")), "the page")
+      _ = try await Self.shown(ctx, app, d, w, t["links"], webKit: false)
+      ctx.onCleanup { app.cards.dismissAllInWindow() }
+      // Its first page moves on by a script, with no click: Chromium skips that entry on Back, so the page has nothing of
+      // its own to go back to, and Back closes it for its opener, as for a page with no history.
+      let moves = try ctx.fixture("/back/moves", ["to": "/dialogs/index.html"])
+      let tab = try ctx.unwrap(app.actions.createTab(in: opener.workspace, url: moves, switchToTab: true, parent: opener), "a page opened from it")
+      tab.liveState.opener = opener  // as a link opened in a new page sets it (`TabRuntime`)
+      try await ctx.waitUntil("it moved on by itself", timeout: 15) {
+        app.runtime.browser(for: tab)?.state.url?.path == "/dialogs/index.html" && app.runtime.browser(for: tab)?.state.isLoading == false
+      }
+      let page = try ctx.unwrap(app.runtime.browser(for: tab), "its page")
+      try await ctx.waitForJS(page, "window.__ready === true", timeout: 10)
+      try await Self.arm(ctx, page, in: w)
+      let questions = PageCards.presenter(for: tab.id)
+      @MainActor func asked() -> Bool {
+        if case .confirmation(let request)? = questions.current, request.title == "Close this page?" { return true }
+        return false
+      }
+
+      try await ctx.step("asked over the page; Stay keeps it") {
+        app.runtime.goBack(tab)
+        try await ctx.waitUntil("its question shows over the page", timeout: 8) { asked() }
+        try await Self.press("Stay", in: w, ctx)
+        try await ctx.waitUntil("answered", timeout: 3) { !asked() }
+        await ctx.sleep(0.5)
+        ctx.expect(!tab.liveState.pendingDeletion && tab.workspace != nil, "it stays")
+        ctx.expectEqual(app.mainPaneTab?.id, tab.id, "it's still the page in front")
+        try await ctx.waitForJS(page, "window.__result.beforeunloadArmed === true", timeout: 3)
+      }
+
+      try await ctx.step("Close goes back to the opener; Undo brings the page back") {
+        app.runtime.goBack(tab)
+        try await ctx.waitUntil("asked again", timeout: 8) { asked() }
+        try await Self.press("Close", in: w, ctx)
+        try await ctx.waitUntil("it closed for its opener", timeout: 5) { tab.workspace == nil || tab.liveState.pendingDeletion }
+        ctx.expectEqual(app.mainPaneTab?.id, opener.id, "its opener is the page in front")
+        app.undo()
+        try await ctx.waitUntil("Undo brought it back", timeout: 5) {
+          opener.workspace?.tabs.contains { $0.url?.path == "/dialogs/index.html" && !$0.liveState.pendingDeletion } == true
+        }
+      }
+    }
+
     s.test("leave page: on a WebKit page, another address asks Leave this page? over it; Stay keeps it, Leave goes; untouched, nothing asks",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)

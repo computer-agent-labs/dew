@@ -953,6 +953,22 @@ extension UISuites {
           && !tab.liveState.canGoForward && buttons().backEnabled && !buttons().forwardEnabled
       }
       ctx.log("new page from the middle, still loading: \(describe(buttons()))")
+
+      // A page opened from this one (as a link's new page) whose first page moves on by itself (a script, no click):
+      // Chromium skips that entry, so with nothing else behind it there, Back closes the page for its opener, as for a
+      // page with no history.
+      let child = try ctx.unwrap(app.actions.createTab(in: tab.workspace, url: try ctx.fixture("/back/moves", ["to": "/theme/blue.html"]),
+                                                       switchToTab: true, parent: tab), "a page opened from it")
+      child.liveState.opener = tab  // as a link opened in a new page sets it (`TabRuntime`)
+      try await ctx.waitUntil("it moved on by itself", timeout: 15) {
+        app.runtime.browser(for: child)?.state.url?.path == "/theme/blue.html" && app.runtime.browser(for: child)?.state.isLoading == false
+      }
+      try await ctx.waitUntil("its back shows", timeout: 5) { app.mainPaneTab?.id == child.id && enabled("topbar.back") }
+      app.runtime.goBack(child)  // what the button runs (it takes no first click, so none in a background run)
+      try await ctx.waitUntil("Back closed it for its opener", timeout: 5) {
+        app.library.tab(withID: child.id) == nil || child.liveState.pendingDeletion
+      }
+      ctx.expectEqual(app.mainPaneTab?.id, tab.id, "its opener is the page in front again")
     }
 
     // In split screen the side page gets its own row — back / forward and its title pill — and the

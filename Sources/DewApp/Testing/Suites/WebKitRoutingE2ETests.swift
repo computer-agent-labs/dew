@@ -1724,7 +1724,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       // The page an engine switch left, frozen, comes back by Back or Forward and loads its entry again: what the other
       // engine's page changed of the site's cookies meanwhile comes with that load's request (`/cookie/get`, never
       // cached, answers with what it carried).
-      s.test("a site's cookies follow a frozen page back: Back to a WebKit page brings the Chromium page's sign-in, Forward to the Chromium page the WebKit page's",
+      s.test("a site's cookies follow a frozen page back: Back to a WebKit page brings the Chromium page's sign-in, Forward to the Chromium page the WebKit page's; Back on a page opened from another, to a page whose site now goes to WebKit, loads it there",
              timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         guard app.runtime.engine.canDiscardPages else { try ctx.skip("this engine can't free a page in place") }
@@ -1780,6 +1780,41 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let atForward = try await carried("frozen-b", in: .chromium)
         ctx.expect(app.runtime.browser(for: tab) === c, "Forward: the Chromium page Back left")
         ctx.expectEqual(atForward["dewfrozen"], "w-\(value)", "the WebKit page's change came with the Chromium page's request")
+        // The Chromium page moves on by itself (a script, no click), and the next page too: Chromium skips both entries, so
+        // with nothing else behind it in Chromium, Back goes to the WebKit page.
+        let moves = try ctx.fixture("/back/moves", ["to": "/cookie/get?n=frozen-c"])
+        _ = try await Self.js(c, "(setTimeout(() => { location.href = \(Self.quoted(moves.absoluteString)) }, 0), 1)")
+        _ = try await carried("frozen-c", in: .chromium)
+        ctx.expect(app.runtime.browser(for: tab) === c, "the same Chromium page")
+        try await ctx.waitUntil("Back is there", timeout: 10) { app.runtime.canGoBack(tab) }
+        row.engine = .webkit
+        app.runtime.goBack(tab)
+        _ = try await carried("frozen-a", in: .webkit)
+        ctx.expect(app.runtime.browser(for: tab) === k, "Back past pages that moved on by themselves: the WebKit page the switch left")
+
+        // A page opened from this one, with a Chromium history of its own: A (a listed page, held in Chromium by the
+        // site's Engine), then B (unlisted), Dew's own load, so Chromium keeps A. The site's Engine let go of (WebKit, which here leaves it
+        // to the list), Back to A is Dew's switch to WebKit, in the same page: Chromium's position doesn't move (Dew took the
+        // navigation), and that's no reason to close the page for its opener.
+        row.engine = .chromium
+        let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let a = fixtures.url("/cookie/get", ["n": "child-a"], alt: true)
+        let child = try ctx.unwrap(app.actions.createTab(in: tab.workspace, url: a, switchToTab: true, parent: tab), "a page opened from it")
+        child.liveState.opener = tab  // as a link opened in a new page sets it (`TabRuntime`)
+        let childA = try await Self.navigate(ctx, app, child, to: a, in: .chromium, alreadyGoing: true)
+        childA.load(fixtures.url("/nav/b.html"))
+        _ = try await Self.navigate(ctx, app, child, to: fixtures.url("/nav/b.html"), in: .chromium, alreadyGoing: true)
+        try await ctx.waitUntil("Back is there", timeout: 10) { app.runtime.canGoBack(child) }
+        row.engine = .webkit
+        app.runtime.goBack(child)
+        defer {
+          let now = app.runtime.browser(for: child)
+          ctx.log("after Back: page \(app.library.tab(withID: child.id) == nil ? "closed" : child.liveState.pendingDeletion ? "closing" : "open"), "
+                  + "\(now.map { "\($0.pageEngine) \($0.state.url?.path ?? "-")" } ?? "no browser"), in front \(app.mainPaneTab?.id == child.id ? "it" : "another")")
+        }
+        _ = try await Self.navigate(ctx, app, child, to: a, in: .webkit, alreadyGoing: true)
+        ctx.expect(app.library.tab(withID: child.id) != nil && !child.liveState.pendingDeletion,
+                   "Back to a page whose site goes to WebKit: A in WebKit, in the same page, not closed for its opener")
       }
 
       s.test("a private page's WebKit store is its own and non-persistent; a shared page's is the fixed persistent one", timeout: 90, requires: web) { ctx in
