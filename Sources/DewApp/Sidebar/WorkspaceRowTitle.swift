@@ -772,7 +772,9 @@ final class WorkspaceRowTitle: NSView {
   /// glass on a glass frame) with the sidebar's emboss; its opacity (0.09 s) and its scale (0.85 → 1, ease out, 0.09 s;
   /// none with Reduce Motion) on Core Animation. Its native bounds are the drip's live anchor. Never takes the pointer.
   final class Bubble: NSView {
-    private let motion = NSView()
+    /// What scales and fades. Flipped, as the emboss lays its parts top-down (`Emboss.update`): in a plain view the light
+    /// falls to the circle's lower half.
+    private let motion = FlippedView()
     private let circle = StillShapeLayer()
     private let emboss = Emboss()
     private var glass: GlassView?
@@ -800,6 +802,12 @@ final class WorkspaceRowTitle: NSView {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// E2E: how far under the circle's top its light starts, once raised (0: along it).
+    var lightDropForTesting: CGFloat {
+      guard let layer else { return .infinity }
+      return emboss.light.convert(emboss.light.bounds, to: layer).minY
+    }
 
     override func layout() {
       super.layout()

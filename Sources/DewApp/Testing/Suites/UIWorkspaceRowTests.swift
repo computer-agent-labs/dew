@@ -121,6 +121,8 @@ extension UISuites {
         E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
       }
       _ = ctx.capture(w, "workspace-row-open")
+      ctx.expectEqual((row.glyphAnchor as? WorkspaceRowTitle.Bubble)?.lightDropForTesting, 0,
+                      "the circle raised behind the icon has its light along its top (design rule G2)")
       let target: Workspace = try ctx.unwrap(app.library.visibleWorkspaces.first { (ws: Workspace) in
         ws.id.uuidString != home.ws && rowTile(d, ws.id.uuidString) != nil
       }, "another workspace's tile in view")
