@@ -18,7 +18,7 @@ extension UISuites {
            timeout: 180, requires: needs) { ctx in try await OrderCase.make(ctx).modalPanel() }
     s.test("\(name): keys typed as it opens reach its page once it can take them (each once and in order; posted and real keys; a page that never loads gets them after the wait; Escape typed then doesn't wait; an agent's keys to the main window reach that window's page)",
            timeout: 240, requires: needs) { ctx in try await OrderCase.make(ctx).keysReachPage() }
-    s.test("\(name): closing it gives the keyboard back to the app the link came from (the close light, ⌘W and its ✓, a page already open kept where it was), and for an open page picked in ⌥⌘N's bar; not a command closing it (a pinned one freed) or a pop-out from a Dew window",
+    s.test("\(name): closing it gives the keyboard back to the app the link came from (the close light, ⌘W and its ✓, a page already open kept where it was), and for an open page picked in ⌥⌘N's bar; not a command closing it (a pinned one freed), a pop-out from a Dew window or Open in on a page already open",
            timeout: 180, requires: needs) { ctx in try await OrderCase.make(ctx).closeGoesBack() }
     s.test("\(name): a click on Dew's notification about its page's question brings that mini-window forward alone with the question's banner",
            timeout: 120, requires: needs) { ctx in try await OrderCase.make(ctx).notificationPage() }
@@ -593,13 +593,15 @@ extension UISuites {
   /// and on a pinned page it frees the page (its window closes, the page stays pinned and unloaded); a pop-out from a
   /// Dew window, brought in front of Finder's,
   /// closing leaves the keyboard to Dew's window behind it. An open page picked in ⌥⌘N's bar, though, goes back to Finder,
-  /// as a link does.
+  /// as a link does. "Open in" › another workspace (its ⌄ list) on a link's page already open: the page stays where it
+  /// was and a copy shows in the main window, key, with Finder never in front on the way, and keys typed then reach Dew.
   func closeStaysInDew() async throws {
     let popOut = "a pop-out from a Dew window", barPick = "an open page picked in ⌥⌘N's bar"
-    let pinnedFreed = "a command closing a pinned page"
-    for label in [pinnedFreed, "a command closing it", popOut, barPick] {
-      // The first after `closeGoesBack`: Finder is in front already, and macOS doesn't let Dew make itself active then.
-      try await finderInFront(label, activate: label != pinnedFreed)
+    let pinnedFreed = "a command closing a pinned page", openInKept = "Open in another workspace on a page already open"
+    for label in [pinnedFreed, "a command closing it", popOut, barPick, openInKept] {
+      // The first after `closeGoesBack`, and Open in after the bar's pick: Finder is in front already, and macOS doesn't let Dew
+      // make itself active then.
+      try await finderInFront(label, activate: label != pinnedFreed && label != openInKept)
       let opened: (NSWindow, BrowserTab)
       if label == popOut || label == barPick {
         let previewMode = app.library.linkPreviewMode
@@ -619,6 +621,13 @@ extension UISuites {
             self.app.effects.miniWindows.bringForward(tabID: page.id)
           }
         }
+      } else if label == openInKept {
+        let url = try link("open-in")
+        let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
+        let home = plan.targetWorkspace ?? app.actions.workspaceForLoosePages()
+        let kept = try ctx.unwrap(app.actions.createTab(in: home, url: url, switchToTab: false), "\(label): the page already open")
+        opened = try await openMini(label, url) { try UISuites.launchServicesOpen(["-a", dew, url.absoluteString]) }
+        try ctx.require(opened.1 === kept && app.effects.miniWindows.showsAlreadyOpenPage(kept), "\(label): it previews the page already open")
       } else {
         let url = try link("stays")
         opened = try await openMini(label, url) { try UISuites.launchServicesOpen(["-a", dew, url.absoluteString]) }
@@ -636,6 +645,8 @@ extension UISuites {
         app.closeTab(tab.id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
       case "a command closing it":
         app.closeTab(tab.id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: true)
+      case openInKept:
+        try await openIn(label, mini, tab)
       default:
         app.effects.closeMiniWindow(tab)
       }
@@ -659,9 +670,54 @@ extension UISuites {
       } else {
         ctx.expect(!open, "\(label): the mini-window closes")
       }
+      if label == openInKept {
+        let copy = app.focusedTab
+        ctx.expect(copy !== tab && copy?.url == tab.url && copy?.workspace === openInTarget && w.isKeyWindow,
+                   "\(label): the copy shows in the main window, key", "\(copy?.workspace?.title ?? "none"), main window key \(w.isKeyWindow)")
+        ctx.expect(tab.workspace !== openInTarget && !tab.liveState.pendingDeletion, "\(label): the page stays where it was")
+        // A real key (F13, which nothing in Dew or the page acts on): it comes to the main window.
+        var keys = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [w] e in
+          MainActor.assumeIsolated { if e.window === w { keys += 1 } }
+          return e
+        }
+        hid(105)
+        let typed = await ctx.poll(timeout: 1.5) { keys > 0 }
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        ctx.expect(typed, "\(label): keys typed then reach Dew's main window",
+                   "front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"), key \(NSApp.keyWindow.map { name($0.windowNumber) } ?? "none")")
+        if let copy, copy !== tab { app.actions.removeTab(copy, canUndo: false) }
+      }
       minis = []
       if app.library.allTabs.contains(where: { $0 === tab }) { app.actions.removeTab(tab, canUndo: false) }
     }
+  }
+
+  /// The workspace "Open in" picks (`openIn`), made once.
+  private var openInTarget: Workspace? { app.library.workspaces.first { $0.title == Self.openInTitle } }
+  private static let openInTitle = "E2E Open in target"
+
+  /// "Open in" › `openInTarget` on `mini`, as the person does it: ⌄, then its row, clicked.
+  func openIn(_ label: String, _ mini: NSWindow, _ tab: BrowserTab) async throws {
+    if openInTarget == nil {
+      let made = app.actions.createWorkspace(title: Self.openInTitle, icon: "", goTo: false)
+      let app = self.app
+      ctx.onLateCleanup { app.actions.deleteWorkspace(made, undoable: false, userInitiated: false) }
+    }
+    let target = try ctx.unwrap(openInTarget, "\(label): the workspace to open it in")
+    let list = try ctx.unwrap((mini.windowController as? MiniWindowController)?.workspaceList, "\(label): its ⌄ list")
+    try await ctx.waitUntil("\(label): the list is built", timeout: 5) { list.isPrepared }
+    try await E2EWindowHelpers.click(ctx, "miniWindow.openIn.list.\(tab.id.uuidString)", in: mini)
+    try await ctx.waitUntil("\(label): the list shows", timeout: 3) { list.phase == .shown }
+    let window = try ctx.unwrap(list.window, "\(label): the list's window")
+    ctx.env.registerOwnWindow(window)
+    func rows(in view: NSView) -> [WorkspaceList.Row] { view.subviews.flatMap { ($0 as? WorkspaceList.Row).map { [$0] } ?? rows(in: $0) } }
+    let row = try ctx.unwrap(rows(in: try ctx.unwrap(window.contentView, "\(label): the list's view")).first { $0.workspaceID == target.id },
+                             "\(label): the row of \(target.title ?? "the workspace")")
+    row.scrollToVisible(row.bounds)
+    let at = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+    await E2EInput.hover(to: at, in: window)
+    await E2EInput.click(at: at, in: window)
   }
 
   // MARK: A notification's click

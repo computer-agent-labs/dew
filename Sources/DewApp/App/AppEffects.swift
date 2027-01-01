@@ -996,8 +996,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// page stays in its workspace, the main window left as it is; its cards (its pop-up, its questions) stay with it,
   /// unseen, until the page is shown again (`PageCards`). With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
-  /// otherwise quit the app.
-  func closeMiniWindow(_ tab: BrowserTab) {
+  /// otherwise quit the app. A link's mini-window goes back to the app the link came from (`MiniWindows.close`), unless
+  /// `backToOtherApp` is false: "Open in" on a page already open, whose copy shows in the main window instead.
+  func closeMiniWindow(_ tab: BrowserTab, backToOtherApp: Bool = true) {
     guard miniWindows.isOpen(tab) else { return }
     // Its address bar goes with it (handed to the main window it would edit a page not shown there).
     if let modals = app.commandSystem?.env.modals, case .lazySearch(let request) = modals.modal, request.tabID == tab.id { modals.dismiss() }
@@ -1006,7 +1007,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
     // The page comes back into a pane of that window by its own pane rules (a favorite over the main page, Dew Agent in the
     // side pane): its questions stay with it, shown there, not answered as at a pane leave.
-    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: target.panesWouldShow(tab), backToOtherApp: true)
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: target.panesWouldShow(tab), backToOtherApp: backToOtherApp)
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
@@ -1026,7 +1027,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
         guard let url = tab.url,
               let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionEdge) else { return }
-        closeMiniWindow(tab)
+        // Its window closes as its close light does, the page where it was, but Dew stays in front for the copy: the
+        // keyboard doesn't go back to the app the link came from.
+        closeMiniWindow(tab, backToOtherApp: false)
         app.actions.goToTab(copy)
         app.services.windows?.showActiveWindow()
         return
