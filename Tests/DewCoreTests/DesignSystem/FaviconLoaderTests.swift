@@ -84,6 +84,9 @@ final class FaviconLoaderTests: XCTestCase {
   }
 
   override func tearDown() async throws {
+    // A test can end with a lookup still on its way (a row asked again just before it ended): its request would reach
+    // the stub network after the next test reset it, counted as that test's.
+    try await lookupsEnded(loaders)
     try? FileManager.default.removeItem(at: directory)
     loaders = []
   }
@@ -103,6 +106,13 @@ final class FaviconLoaderTests: XCTestCase {
       if Date() > deadline { XCTFail("timed out: \(what)"); return }
       try await Task.sleep(for: .milliseconds(2))
     }
+  }
+
+  /// Once every lookup the loaders started has ended, whatever it asked for (not after a fixed time: a loaded Mac ends
+  /// them late), so one a bug sends to a server is counted too. A load starts on the main actor when it's asked for, and
+  /// a finished try that goes on to the network starts it as it finishes: none is left out.
+  private func lookupsEnded(_ loaders: [FaviconLoader]) async throws {
+    try await waitUntil("every lookup came back") { loaders.allSatisfy { $0.loadsFinished == $0.loadsStarted } }
   }
 
   private var store: FaviconStore { FaviconStore(directory: directory) }
@@ -451,8 +461,7 @@ final class FaviconLoaderTests: XCTestCase {
                              preferOffline: offline, favorite: page.isFavorite)
         }
       }
-      let asked = loader.entryURLs.count
-      try await waitUntil("the lookups came back") { loader.loadsFinished >= asked }
+      try await lookupsEnded([loader])
     }
     let named = Set(pages.flatMap(FaviconLoader.rowIconURLs(of:)))
     XCTAssertGreaterThanOrEqual(loader.entryURLs.count, 6, "the fallbacks were reached")
@@ -473,10 +482,7 @@ final class FaviconLoaderTests: XCTestCase {
     store.save(FaviconTestImages.image(red: 0, green: 0, blue: 1), for: favicon)
     _ = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: true)
     try await waitUntil("the icon on disk") { loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: true) != nil }
-    // Once every lookup started so far has ended, whatever it asked for (not after a fixed time: a loaded Mac ends
-    // them late), so one a bug sends to a server is counted too.
-    let asked = loader.entryURLs.count
-    try await waitUntil("every lookup came back") { loader.loadsFinished >= asked }
+    try await lookupsEnded([loader])
     XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missing, pageURL: page, isPrivate: true), "not fetched meanwhile")
     XCTAssertEqual(StubNetwork.requestCount, 0, "nothing asked of the network")
 
@@ -654,10 +660,7 @@ final class FaviconLoaderTests: XCTestCase {
                  URL(string: "http://grafana.corp.internal/d/1")!, URL(string: "http://api.localhost:3000/")!] {
       XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: page, isPrivate: false, preferOffline: false), "\(page)")
     }
-    // Once every lookup started so far has ended, whatever it asked for (not after a fixed time: a loaded Mac ends
-    // them late), so one a bug sends to a server is counted too.
-    let asked = loader.entryURLs.count
-    try await waitUntil("every lookup came back") { loader.loadsFinished >= asked }
+    try await lookupsEnded([loader])
     XCTAssertEqual(StubNetwork.requestCount, 0, "no speculative network fetch while loading or for loopback hosts")
 
     // Disk-cached icons still resolve immediately under preferOffline: true without hitting the network.

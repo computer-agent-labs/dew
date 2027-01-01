@@ -88,7 +88,9 @@ public final class FaviconLoader {
   @ObservationIgnored private let session: URLSession
   @ObservationIgnored public private(set) var diskCache: FaviconStore?
   @ObservationIgnored var retryDelays = FaviconFetch.retryDelays
-  /// Tries that came back, kept or not (tests: a load's end, even one that goes nowhere).
+  /// Tries started, and tries that came back, kept or not (tests: a load's end, even one that goes nowhere; every try
+  /// started has ended when the two are equal).
+  @ObservationIgnored private(set) var loadsStarted = 0
   @ObservationIgnored private(set) var loadsFinished = 0
   /// Misses kept on disk (`rememberMiss`; tests: decided when a load finishes, before the write lands).
   @ObservationIgnored private(set) var missesRemembered = 0
@@ -455,6 +457,7 @@ public final class FaviconLoader {
     guard !e.loading else { return }
     e.loading = true
     e.attempts += 1
+    loadsStarted += 1
     e.retry?.cancel()
     e.retry = nil
     let offline = e.offline
