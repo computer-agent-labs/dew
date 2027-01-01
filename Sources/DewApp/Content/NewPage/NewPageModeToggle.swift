@@ -9,8 +9,9 @@ final class NewPageModeToggle: NSView {
   var pick: ((NewPageSearchMode) -> Void)?
 
   private let app: AppState
-  /// The raised key, sliding as one: its side, shadow, face and light.
-  private let thumb = NSView()
+  /// The raised key, sliding as one: its side, shadow, face and light. Flipped, as the emboss lays its parts top-down
+  /// (`Emboss.update`): in a plain view the light falls to the key's bottom.
+  private let thumb = FlippedView()
   private let face = StillLayer()
   private let emboss = Emboss()
   private let keyEdge = KeyEdge()
@@ -89,6 +90,12 @@ final class NewPageModeToggle: NSView {
     keyEdge.update(rect: rect, cornerRadius: Self.keyRadius, dark: dark, isOn: true, scale: scale)
     emboss.update(rect: rect, cornerRadius: Self.keyRadius, dark: dark, isOn: true, scale: scale,
                   rim: levels.rim(dark: dark, on: levels.raisedSelected.rgba(for: appearance)))
+  }
+
+  /// E2E: how far under the key's top its light starts (0: along it).
+  var keyLightDropForTesting: CGFloat {
+    guard let layer else { return .infinity }
+    return emboss.light.convert(emboss.light.bounds, to: layer).minY - thumb.frame.minY
   }
 
   /// One mode: its icon, with its name in a tooltip.

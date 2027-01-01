@@ -23,6 +23,8 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
   @MainActor
   private static func modes(_ ctx: E2EContext, inSide: Bool = false, width: CGFloat? = nil) async throws {
     let (d, w, _) = try await ctx.commandTrackShell()
+    // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing otherwise.
+    try await PixelScreen.moveToTwoX(w, ctx)
     let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
     let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -81,6 +83,11 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
         }
       }
       expectFits("search")
+      // The picked mode's key has its light along its top (design rule G2), wherever it slid.
+      @MainActor func expectKeyLight(_ what: String) {
+        ctx.expectEqual(find(NewPageModeToggle.self)?.keyLightDropForTesting, 0, "\(name) \(what): the key's light runs along its top")
+      }
+      expectKeyLight("search")
       ctx.expectEqual(shown("newPageSearch.nextMode") != nil, !inSide, "\(name): the ⇥ hint where the field has room for it")
 
       guard model.newPageModes.contains(.ask) else {
@@ -107,12 +114,14 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
       await E2EInput.press(.delete, in: w)
       await ctx.sleep(0.3)
       ctx.capture(w, "modes-\(name)-4-ask")
+      expectKeyLight("ask")
 
       await E2EInput.press(.tab, in: w)
       ctx.capture(w, "modes-\(name)-5-ask-on-its-way-out")
       ctx.expectEqual(model.newPageMode, .commands, "\(name): ⇥ again goes to Commands")
       await ctx.sleep(0.8)
       ctx.capture(w, "modes-\(name)-6-commands")
+      expectKeyLight("commands")
       ctx.expect(host.cardFrames.rows == nil && host.cardFrames.field?.height == card.height, "\(name): Commands is the bar alone until something is typed")
       await E2EInput.type("link", in: w)
       _ = await ctx.poll(timeout: 2) { model.searchText == "link" && host.cardFrames.rows != nil }
