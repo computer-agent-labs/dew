@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Desktop Capture",
+  "version": "1.0",
+  "description": "Desktop capture fixture for Dew E2E: it asks what to record, then records it, from a page of its own, its popup, its side panel or its service worker.",
+  "permissions": ["activeTab", "desktopCapture", "sidePanel", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "action": {"default_popup": "recorder.html", "default_title": "Dew E2E Desktop Capture", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "background": {"service_worker": "worker.js"},
+  "side_panel": {"default_path": "recorder.html"},
+  "icons": {"16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png"}
+}

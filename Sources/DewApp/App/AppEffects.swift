@@ -203,6 +203,8 @@ final class ModalPresenter {
     case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
     case .permission(let request, _): request.onClose = { [weak self] in self?.remove(id: id) }
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
+    case .mediaCapture(let request, _, _):
+      (request as? WatchedMediaCaptureRequest)?.desktopPick?.onClose = { [weak self] in self?.remove(id: id) }
     case .fillAsk(let ask): ask.onClose = { [weak self] in self?.remove(id: id) }
     // A passkey the page got shows "Signed in" / "Passkey saved" for a moment first (its card reads `didSucceed`).
     case .passkey(let request):
@@ -1311,6 +1313,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil,
                extensionPage: (any BrowserHandle)? = nil) {
     let watched = WatchedMediaCaptureRequest(mediaCapture)
+    watched.desktopPick?.mark = desktopPickMark(asker: browser ?? extensionPage, over: tab)
     watched.picker = screenSharePicker(for: mediaCapture, askedBy: tab)
     let isPrivate = tab.map { app.runtime.isPrivate($0) } ?? false
     // Its lasting answer ("Always allow", "Never allow") is the site's row (the extension's for an extension's page): every
@@ -1321,7 +1324,17 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
     let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow, isPrivate: isPrivate)
     if let tab, needsYou.hold(modal, for: tab) { return }
-    if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
+    // (A screen share is never held, `NeedsYou.holds`: a site's or an extension's, it's turned down here.)
+    let wants = watched.desktopPick == nil ? "ask for the camera or microphone" : "ask what an extension may record"
+    if let tab, turnedDownForJob(tab, wants) { mediaCapture.respond(allowed: [], remember: false); return }
+    // Nothing it asked for can be offered (a window or a screen, with no page whose row could show it): said, not an
+    // empty picker.
+    if let pick = watched.desktopPick, watched.picker?.choices.isEmpty == true {
+      pick.respond(allowed: [], remember: false)
+      app.showToast(ToastRequest(title: "Nothing to record here", subtitle: "\(pick.extensionName) found no page it can record.",
+                                 icon: "puzzlepiece.extension.fill"))
+      return
+    }
     ask(modal, for: tab, asking: browser)
     if let extensionPage { ModalPresenter.askedOverPeek[modal.id] = ObjectIdentifier(extensionPage) }
   }
@@ -1329,21 +1342,36 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// A screen share's picker (`MediaCaptureRequest.screenShare`): the open Chromium pages that can be shown, the asking
   /// page's workspace first, in the sidebar's order. Only live pages (a freed or unloaded one would have to load first),
   /// in the asking page's kind of profile (a private page shares private pages, a regular one regular pages), not
-  /// Dew's own pages nor favorites.
+  /// Dew's own pages nor favorites. For an extension (`DesktopPickRequest`) only the pages the engine lets it have, the
+  /// page it asked over first: that's the one it's used on, unless it's the extension's own page (a recorder's).
   func screenSharePicker(for request: any MediaCaptureRequest, askedBy tab: BrowserTab?) -> ScreenSharePicker? {
-    guard let options = request.screenShare else { return nil }
+    guard var options = request.screenShare else { return nil }
+    let pick = request as? any DesktopPickRequest
+    if pick?.mark == .recordedPageOnly { options.offersWindows = false; options.offersScreens = false }
+    let usedOnTab = pick.map { $0.recipient != nil || $0.mark != .recorder } ?? false
     let runtime = app.runtime
     let askingIsPrivate = tab.map { runtime.isPrivate($0) } ?? false
     var seen = Set<UUID>()
-    let ordered = ((tab?.workspace?.tabs ?? []) + app.library.allTabs).filter { seen.insert($0.id).inserted }
+    let ordered = ((usedOnTab ? [tab].compactMap { $0 } : []) + (tab?.workspace?.tabs ?? []) + app.library.allTabs).filter { seen.insert($0.id).inserted }
     let pages = ordered.compactMap { page -> ScreenSharePicker.Page? in
       guard let handle = runtime.browser(for: page), handle.pageEngine == .chromium, !handle.state.isDiscarded,
             !page.isFavorite, runtime.isPrivate(page) == askingIsPrivate,
-            page.id == tab?.id || !BrowserTab.isInternal(page.url) else { return nil }
+            page.id == tab?.id || !BrowserTab.isInternal(page.url), pick?.offers(handle.id) ?? true else { return nil }
       return ScreenSharePicker.Page(id: page.id, browser: handle.id, title: page.titleForTabRow, host: PromptCopy.host(page.url),
-                                    isAskingPage: page.id == tab?.id)
+                                    isAskingPage: page.id == tab?.id && !usedOnTab)
     }
     return ScreenSharePicker(options: options, candidates: pages)
+  }
+
+  /// Whose row shows what `asker` records (`DesktopPickRequest.mark`): its own, or the page's it asked over.
+  func desktopPickMark(asker: (any BrowserHandle)?, over tab: BrowserTab?) -> DesktopPickMark {
+    if let asker, app.runtime.tab(forBrowser: asker.id) != nil { return .recorder }
+    guard let page = tab.flatMap({ app.runtime.browser(for: $0) }) else { return .recordedPageOnly }
+    if page.pageEngine == .chromium { return .page(page.id) }
+    // A WebKit page's is its stand-in's, which the page's row follows (`WebKitExtensionBridge.StandInDelegate`).
+    guard #available(macOS 15.4, *), let standIn = (page as? WebKitBrowserHandle).flatMap(WebKitExtensionBridge.shared.standIn(for:)),
+          standIn.id.rawValue > 0 else { return .recordedPageOnly }
+    return .page(standIn.id)
   }
 
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {

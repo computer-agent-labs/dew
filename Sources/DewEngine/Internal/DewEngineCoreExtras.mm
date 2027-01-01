@@ -619,6 +619,10 @@ NSString* WebOrigin(NSString* address) {
   return dew::DisplayCaptureReportsTabs();
 }
 
++ (BOOL)desktopPicksSupported {
+  return dew::DesktopPicksSupported();
+}
+
 + (BOOL)strictCertificateErrorsSupported {
   static const bool supported = dew::EngineExport(FrameworkImage(), "certificate_error_is_strict_v1") != nullptr &&
                                 dew::EngineExport(FrameworkImage(), "hsts_active_v1") != nullptr;

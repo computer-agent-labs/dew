@@ -1374,8 +1374,11 @@ enum PromptCards {
             dismiss()
           },
         ]
-        let card = PromptCard(app: app, title: PromptCopy.host(request.origin), iconSpec: .symbol(ScreenSharePicker.sharingIcon),
-                                  text: picker.isThisPageOnly ? ScreenSharePicker.thisPagePrompt : ScreenSharePicker.prompt,
+        let pick = (request as? WatchedMediaCaptureRequest)?.desktopPick
+        let card = PromptCard(app: app, title: pick?.extensionName ?? PromptCopy.host(request.origin),
+                                  iconSpec: .symbol(ScreenSharePicker.sharingIcon),
+                                  text: pick.map { ScreenSharePicker.extensionPrompt(recipient: $0.recipient) }
+                                    ?? (picker.isThisPageOnly ? ScreenSharePicker.thisPagePrompt : ScreenSharePicker.prompt),
                                   buttons: buttons, content: content, contentSpacing: 12, width: width, buttonsSideBySide: true,
                                   textTop: ScreenSharePicker.promptTopPadding, identifier: "modal.mediaCapture")
         // Where the wide card doesn't fit (a pane that can't grow to it), the list alone in a skinny card.

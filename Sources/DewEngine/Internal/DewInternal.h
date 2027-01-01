@@ -413,6 +413,9 @@ bool DisplayCaptureSupported();
 // The engine reports extensions' captures of a page (chrome.tabCapture) as shares too, so Dew can show and stop them
 // (dew_display_capture_reports_tabs_v1, a later version of patch 0053). Without it Dew refuses those captures.
 bool DisplayCaptureReportsTabs();
+// The engine asks the app what an extension may record (chrome.desktopCapture.chooseDesktopMedia:
+// dew_desktop_picker_*_v1, a later version of patch 0053). Without it Chrome's dialog shows and its pick is refused.
+bool DesktopPicksSupported();
 // Sets the engine's share handler (after CefInitialize, on the main thread).
 void InstallDisplayCaptureHandler();
 // Inside the client's OnRequestMediaAccessPermission: the getDisplayMedia request being asked (0: not one, no patch).

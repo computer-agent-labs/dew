@@ -228,6 +228,20 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     set(s, .capture)
   }
 
+  /// An extension's recording marked on the page's Chromium stand-in shows on the page (`WebKitExtensionBridge`), whose
+  /// Stop ends it there.
+  func followStandInCapture(_ captured: Bool) {
+    guard !closed else { return }
+    var s = state
+    s.isCapturedByExtension = captured
+    set(s, .capture)
+  }
+
+  func stopExtensionCaptures() {
+    guard #available(macOS 15.4, *) else { return }
+    WebKitExtensionBridge.shared.standIn(for: self)?.stopExtensionCaptures()
+  }
+
   /// Ends the page's screen share, as the page's own Stop would (WebKit's private display capture state set to none),
   /// leaving its camera and microphone; without it, all of the page's capture ends.
   func stopScreenShare() {

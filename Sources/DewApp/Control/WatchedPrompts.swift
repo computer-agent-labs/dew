@@ -86,6 +86,9 @@ final class WatchedMediaCaptureRequest: MediaCaptureRequest, WatchedPrompt {
 
   init(_ base: any MediaCaptureRequest) { self.base = base }
 
+  /// An extension asking what to record (`chrome.desktopCapture`).
+  var desktopPick: (any DesktopPickRequest)? { base as? any DesktopPickRequest }
+
   var origin: URL? { base.origin }
   var kinds: Set<MediaCaptureKind> { base.kinds }
   var site: URL? { base.site }

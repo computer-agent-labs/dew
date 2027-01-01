@@ -817,6 +817,32 @@ public extension MediaCaptureRequest {
   }
 }
 
+/// An extension asking what to record (`chrome.desktopCapture.chooseDesktopMedia`), answered in the same picker
+/// (`screenShare`). The answer gives the extension a stream id, good once and for a few seconds, for the page it asked
+/// for; refused, it hears that nothing was picked, as when Chrome's own picker is closed.
+@MainActor public protocol DesktopPickRequest: MediaCaptureRequest {
+  var extensionName: String { get }
+  /// The site that gets the recording, where the extension asks for a page's; nil: the extension itself.
+  var recipient: String? { get }
+  /// The engine lets this page be picked: one of the same profile as the page that gets the recording.
+  func offers(_ page: BrowserID) -> Bool
+  /// Whose row shows the recording, and its Stop. Set before the request is asked.
+  var mark: DesktopPickMark { get set }
+  /// The request ended unanswered (the extension canceled it, its page closed): the card goes.
+  var onClose: (@MainActor () -> Void)? { get set }
+}
+
+/// Where a recording picked through `DesktopPickRequest` shows.
+public enum DesktopPickMark: Sendable, Equatable {
+  /// The row of the page that records, and a recorded page's.
+  case recorder
+  /// The page that records has no row (an extension's popup or side panel): the recorded page's, or this page's for a
+  /// window or a screen. A WebKit page's is its Chromium stand-in.
+  case page(BrowserID)
+  /// No page to show one on either: only a page can be recorded, and its own row shows it.
+  case recordedPageOnly
+}
+
 /// What a screen share shows: one of Dew's pages, a window or a whole screen.
 public enum ScreenShareKind: String, Sendable, Equatable, CaseIterable { case page, window, screen }
 
@@ -848,6 +874,8 @@ public struct ScreenShareOptions: Sendable, Equatable {
   public var excludesAskingPage: Bool
   /// `monitorTypeSurfaces: "exclude"` turns this off.
   public var offersScreens: Bool
+  /// Only an extension's request (`DesktopPickRequest`) can leave windows out.
+  public var offersWindows: Bool
   /// `displaySurface`: what is chosen when the picker opens.
   public var preferred: ScreenShareKind?
   /// The sound each kind can share, where the page asked for sound: the page's own, the window's app (never the Mac's),
@@ -860,10 +888,10 @@ public struct ScreenShareOptions: Sendable, Equatable {
   public var sharesMacSound: Bool
 
   public init(offersPages: Bool = true, thisPageOnly: Bool = false, excludesAskingPage: Bool = false, offersScreens: Bool = true,
-              preferred: ScreenShareKind? = nil, pageSound: Bool = false, windowSound: Bool = false, screenSound: Bool = false,
+              offersWindows: Bool = true, preferred: ScreenShareKind? = nil, pageSound: Bool = false, windowSound: Bool = false, screenSound: Bool = false,
               sharesMacSound: Bool = false) {
     self.offersPages = offersPages; self.thisPageOnly = thisPageOnly; self.excludesAskingPage = excludesAskingPage
-    self.offersScreens = offersScreens; self.preferred = preferred; self.pageSound = pageSound; self.windowSound = windowSound
+    self.offersScreens = offersScreens; self.offersWindows = offersWindows; self.preferred = preferred; self.pageSound = pageSound; self.windowSound = windowSound
     self.screenSound = screenSound; self.sharesMacSound = sharesMacSound
   }
 
@@ -884,6 +912,14 @@ public struct ScreenShareOptions: Sendable, Equatable {
               offersScreens: !flag("excludeMonitor"), preferred: preferred, pageSound: audio,
               windowSound: audio && hints["windowSound"] as? String == "app",
               screenSound: audio && !flag("excludeSystemAudio") && flag("systemAudioSupported"))
+  }
+
+  /// From what an extension asked to record (`dew_desktop_picker_hints_v1`: page, window, screen, audio,
+  /// screenSound): only the kinds it named. A window is recorded silent, as in Chrome.
+  public init(desktopPickHints hints: [String: Any]) {
+    let flag = { (key: String) in (hints[key] as? Bool) ?? false }
+    self.init(offersPages: flag("page"), offersScreens: flag("screen"), offersWindows: flag("window"),
+              pageSound: flag("audio"), screenSound: flag("screenSound"))
   }
 
   /// Whether `kind` can share sound here.

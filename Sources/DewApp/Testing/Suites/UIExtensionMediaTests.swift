@@ -140,6 +140,392 @@ extension UISuites {
 
     s.test("extensions: a page an extension records shows the sharing mark on its row, whose click stops the recording", timeout: 150,
            requires: shell.union([.fixtures])) { ctx in try await Self.capturedPageMark(ctx) }
+
+    s.test("extensions: an extension asking what to record gets Dew's picker and records only what is picked there", timeout: 150,
+           requires: shell.union([.fixtures])) { ctx in try await Self.desktopPick(ctx) }
+
+    s.test("extensions: what to record asked for a page or from a popup, side panel or service worker shows on that page, never with another profile's pages",
+           timeout: 150, requires: shell.union([.fixtures])) { ctx in try await Self.desktopPickElsewhere(ctx) }
+  }
+
+  /// An extension asking for a window or a screen with no page under it.
+  @MainActor private final class PagelessPick: DesktopPickRequest {
+    let origin: URL? = nil
+    let site: URL? = nil
+    let kinds: Set<MediaCaptureKind> = [.screenVideo]
+    let screenShare: ScreenShareOptions? = ScreenShareOptions(desktopPickHints: ["window": true, "screen": true])
+    let extensionName = "Recorder"
+    let recipient: String? = nil
+    var mark = DesktopPickMark.recorder
+    var onClose: (@MainActor () -> Void)?
+    private(set) var allowed: Set<MediaCaptureKind>?
+    func offers(_ page: BrowserID) -> Bool { true }
+    func respond(allowed: Set<MediaCaptureKind>, remember: Bool) { self.allowed = self.allowed ?? allowed }
+  }
+
+  /// The desktop capture fixture, its page in a tab beside two others.
+  private struct DesktopPickRig {
+    let id: String, d: any E2EShellDriving, w: NSWindow, app: AppState, extensions: ExtensionsSystem, tag: Int
+    let tabs: [String: BrowserTab], pages: [String: any BrowserHandle]
+
+    @MainActor func tab(_ key: String, _ ctx: E2EContext) throws -> BrowserTab { try ctx.unwrap(tabs[key], key) }
+    @MainActor func page(_ key: String, _ ctx: E2EContext) throws -> any BrowserHandle { try ctx.unwrap(pages[key], key) }
+    @MainActor func marked(_ tab: BrowserTab) -> Bool { E2EViewFrames.frame("tabRow.screenShare.stop.\(tab.id.uuidString)", in: w) != nil }
+
+    @MainActor func stop(_ tab: BrowserTab, _ ctx: E2EContext) async throws {
+      let at = try ctx.unwrap(E2EViewFrames.frame("tabRow.screenShare.stop.\(tab.id.uuidString)", in: w), "the mark")
+      await E2EInput.click(at: NSPoint(x: at.midX, y: at.midY), in: w)
+    }
+
+    /// The picker on `tab`'s own cards.
+    @MainActor func picker(on tab: BrowserTab, _ ctx: E2EContext) async throws -> (request: WatchedMediaCaptureRequest, picker: ScreenSharePicker) {
+      try await ctx.waitUntil("Dew's picker on \(tab.titleForTabRow)", timeout: 10) { self.shownPick(on: tab)?.picker != nil }
+      let request = try ctx.unwrap(shownPick(on: tab), "the question")
+      return (request, try ctx.unwrap(request.picker, "its picker"))
+    }
+    @MainActor func shownPick(on tab: BrowserTab) -> WatchedMediaCaptureRequest? {
+      guard case .mediaCapture(let request, _, _)? = PageCards.presenter(for: tab.id).current else { return nil }
+      return request as? WatchedMediaCaptureRequest
+    }
+
+    /// Asks in `handle`, or from the service worker; `call` is `__choose`'s arguments.
+    @MainActor func ask(_ handle: any BrowserHandle, _ call: String, fromWorker: Bool = false, _ ctx: E2EContext) async throws {
+      _ = try await ctx.js(handle, "(window.\(fromWorker ? "__chooseFromWorker" : "__choose")(\(call)), true)", userGesture: true)
+    }
+    @MainActor func answer(_ handle: any BrowserHandle, _ ctx: E2EContext) async throws -> JSONValue {
+      try await ctx.waitForJS(handle, "window.__result.pick", timeout: 10)
+    }
+    /// Records with `id` (nil: none), with the "desktop" source's sound.
+    @MainActor func record(_ handle: any BrowserHandle, _ id: String?, _ ctx: E2EContext) async throws -> JSONValue {
+      _ = try await ctx.js(handle, "(window.__result.record = null, window.__record(\(id.map { "'\($0)'" } ?? "null"), true), true)", userGesture: true)
+      return try await ctx.waitForJS(handle, "window.__result.record", timeout: 15)
+    }
+    /// A page's own getUserMedia with `id`: the error's name, or "captured".
+    @MainActor func pageRecords(_ handle: any BrowserHandle, _ id: String, _ ctx: E2EContext) async throws -> String? {
+      _ = try await ctx.js(handle, """
+        (window.__late = null, navigator.mediaDevices.getUserMedia({video: {mandatory: {chromeMediaSource: 'desktop', chromeMediaSourceId: '\(id)'}}})
+          .then(s => { window.__held = s; window.__late = 'captured' }, e => { window.__late = e.name }), true)
+        """, userGesture: true)
+      return try await ctx.waitForJS(handle, "window.__late", timeout: 15).string
+    }
+  }
+
+  @MainActor private static func desktopPickRig(_ ctx: E2EContext) async throws -> DesktopPickRig {
+    guard DewEngineBootstrap.desktopPicks else { try ctx.envBlocked("this engine doesn't ask Dew what an extension may record") }
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let extensions = try ctx.unwrap(app.extensions, "extensions system")
+    let id = try await ctx.engine.extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/desktop-capture"))
+    ctx.onCleanup {
+      if extensions.popup != nil { extensions.closePopup() }
+      app.cards.dismissAllInWindow()
+      try? await ctx.engine.extensions.uninstall(id)
+    }
+    await ctx.engine.extensions.refresh()
+    // Its own addresses: the fixture finds a page by its, and one an earlier spec opened may still be closing.
+    let tag = Int.random(in: 1000...9999)
+    let recorderURL = try ctx.unwrap(URL(string: "chrome-extension://\(id)/recorder.html"), "the recorder's page")
+    let ids = try await ctx.workspace(d, "What to record", tree: [("talk", []), ("other", []), ("recorder", [])],
+                                      urls: [try ctx.fixture("/nav/a.html", ["rec": "talk\(tag)"]),
+                                             try ctx.fixture("/nav/b.html", ["rec": "other\(tag)"]), recorderURL])
+    var tabs: [String: BrowserTab] = [:], pages: [String: any BrowserHandle] = [:]
+    for key in ["talk", "other", "recorder"] {
+      let row = try ctx.unwrap(ids[key], key)
+      try await ctx.clickRow(d, w, row)
+      pages[key] = try await ctx.readyBrowser(d, w, row, fixtureReady: key != "recorder")
+      tabs[key] = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: row), key)), key)
+    }
+    try await ctx.waitForJS(try ctx.unwrap(pages["recorder"], "recorder"), "window.__result && window.__result.ready === true", timeout: 10)
+    return DesktopPickRig(id: id, d: d, w: w, app: app, extensions: extensions, tag: tag, tabs: tabs, pages: pages)
+  }
+
+  /// A recorder's page asks: the kinds it named, its name, a page picked there recorded and marked; refused, it
+  /// hears nothing was picked; and a "desktop" recording with no pick behind it is refused, with no card.
+  @MainActor private static func desktopPick(_ ctx: E2EContext) async throws {
+    let rig = try await desktopPickRig(ctx)
+    let (recorderTab, talkTab) = (try rig.tab("recorder", ctx), try rig.tab("talk", ctx))
+    let (recorder, talk) = (try rig.page("recorder", ctx), try rig.page("talk", ctx))
+
+    /// Asks for a page, picks talk, and gives back the stream id.
+    @MainActor func pickedID() async throws -> String {
+      try await rig.ask(recorder, "['tab', 'audio']", ctx)
+      let asked = try await rig.picker(on: recorderTab, ctx)
+      ctx.expect(asked.request.share(.page(talk.id), sound: true), "the engine takes the page")
+      PageCards.presenter(for: recorderTab.id).endPageQuestions()
+      let got = try await rig.answer(recorder, ctx)
+      return try ctx.unwrap(got["id"].string.flatMap { $0.isEmpty ? nil : $0 }, "a stream id")
+    }
+
+    try await ctx.step("a page picked in the card is recorded, both rows show it, and Stop ends it") {
+      try await rig.ask(recorder, "['tab', 'audio']", ctx)
+      let asked = try await rig.picker(on: recorderTab, ctx)
+      let offered = Set(asked.picker.pages.map(\.id))
+      ctx.expect(offered.isSuperset(of: [talkTab.id, recorderTab.id]), "the open pages")
+      ctx.expectEqual(asked.picker.pages.last?.id, recorderTab.id, "the recorder's own page last")
+      ctx.expect(!asked.picker.offersWindow && !asked.picker.offersScreen, "only the kind it asked for")
+      await ctx.sleep(NSEvent.doubleClickInterval + 0.2)   // its answers wait out a double-click once it's up
+      let texts = SelfTestRunner.axTexts(rig.w)
+      ctx.expect(texts.contains("Dew E2E Desktop Capture") && texts.contains("Choose what to share with this extension"),
+                 "the card names the extension", "\(texts.prefix(40))")
+      await Self.captureCard(ctx, rig.app, rig.w, "desktop-pick-recorder")
+      let index = try ctx.unwrap(asked.picker.pages.firstIndex { $0.id == talkTab.id }, "talk in the picker")
+      let row = try await ctx.visibleControl("modal.screenShare.page.\(index)", in: rig.w, "talk's row")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rig.w)
+      await ctx.sleep(0.3)
+      let share = try await ctx.visibleControl("modal.screenShare.share", in: rig.w, "Share")
+      await E2EInput.click(at: NSPoint(x: share.midX, y: share.midY), in: rig.w)
+      let got = try await rig.answer(recorder, ctx)
+      let id = got["id"].string ?? ""
+      ctx.expect(!id.isEmpty && got["sound"].bool == true, "a stream id, with sound", got.brief())
+      ctx.expect(!rig.marked(talkTab), "nothing is recorded yet")
+      let recorded = try await rig.record(recorder, id, ctx)
+      ctx.expect(recorded["ok"].bool == true && (recorded["width"].int ?? 0) > 0, "it records, and a picture arrives", recorded.brief())
+      ctx.expectEqual((recorded["tracks"].array ?? []).compactMap(\.string), ["audio", "video"], "with its sound")
+      try await ctx.waitUntil("both rows are marked", timeout: 5) { rig.marked(talkTab) && rig.marked(recorderTab) }
+      ctx.expectEqual(recorder.state.screenShare?.canSwitch, false, "no Share this page instead")
+      ctx.capture(rig.w, "desktop-pick-recording")
+      try await rig.stop(talkTab, ctx)
+      try await ctx.waitForJS(recorder, "window.__ended === 2", timeout: 10)
+      try await ctx.waitUntil("the marks go", timeout: 5) { !rig.marked(talkTab) && !rig.marked(recorderTab) }
+      // The id was good once.
+      let again = try await rig.record(recorder, id, ctx)
+      ctx.expectEqual(again["error"].string, "NotAllowedError", "used already: refused")
+    }
+
+    try await ctx.step("with no pick behind it, a desktop recording is refused and nobody is asked") {
+      for (name, id) in [("no id", nil), ("made up", "bm90IGEgcGljaw==")] as [(String, String?)] {
+        let got = try await rig.record(recorder, id, ctx)
+        ctx.expectEqual(got["error"].string, "NotAllowedError", name)
+      }
+      let id = try await pickedID()
+      ctx.expectEqual(try await rig.pageRecords(talk, id, ctx), "NotAllowedError", "another page with the extension's id")
+      let own = try await rig.record(recorder, id, ctx)
+      ctx.expect(own["ok"].bool == true, "the id is still the extension's", own.brief())
+      _ = try await ctx.js(recorder, "(window.__release(), true)")
+      try await ctx.waitUntil("the mark goes when the extension stops", timeout: 5) { !rig.marked(talkTab) }
+      let late = try await pickedID()
+      await ctx.sleep(11)   // the engine's own clock: an id is good for 10 seconds
+      let expired = try await rig.record(recorder, late, ctx)
+      ctx.expectEqual(expired["error"].string, "NotAllowedError", "expired")
+      ctx.expect(!rig.marked(talkTab) && rig.shownPick(on: recorderTab) == nil && rig.shownPick(on: talkTab) == nil, "no mark, no card")
+    }
+
+    try await ctx.step("refused, the extension hears that nothing was picked; canceled, its card goes") {
+      try await rig.ask(recorder, "['screen', 'window', 'tab']", ctx)
+      let asked = try await rig.picker(on: recorderTab, ctx)
+      ctx.expect(asked.picker.offersWindow && asked.picker.offersScreen && !asked.picker.pages.isEmpty, "all it asked for")
+      ctx.expect(!asked.picker.reservesSoundRow, "no sound asked, none offered")
+      await ctx.sleep(NSEvent.doubleClickInterval + 0.2)
+      await Self.captureCard(ctx, rig.app, rig.w, "desktop-pick-everything")
+      let refuse = try await ctx.visibleControl("modal.screenShare.refuse", in: rig.w, "Don't allow")
+      await E2EInput.click(at: NSPoint(x: refuse.midX, y: refuse.midY), in: rig.w)
+      var got = try await rig.answer(recorder, ctx)
+      ctx.expect(got["id"].string == "" && got["error"].string == "", "Don't allow: no id, no error", got.brief())
+
+      try await rig.ask(recorder, "['window', 'screen']", ctx)
+      ctx.expect(try await rig.picker(on: recorderTab, ctx).picker.pages.isEmpty, "no pages where it didn't ask for them")
+      _ = try await ctx.js(recorder, "(window.__cancel(), true)")
+      try await ctx.waitUntil("canceled by the extension: its card goes", timeout: 5) { rig.shownPick(on: recorderTab) == nil }
+      // Chromium drops the callback of a request its extension cancels.
+      ctx.expect(try await ctx.js(recorder, "window.__result.pick === null").bool == true, "and it hears nothing, as in Chrome")
+
+      try await rig.ask(recorder, "['audio']", ctx)
+      got = try await rig.answer(recorder, ctx)
+      ctx.expectEqual(got["error"].string, "At least one source type must be specified.", "nothing to pick from: Chrome's error")
+    }
+  }
+
+  /// Asked for a page, the card is on that page, names its site, and the id is that page's; asked from a popup or a
+  /// side panel, the card is on the page under it, whose row shows the recording. Private and other profiles' pages are neither offered nor taken.
+  @MainActor private static func desktopPickElsewhere(_ ctx: E2EContext) async throws {
+    let rig = try await desktopPickRig(ctx)
+    let (talkTab, otherTab, recorderTab) = (try rig.tab("talk", ctx), try rig.tab("other", ctx), try rig.tab("recorder", ctx))
+    let (recorder, talk, other) = (try rig.page("recorder", ctx), try rig.page("talk", ctx), try rig.page("other", ctx))
+
+    // Open pages it may not have: a private one, and another profile's.
+    let url = try ctx.fixture("/nav/c.html")
+    let privateWorkspace = try ctx.unwrap(rig.app.createPrivateWorkspace(), "a private workspace")
+    let team = rig.app.actions.createProfile(name: "E2E Recording \(Int.random(in: 1000...9999))")
+    ctx.onCleanup {
+      await rig.d.e2eDeleteWorkspace(id: privateWorkspace.uuidString)
+      rig.app.actions.deleteProfile(team.id)
+    }
+    let privateID = try ctx.unwrap(rig.app.createTab(url: url, options: TabOpenOptions(switchToTab: true, workspaceID: privateWorkspace)), "a private page")
+    let privatePage = try await ctx.readyBrowser(rig.d, rig.w, privateID.uuidString)
+    let home = try ctx.unwrap(talkTab.workspace, "the workspace")
+    let teamIDs = try await ctx.workspace(rig.d, "Another profile", tree: [("page", [])], urls: [url])
+    let teamTab = try ctx.unwrap(UUID(uuidString: teamIDs["page"]).flatMap { rig.app.library.tab(withID: $0) }, "its tab")
+    try await ctx.clickRow(rig.d, rig.w, teamTab.id.uuidString)
+    _ = try await ctx.readyBrowser(rig.d, rig.w, teamTab.id.uuidString)
+    rig.app.actions.setProfile(team.id, for: try ctx.unwrap(teamTab.workspace, "its workspace"))
+    try await ctx.waitUntil("its page runs in the other profile", timeout: 30) {
+      rig.app.runtime.browser(for: teamTab)?.profile == team.engineProfile && teamTab.liveState.loadState == .loaded(nil)
+    }
+    let teamPage = try ctx.unwrap(rig.app.runtime.browser(for: teamTab), "its page")
+    await rig.d.e2eSelectWorkspace(id: home.id.uuidString)
+
+    try await ctx.step("asked for a page: its card, its site, its id") {
+      try await ctx.clickRow(rig.d, rig.w, talkTab.id.uuidString)
+      try await rig.ask(recorder, "['tab'], 'talk\(rig.tag)'", ctx)
+      let asked = try await rig.picker(on: talkTab, ctx)
+      ctx.expectEqual(asked.picker.pages.first?.id, talkTab.id, "the page it's used on first")
+      let offered = asked.picker.pages.map(\.browser)
+      ctx.expect(!offered.contains(privatePage.id) && !offered.contains(teamPage.id), "no private page, no other profile's")
+      let site = try ctx.unwrap(asked.request.desktopPick?.recipient, "the site that gets it")
+      ctx.expect(site.hasPrefix(talk.state.url?.host() ?? "?"), "names the page's site", site)
+      await ctx.sleep(NSEvent.doubleClickInterval + 0.2)
+      ctx.expect(SelfTestRunner.axTexts(rig.w).contains("Choose what to share with \(site)"), "on the card")
+      await Self.captureCard(ctx, rig.app, rig.w, "desktop-pick-site")
+      for page in [privatePage, teamPage] {
+        ctx.expect(asked.request.desktopPick?.offers(page.id) == false, "the engine says no to it too")
+      }
+      ctx.expect(asked.request.share(.page(other.id), sound: false), "another page picked")
+      PageCards.presenter(for: talkTab.id).endPageQuestions()
+      let id = try ctx.unwrap(try await rig.answer(recorder, ctx)["id"].string, "an id")
+      ctx.expectEqual(try await rig.record(recorder, id, ctx)["error"].string, "NotAllowedError", "the id isn't the extension's own")
+      ctx.expectEqual(try await rig.pageRecords(talk, id, ctx), "captured", "the page records")
+      try await ctx.waitUntil("both rows are marked", timeout: 5) { rig.marked(talkTab) && rig.marked(otherTab) }
+      try await rig.stop(talkTab, ctx)
+      try await ctx.waitForJS(talk, "window.__held.getVideoTracks()[0].readyState === 'ended'", timeout: 10)
+    }
+
+    try await ctx.step("a page of another profile answered anyway: nothing is picked") {
+      try await rig.ask(recorder, "['tab'], 'talk\(rig.tag)'", ctx)
+      let asked = try await rig.picker(on: talkTab, ctx)
+      ctx.expect(!asked.request.share(.page(teamPage.id), sound: false), "the engine refuses it")
+      PageCards.presenter(for: talkTab.id).endPageQuestions()
+      ctx.expectEqual(try await rig.answer(recorder, ctx)["id"].string, "", "no id")
+    }
+
+    try await ctx.step("the page goes elsewhere: its card goes, nothing is picked") {
+      try await rig.ask(recorder, "['tab'], 'other\(rig.tag)'", ctx)
+      try await ctx.clickRow(rig.d, rig.w, otherTab.id.uuidString)
+      do { _ = try await rig.picker(on: otherTab, ctx) } catch {
+        ctx.log("the extension has \(try await ctx.js(recorder, "window.__result.pick").brief())")
+        throw error
+      }
+      _ = try await ctx.js(other, "(location.reload(), true)")
+      ctx.expectEqual(try await rig.answer(recorder, ctx)["id"].string, "", "no id")
+      try await ctx.waitUntil("its card goes", timeout: 5) { rig.shownPick(on: otherTab) == nil }
+    }
+
+    try await ctx.step("asked from a popup: the card on the page under it, whose row alone shows the recording") {
+      try await ctx.clickRow(rig.d, rig.w, talkTab.id.uuidString)
+      rig.extensions.togglePopup(rig.id)
+      try await ctx.waitUntil("its popup is open", timeout: 10) { rig.extensions.popup?.extensionID == rig.id && rig.extensions.popup?.handle != nil }
+      let popup = try ctx.unwrap(rig.extensions.popup?.handle, "popup")
+      try await ctx.waitForJS(popup, "window.__result && window.__result.ready === true", timeout: 10)
+      try await rig.ask(popup, "['tab', 'window', 'screen']", ctx)
+      let asked = try await rig.picker(on: talkTab, ctx)
+      ctx.expectEqual(asked.picker.pages.first?.id, talkTab.id, "the page under it first")
+      ctx.expectEqual(asked.request.desktopPick?.mark, .page(talk.id), "a window or a screen would show on that page")
+      ctx.expect(asked.request.share(.page(talk.id), sound: false), "the page is picked")
+      PageCards.presenter(for: talkTab.id).endPageQuestions()
+      let id = try ctx.unwrap(try await rig.answer(popup, ctx)["id"].string, "an id")
+      let recorded = try await rig.record(popup, id, ctx)
+      ctx.expect(recorded["ok"].bool == true, "the popup records", recorded.brief())
+      try await ctx.waitUntil("the page's row is marked", timeout: 5) { rig.marked(talkTab) }
+      try await rig.stop(talkTab, ctx)
+      try await ctx.waitUntil("Stop ends it", timeout: 5) { !rig.marked(talkTab) }
+      // Closed while it asks: the card goes with it.
+      if rig.extensions.popup == nil { rig.extensions.togglePopup(rig.id) }
+      try await ctx.waitUntil("its popup is open", timeout: 10) { rig.extensions.popup?.handle != nil }
+      let second = try ctx.unwrap(rig.extensions.popup?.handle, "popup")
+      try await ctx.waitForJS(second, "window.__result && window.__result.ready === true", timeout: 10)
+      try await rig.ask(second, "['tab']", ctx)
+      _ = try await rig.picker(on: talkTab, ctx)
+      rig.extensions.closePopup()
+      try await ctx.waitUntil("the card goes with the popup", timeout: 5) { rig.shownPick(on: talkTab) == nil }
+    }
+
+    try await ctx.step("asked from the service worker for a page: its card, its id; for no page, Chrome's error") {
+      try await ctx.clickRow(rig.d, rig.w, talkTab.id.uuidString)
+      try await rig.ask(recorder, "['tab'], 'talk\(rig.tag)'", fromWorker: true, ctx)
+      let asked = try await rig.picker(on: talkTab, ctx)
+      let offered = asked.picker.pages.map(\.browser)
+      ctx.expect(!offered.contains(privatePage.id) && !offered.contains(teamPage.id), "no private page, no other profile's")
+      ctx.expect(asked.request.share(.page(other.id), sound: false), "another page picked")
+      PageCards.presenter(for: talkTab.id).endPageQuestions()
+      let id = try ctx.unwrap(try await rig.answer(recorder, ctx)["id"].string, "an id")
+      ctx.expectEqual(try await rig.record(recorder, id, ctx)["error"].string, "NotAllowedError", "the id isn't the extension's own")
+      ctx.expectEqual(try await rig.pageRecords(talk, id, ctx), "captured", "the page records")
+      try await ctx.waitUntil("both rows are marked", timeout: 5) { rig.marked(talkTab) && rig.marked(otherTab) }
+      try await rig.stop(talkTab, ctx)
+      try await ctx.waitUntil("Stop ends it", timeout: 5) { !rig.marked(talkTab) && !rig.marked(otherTab) }
+
+      try await rig.ask(recorder, "['tab']", fromWorker: true, ctx)
+      let got = try await rig.answer(recorder, ctx)
+      ctx.expect(got["id"].string == "" && got["error"].string?.contains("target tab is required") == true, "no page named", got.brief())
+      ctx.expect(rig.shownPick(on: talkTab) == nil && rig.shownPick(on: recorderTab) == nil, "and no card")
+    }
+
+    try await ctx.step("asked from a side panel: the card on the page beside it, the recorded page's row shows it") {
+      let panels = rig.extensions.sidePanels
+      panels.handle(ExtensionSidePanelRequest(kind: .toggle, extensionID: rig.id, tab: talk, scope: .fromOptions))
+      ctx.onCleanup { panels.closeShown() }
+      try await ctx.waitUntil("its side panel is open", timeout: 10) { panels.shownSession(rig.id) != nil }
+      let panel = try ctx.unwrap(panels.shownSession(rig.id)?.handle, "side panel")
+      try await ctx.waitForJS(panel, "window.__result && window.__result.ready === true", timeout: 10)
+      try await rig.ask(panel, "['tab', 'window', 'screen']", ctx)
+      let asked = try await rig.picker(on: talkTab, ctx)
+      ctx.expectEqual(asked.picker.pages.first?.id, talkTab.id, "the page beside it first")
+      ctx.expectEqual(asked.request.desktopPick?.mark, .page(talk.id), "a window or a screen would show on that page")
+      ctx.expect(asked.request.share(.page(other.id), sound: false), "another page is picked")
+      PageCards.presenter(for: talkTab.id).endPageQuestions()
+      let id = try ctx.unwrap(try await rig.answer(panel, ctx)["id"].string, "an id")
+      let recorded = try await rig.record(panel, id, ctx)
+      ctx.expect(recorded["ok"].bool == true, "the side panel records", recorded.brief())
+      try await ctx.waitUntil("the recorded page's row is marked", timeout: 5) { rig.marked(otherTab) }
+      ctx.expect(!rig.marked(talkTab), "and only that one")
+      try await rig.stop(otherTab, ctx)
+      try await ctx.waitForJS(panel, "window.__ended >= 1", timeout: 10)
+      // Closed while it asks: the card goes with it.
+      try await rig.ask(panel, "['tab']", ctx)
+      _ = try await rig.picker(on: talkTab, ctx)
+      panels.closeShown()
+      try await ctx.waitUntil("the card goes with the side panel", timeout: 5) { rig.shownPick(on: talkTab) == nil }
+    }
+
+    try await ctx.step("asked over a WebKit page: a window or a screen is offered, marked on that page's row, whose Stop ends it") {
+      guard #available(macOS 15.4, *), WebKitExtensionBridge.shared.isAvailable else { ctx.log("no WebKit stand-ins here"); return }
+      try await ctx.clickRow(rig.d, rig.w, otherTab.id.uuidString)
+      rig.app.runtime.switchEngine(otherTab, to: .webkit, url: try ctx.unwrap(other.state.url, "its address"))
+      try await ctx.waitUntil("it shows in WebKit", timeout: 20) {
+        rig.app.runtime.browser(for: otherTab) is WebKitBrowserHandle && otherTab.liveState.loadState == .loaded(nil)
+      }
+      let webKit = try ctx.unwrap(rig.app.runtime.browser(for: otherTab) as? WebKitBrowserHandle, "its WebKit page")
+      rig.extensions.togglePopup(rig.id)
+      try await ctx.waitUntil("its popup is open", timeout: 15) { rig.extensions.popup?.extensionID == rig.id && rig.extensions.popup?.handle != nil }
+      let popup = try ctx.unwrap(rig.extensions.popup?.handle, "popup")
+      try await ctx.waitForJS(popup, "window.__result && window.__result.ready === true", timeout: 10)
+      let standIn = try ctx.unwrap(WebKitExtensionBridge.shared.standIn(for: webKit), "its stand-in")
+      try await rig.ask(popup, "['tab', 'window', 'screen']", ctx)
+      let asked = try await rig.picker(on: otherTab, ctx)
+      ctx.expect(asked.picker.offersWindow && asked.picker.offersScreen, "a window and a screen")
+      ctx.expect(!asked.picker.pages.map(\.browser).contains(standIn.id), "the stand-in isn't a page to pick")
+      ctx.expectEqual(asked.request.desktopPick?.mark, .page(standIn.id), "either would show on that page")
+      // The stand-in itself, recorded: what reports there as a window or a screen would, without macOS's picker.
+      ctx.expect(asked.request.share(.page(standIn.id), sound: false), "the engine takes it")
+      PageCards.presenter(for: otherTab.id).endPageQuestions()
+      let id = try ctx.unwrap(try await rig.answer(popup, ctx)["id"].string, "an id")
+      let recorded = try await rig.record(popup, id, ctx)
+      ctx.expect(recorded["ok"].bool == true, "the popup records", recorded.brief())
+      try await ctx.waitUntil("the WebKit page's row is marked", timeout: 5) { rig.marked(otherTab) }
+      // Not by a click, which closes the popup too, and that alone ends its recording.
+      rig.app.runtime.stopScreenShare(involving: otherTab)
+      try await ctx.waitForJS(popup, "window.__ended >= 1", timeout: 10)
+      try await ctx.waitUntil("the mark goes", timeout: 5) { !rig.marked(otherTab) }
+      rig.extensions.closePopup()
+    }
+
+    try await ctx.step("asked with no page to show it on: nothing is picked, and Dew says so") {
+      let pick = PagelessPick()
+      rig.app.effects.present(mediaCapture: pick, for: nil)
+      ctx.expectEqual(pick.allowed, [], "answered at once, nothing picked")
+      let said = rig.app.toasts.toasts.filter { $0.title == "Nothing to record here" }
+      ctx.expect(!said.isEmpty, "said")
+      for toast in said { rig.app.toasts.dismiss(id: toast.id) }
+    }
   }
 
   /// A recorder's page records another page: that page's row alone shows the sharing mark, whose click ends the

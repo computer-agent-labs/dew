@@ -42,6 +42,28 @@ final class ScreenSharePickerTests: XCTestCase {
     XCTAssertEqual(picker.initialChoice, .window)
   }
 
+  /// An extension's request (`chrome.desktopCapture`): only the kinds it named, a window always silent.
+  func testAnExtensionIsOfferedOnlyWhatItAskedFor() {
+    typealias Row = (hints: [String: Any], choices: [ScreenSharePicker.Choice], sound: Set<ScreenShareKind>)
+    let every: [ScreenSharePicker.Choice] = [.page(docs.id), .page(board.id), .page(meet.id)]
+    let rows: [(String, Row)] = [
+      ("tab", (["page": true], every, [])),
+      ("tab and audio", (["page": true, "audio": true], every, [.page])),
+      ("window", (["window": true], [.window], [])),
+      ("screen", (["screen": true], [.screen], [])),
+      ("screen and window, the Mac's sound", (["screen": true, "window": true, "audio": true, "screenSound": true],
+                                              [.window, .screen], [.page, .screen])),
+      ("everything, the Mac's sound left out", (["page": true, "window": true, "screen": true, "audio": true],
+                                                every + [.window, .screen], [.page])),
+      ("nothing", ([:], [], [])),
+    ]
+    for (name, row) in rows {
+      let options = ScreenShareOptions(desktopPickHints: row.hints)
+      XCTAssertEqual(ScreenSharePicker(options: options, candidates: pages).choices, row.choices, name)
+      XCTAssertEqual(Set(ScreenShareKind.allCases.filter(options.sound(for:))), row.sound, name)
+    }
+  }
+
   /// Sound is offered only where the page asked for it and macOS can give it; a page's own starts on, the rest off. A
   /// window's sound is only ever its app's, as the engine says (`windowSound`): the Mac's sound never stands in for it,
   /// so the box always says "the app's sound".
