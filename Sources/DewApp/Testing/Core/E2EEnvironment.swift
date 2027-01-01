@@ -24,6 +24,8 @@ final class E2EEnvironment {
   private var observer: NSObjectProtocol?
   private var resignObserver: NSObjectProtocol?
   private var activeObserver: NSObjectProtocol?
+  private var hideObserver: NSObjectProtocol?
+  private var otherAppObserver: NSObjectProtocol?
 
   struct FocusInterval {
     var startNs: UInt64
@@ -31,7 +33,19 @@ final class E2EEnvironment {
     var frontmost: String
     /// The app was frontmost again when sampled: whoever took the front gave it back before the check.
     var ownApp = false
+    /// Dew gave the front away itself (`noteHandingFront`, a hide, a mini-window handing the keyboard back): not another
+    /// app taking it. Ends as soon as any app but the one it went to comes in front.
+    var handedOff = false
+    var handedTo: pid_t?
   }
+
+  /// Dew is about to give the front away itself: the next resign within `handOffNs` is its own doing.
+  static func noteHandingFront() { handingFrontNs = e2eNowNs() }
+  private static var handingFrontNs: UInt64?
+  private static let handOffNs: UInt64 = 500_000_000
+  /// The last other app macOS brought in front since Dew was last active, and when. Its notice and Dew's resign come in
+  /// either order, so a hand-off's target can be announced before the resign that opens the stretch.
+  private var lastActivation: (app: NSRunningApplication, ns: UInt64)?
 
   init() {
     observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
@@ -45,6 +59,14 @@ final class E2EEnvironment {
     activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.appBecameActive() }
     }
+    hideObserver = NotificationCenter.default.addObserver(forName: NSApplication.willHideNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { Self.noteHandingFront() }
+    }
+    otherAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      MainActor.assumeIsolated { if let app { self?.appActivated(app) } }
+    }
   }
 
   private func appResigned() {
@@ -52,7 +74,14 @@ final class E2EEnvironment {
     // The frontmost app is updated asynchronously; sample it shortly after.
     let when = Date()
     let index = focusIntervals.count
-    focusIntervals.append(FocusInterval(startNs: e2eNowNs(), endNs: nil, frontmost: "?"))
+    let now = e2eNowNs()
+    // MiniWindowRegistry's own resign observer, which ends the hand-back, is added later, so it runs after this one.
+    let handedOff = MiniWindowRegistry.handingKeyboardBack || Self.handingFrontNs.map { now &- $0 < Self.handOffNs } == true
+    Self.handingFrontNs = nil
+    // The app it went to, when its notice came first: only one announced within the hand-off's window.
+    let handedTo = handedOff ? lastActivation.flatMap { now &- $0.ns < Self.handOffNs ? $0.app.processIdentifier : nil } : nil
+    lastActivation = nil
+    focusIntervals.append(FocusInterval(startNs: now, endNs: nil, frontmost: "?", handedOff: handedOff, handedTo: handedTo))
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
       MainActor.assumeIsolated {
         let front = self.frontmostAppDescription
@@ -65,7 +94,22 @@ final class E2EEnvironment {
     }
   }
 
+  /// Another app came in front while Dew was behind: after a hand-off, the first is the app Dew gave the front to; any
+  /// other one after it took the front from that app, which starts a loss of its own.
+  private func appActivated(_ app: NSRunningApplication) {
+    let pid = app.processIdentifier, now = e2eNowNs()
+    guard pid != ProcessInfo.processInfo.processIdentifier else { lastActivation = nil; return }
+    lastActivation = (app, now)
+    guard let last = focusIntervals.indices.last, focusIntervals[last].endNs == nil, focusIntervals[last].handedOff else { return }
+    guard let handedTo = focusIntervals[last].handedTo else { focusIntervals[last].handedTo = pid; return }
+    guard pid != handedTo else { return }
+    focusIntervals[last].endNs = now
+    // The app the notice names: `frontmostApplication` can still be the one before it.
+    focusIntervals.append(FocusInterval(startNs: now, endNs: nil, frontmost: Self.describe(app)))
+  }
+
   private func appBecameActive() {
+    lastActivation = nil
     if let last = focusIntervals.indices.last, focusIntervals[last].endNs == nil { focusIntervals[last].endNs = e2eNowNs() }
     noteBackgroundActive()
   }
@@ -117,9 +161,10 @@ final class E2EEnvironment {
     }
   }
 
-  var frontmostAppDescription: String {
-    let app = NSWorkspace.shared.frontmostApplication
-    return "\(app?.localizedName ?? "?") (\(app?.bundleIdentifier ?? "?"), pid \(app?.processIdentifier ?? 0))"
+  var frontmostAppDescription: String { Self.describe(NSWorkspace.shared.frontmostApplication) }
+
+  static func describe(_ app: NSRunningApplication?) -> String {
+    "\(app?.localizedName ?? "?") (\(app?.bundleIdentifier ?? "?"), pid \(app?.processIdentifier ?? 0))"
   }
 
   /// Brings the app and `window` to the front and waits until it is key. Throws ENV-BLOCKED if the system refuses

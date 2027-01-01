@@ -145,9 +145,11 @@ final class ActivationWatch {
   /// deactivate when `waiting` seconds of that leave Dew active. Returns once Dew is inactive or about 3 s after the
   /// deactivate; callers check `NSApp.isActive`.
   static func putBehind(waiting: TimeInterval = 3) async {
+    E2EEnvironment.noteHandingFront()
     NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
     _ = await waitUntil(waiting) { !NSApp.isActive }
     if NSApp.isActive {
+      E2EEnvironment.noteHandingFront()
       NSApp.deactivate()
       _ = await waitUntil(3) { !NSApp.isActive }
     }

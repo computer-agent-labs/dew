@@ -700,6 +700,19 @@ final class SelfTestSuites: E2ESuiteProvider {
                                                inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: lossDuringCheck)
         ctx.expect(own.behindOnPurpose && own.verdict.hasPrefix("kept"),
                    "Dew behind on purpose at the first failure, another app in front at a later one: the failure stays", own.verdict)
+        // Dew gave the front away itself (a hide, a mini-window handing the keyboard back) and failed while behind: the
+        // failure is its own. Another app taking the front from the one Dew gave it to starts a loss that counts.
+        let handed = E2EFocusAttribution.evaluate(assertions: failure(at: 2300, active: false), steps: steps, openStep: nil,
+                                                  fallbackFailureMs: 3000, inputs: clickInCheck, inactiveGuardRuns: [2250],
+                                                  focusLosses: [(2200, 2400, false, "Finder", false)], handedOff: [0])
+        ctx.expect(!handed.focusLost && handed.verdict.hasPrefix("kept") && handed.verdict.contains("Dew gave it the front"),
+                   "a loss Dew started itself, failing inside it: the failure stays", handed.verdict)
+        let taken = E2EFocusAttribution.evaluate(assertions: failure(at: 2300, active: false), steps: steps, openStep: nil,
+                                                 fallbackFailureMs: 3000, inputs: clickInCheck, inactiveGuardRuns: [],
+                                                 focusLosses: [(2100, 2250, false, "Finder", false), (2250, 2400, false, "Other", false)],
+                                                 handedOff: [0])
+        ctx.expect(taken.focusLost && taken.verdict.hasPrefix("env-blocked"),
+                   "another app took the front from the one Dew gave it to: ENV", taken.verdict)
       }
 
       s.test("engine kit: browser + probe round-trip (mock or real engine)") { ctx in
