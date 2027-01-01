@@ -170,6 +170,27 @@ enum E2EFade {
       return found
     }
   }
+
+  /// For an arriving view's failed fade check: the nearest animated layer at or above it, its animations' begin times
+  /// against its own time, and whether it is under the window's held root (and that root's speed and offset).
+  @MainActor
+  func clockReading(id: String?, in window: NSWindow) -> String? {
+    guard self == .appears, let id, var layer = E2EViewFrames.tagged(id, in: window)?.view.layer else { return nil }
+    while layer.animationKeys()?.isEmpty != false, let parent = layer.superlayer { layer = parent }
+    let root = window.contentView?.superview?.layer ?? window.contentView?.layer
+    let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+    let begins = (layer.animationKeys() ?? []).compactMap { key in layer.animation(forKey: key).map { "\(key) begins \($0.beginTime)" } }
+    return "\(layer.name ?? String(describing: type(of: layer))): \(begins.isEmpty ? "no animation" : begins.joined(separator: ", ")); its time \(now); "
+      + "under the held root \(root.map { $0 === layer || $0.isAncestor(of: layer) } ?? false); root speed \(root?.speed ?? -1), offset \(root?.timeOffset ?? -1)"
+  }
+}
+
+private extension CALayer {
+  func isAncestor(of layer: CALayer) -> Bool {
+    var up = layer.superlayer
+    while let l = up { if l === self { return true }; up = l.superlayer }
+    return false
+  }
 }
 
 extension E2EContext {
@@ -197,6 +218,7 @@ extension E2EContext {
                     steady: (() -> NSRect?)? = nil, action: () async throws -> Void) async throws -> Double {
     var images: [Int: CGImage] = [:]
     var shown: Double?
+    var clock: String?
     var probed = false
     let appearance = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
     let all = Set(frames + [probe]).sorted()
@@ -205,6 +227,7 @@ extension E2EContext {
       // Read while the clock still holds this moment.
       if ms == probe, let fade, let part = rect ?? id.flatMap({ E2EViewFrames.frame($0, in: window) }) {
         shown = fade.shownOpacity(id: id, rect: part, in: window)
+        clock = fade.clockReading(id: id, in: window)
         probed = true
       }
     }, action: action)
@@ -214,7 +237,7 @@ extension E2EContext {
       log("motion \(name): \(fade == .appears ? "arriving" : "leaving") part at \(opacity.map { String(format: "%.2f", $0) } ?? "none") opacity at \(probe) ms")
       expect(opacity.map { $0 > 0.03 && $0 < 0.97 } == true,
              "\(what) fades: at \(probe) ms the \(fade == .appears ? "arriving view" : "leaving view's still") is mid-fade",
-             opacity.map { String(format: "opacity %.2f", $0) } ?? "nothing fading there")
+             (opacity.map { String(format: "opacity %.2f", $0) } ?? "nothing fading there") + (clock.map { "; \($0)" } ?? ""))
     }
     let end = try unwrap(all.last.flatMap { images[$0] }, "\(what): the last frame")
     let mid = try unwrap(images[probe], "\(what): the frame at \(probe) ms")
