@@ -238,9 +238,9 @@ extension UISuites {
       ctx.expect(ctx.isDisplayed(d, w2, b["b"]), "B's page stays in the second window")
     }
 
-    // Every window draws Agent hub after the person's workspaces and keeps its "+"; a window closed with its New Page
-    // unused leaves its workspace, without that page.
-    s.test("windows: a second window on another workspace; both draw Agent hub and keep their \"+\"; closed, its workspace stays without its unused New Page", timeout: 60,
+    // No window draws Agent hub, and each keeps its "+"; a window closed with its New Page unused leaves its workspace,
+    // without that page.
+    s.test("windows: a second window on another workspace; neither draws Agent hub and both keep their \"+\"; closed, its workspace stays without its unused New Page", timeout: 60,
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -264,10 +264,10 @@ extension UISuites {
       }
       ctx.expectEqual(first.library.workspaces.count, workspaceCount, "no workspace made for the window")
 
-      // Both windows draw Agent hub, the last, and keep "+"; ⌘ numbers reach it from both (with nine or fewer).
+      // Neither window draws Agent hub, and ⌘ numbers don't reach it; both keep "+".
       for (name, app) in [("first", first), ("second", second)] {
-        ctx.expect(app.drawnWorkspaces.last === agents, "Agent hub is drawn last", name)
-        if app.drawnWorkspaces.count <= 9 { ctx.expect(app.numberedWorkspaceIDs.contains(agents.id), "⌘ numbers reach Agent hub", name) }
+        ctx.expect(!app.drawnWorkspaces.contains(agents), "Agent hub isn't drawn", name)
+        ctx.expect(!app.numberedWorkspaceIDs.contains(agents.id), "⌘ numbers don't reach Agent hub", name)
       }
       try await ctx.waitUntil("each window keeps its \"+\"", timeout: 4) {
         first.sidebar.dropFrames.newWorkspaceButton != nil && second.sidebar.dropFrames.newWorkspaceButton != nil
