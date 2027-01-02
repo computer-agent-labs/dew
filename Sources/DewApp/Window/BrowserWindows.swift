@@ -471,7 +471,7 @@ final class BrowserWindows {
   /// no window shows, else it closes (no throwaway workspace is
   /// made for it); in another window than the active one (whose favorite the actions keep), a favorite that left its set
   /// closes.
-  private func validateWindows() {
+  func validateWindows() {
     for entry in entries where !entry.app.isClosed {
       let app = entry.app
       var changed = false

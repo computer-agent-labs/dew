@@ -875,6 +875,84 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     }
   }
 
+  /// A workspace archived on another Mac stops its pages here (`willArchivePages`) while they're still found by their ids,
+  /// wherever each ends up in the same sync; unarchived there, it's back with them. Nothing goes back to the server.
+  func testAWorkspaceArchivedOnAnotherMacStopsItsPagesHere() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let reading = Fixture.workspace("Reading", in: a.library)
+    let shelved = Fixture.workspace("Shelved", in: a.library)
+    let stays = Fixture.tab("https://example.com/stays", title: "Stays", in: reading)
+    let movesOut = Fixture.tab("https://example.com/out", title: "Moves out", in: reading)
+    let movesIn = Fixture.tab("https://example.com/in", title: "Moves in", in: work)
+    let movesLater = Fixture.tab("https://example.com/later", title: "Moves later", in: work)
+    let other = Fixture.tab("https://example.com/other", title: "Other", in: work)
+    Fixture.tab("https://example.com/shelved", title: "Shelved page", in: shelved)
+    var stopped: [[String]] = []
+    b.configureLive = { [unowned self] live in
+      live.willArchivePages = { pages in
+        XCTAssertTrue(pages.allSatisfy { self.b.library.tab(withID: $0.id) === $0 }, "still found by their ids")
+        stopped.append(pages.compactMap(\.title).sorted())
+      }
+    }
+    try await a.start()
+    try await b.start()
+    XCTAssertEqual(stopped, [])
+    let actions = BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects())
+    b.loaded = Set(b.library.workspaces.flatMap(\.tabs).map(\.id))
+
+    actions.archiveWorkspace(shelved)
+    work.insertIntoTabs(movesOut, at: 0)
+    reading.insertIntoTabs(movesIn, at: 0)
+    actions.archiveWorkspace(reading)
+    try await exchange()
+    XCTAssertEqual(stopped, [["Moves in", "Shelved page", "Stays"]], "not the one moved out as its workspace was archived")
+    let there = try XCTUnwrap(b.library.archivedWorkspaces.first { $0.id == reading.id })
+    XCTAssertEqual(Set(there.tabs.map(\.id)), [stays.id, movesIn.id])
+    XCTAssertTrue(there.tabs.allSatisfy { !$0.liveState.pendingDeletion }, "none marked done")
+
+    reading.insertIntoTabs(movesLater, at: 0)
+    try await exchange()
+    XCTAssertEqual(stopped.dropFirst(), [["Moves later"]], "moved to one archived already")
+
+    // Nothing of it goes back up.
+    func rows() -> [String: Int] {
+      Dictionary(uniqueKeysWithValues: (server.rows("workspace") + server.rows("page")).map { ("\($0.collection)/\($0.id)", $0.seq) })
+    }
+    let pushed = rows()
+    try await b.round()
+    XCTAssertFalse(b.live.state.hasPending)
+    XCTAssertEqual(rows(), pushed)
+
+    actions.unarchiveWorkspace(reading)
+    try await exchange()
+    let back = try XCTUnwrap(b.library.workspaces.first { $0.id == reading.id })
+    XCTAssertEqual(Set(back.tabs.map(\.id)), [stays.id, movesIn.id, movesLater.id])
+    XCTAssertEqual(stopped.count, 2, "nothing to stop on the way back")
+    XCTAssertEqual(b.library.tab(withID: other.id)?.workspace?.id, work.id)
+  }
+
+  /// The archive reaches a Mac whose sync was off meanwhile: its first sync after stops the pages opened since.
+  func testAnArchiveMissedWhileSyncWasOffStopsThePagesAtTheNextSync() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    Fixture.tab("https://example.com/work", title: "Work page", in: work)
+    let reading = Fixture.workspace("Reading", in: a.library)
+    Fixture.tab("https://example.com/reading", title: "Reading page", in: reading)
+    var stopped: [String] = []
+    b.configureLive = { live in live.willArchivePages = { stopped += $0.compactMap(\.title) } }
+    try await a.start()
+    try await b.start()
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects()).archiveWorkspace(reading)
+    try await a.round()
+    XCTAssertEqual(stopped, [])
+
+    try await b.relaunch()
+    try await b.round()
+    XCTAssertEqual(stopped, ["Reading page"])
+    XCTAssertEqual(b.library.archivedWorkspaces.map(\.id), [reading.id])
+  }
+
   func testATiedEmptyFolderDropKeepsItsOrderLocal() async throws {
     let work = Fixture.workspace("Work", in: a.library)
     let anchor = Fixture.tab("https://example.com/anchor", title: "Anchor", in: work)

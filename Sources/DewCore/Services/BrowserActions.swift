@@ -2371,12 +2371,7 @@ public final class BrowserActions {
       Analytics.capture(.workspaceArchived)
       hints.signal(.workspaceArchived)
     }
-    let tabs = ws.tabs
-    for tab in tabs {
-      fx.closePeekQuietly(of: tab, comesBack: true)
-      fx.unload(tab)
-      fx.closePopups(ofUnloaded: tab)
-    }
+    stopPages(ws.tabs)
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     let home = leaveWorkspace(ws)
     WorkspaceArchivalUseCase.archive(ws, in: library)
@@ -2395,6 +2390,17 @@ public final class BrowserActions {
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
   }
 
+  /// Pages whose workspace is archived (here, or on another Mac: `LiveSyncApplier.willArchivePages`) or deleted stop
+  /// running, whatever they're doing, with their mini-windows, pop-ups and Peeks. `peeksComeBack`: a Peek opens again with
+  /// its page once the workspace is back.
+  public func stopPages(_ pages: [BrowserTab], peeksComeBack: Bool = true) {
+    for tab in pages {
+      fx.closePeekQuietly(of: tab, comesBack: peeksComeBack)
+      fx.unload(tab)
+      fx.closePopups(ofUnloaded: tab)
+    }
+  }
+
   public func unarchiveWorkspace(_ ws: Workspace) {
     guard library.archivedWorkspaces.contains(ws) else { return }
     for tab in ws.tabs { tab.liveState.pendingDeletion = false }
@@ -2409,11 +2415,7 @@ public final class BrowserActions {
     let originalIndex = library.workspaces.firstIndex(of: ws)
     let wasArchived = ws.archivedTimestamp != nil
     let canUndo = undoable && originalIndex != nil && !ws.isPrivate
-    for tab in ws.tabs {
-      fx.closePeekQuietly(of: tab, comesBack: canUndo)
-      fx.unload(tab)
-      fx.closePopups(ofUnloaded: tab)
-    }
+    stopPages(ws.tabs, peeksComeBack: canUndo)
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
     // Its "always open in" rules go with it (nothing is kept); Undo brings them back, and the
     // Preferred workspace for links from other apps when it was this one.
