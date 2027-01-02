@@ -1856,7 +1856,13 @@ public final class MockExtensionsController: ExtensionsController {
   public func setEnabled(_ id: String, enabled: Bool) async throws {
     try await setEnabled(id, enabled: enabled, refresh: true)
   }
+  /// Thrown by the next `setEnabled` (tests: Chrome refused it).
+  public var setEnabledError: (any Error)?
   public func setEnabled(_ id: String, enabled: Bool, refresh: Bool) async throws {
+    if let setEnabledError {
+      self.setEnabledError = nil
+      throw setEnabledError
+    }
     guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
     // As Chrome: an extension waiting for its new permissions stays off until they're accepted.
     if enabled, installed[i].needsPermissionApproval { throw MockExtensionError.needsPermissionApproval }

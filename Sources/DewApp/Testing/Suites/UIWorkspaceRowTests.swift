@@ -723,16 +723,15 @@ extension UISuites {
       let wsID = try ctx.unwrap(UUID(uuidString: home.ws), "workspace id")
       let probe = try await ctx.probeExtension()
       try await ctx.waitUntil("Dew lists the probe", timeout: 10) { model.installed.contains { $0.id == probe.id } }
-      let scopeBefore = model.scope(of: probe.id, in: wsID)
-      model.move(probe.id, to: .workspace(wsID), from: wsID)
-      model.setPinned(probe.id, in: wsID, pinned: false)
+      let profile = model.profile(of: wsID)
+      let stateBefore = model.state(probe.id, inProfile: profile)
+      model.setState(probe.id, inProfile: profile, .on)
       ctx.onCleanup {
         if system.openExtensionID(in: wsID) != nil { system.togglePopup(probe.id) }
         app.library.workspace(withID: wsID)?.liveState.editingAttribute = nil
         // The popup took the keys: the next tests' swipes and keys go to the main window only while it's key.
         w.makeKeyAndOrderFront(nil)
-        model.setPinned(probe.id, in: wsID, pinned: false)
-        model.move(probe.id, to: scopeBefore, from: wsID)
+        model.setState(probe.id, inProfile: profile, stateBefore)
       }
       @MainActor func openSettings() async throws {
         let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the title")

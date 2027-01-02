@@ -1829,7 +1829,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Extensions UX: pinned icons, manager, launcher, popups docked in the right panel.
   private func installExtensionsSystem(app: AppState, commands: CommandSystem) {
     let extensions = ExtensionsSystem(commands: commands, controller: app.engine.extensions,
-                                      userDataDirectory: options.dataDirectory)
+                                      userDataDirectory: options.dataDirectory, library: app.library)
     app.extensions = extensions
     // Extensions controlling pages (`chrome.debugger`): their page markers and Stop.
     ExtensionDebuggers.shared.connect(app.engine.extensions) { [weak app] browser in app?.runtime.tab(forBrowser: browser)?.id }
@@ -1840,7 +1840,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       AgentPresence.shared.browserRegistered(handle.id, tab: tab.id)
     }
     extensions.runtime = app.runtime
-    extensions.keepPagesThroughSwitches { [weak windows = app.services.windows] in windows?.syncVisibility() }
     extensions.personOpenedExtension = { [weak pages = app.services.extensionPagesAfterTour] id in pages?.personOpened(id) ?? false }
     // Gmail's promo stand-in follows the ad blocker pick: at launch only the flag, as `installPasswords` sends the list
     // next (the one the early launch sent, so no second broadcast); later picks through `AppState.adBlockerChoiceChanged`.
@@ -1876,6 +1875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app = self?.appState, let tab = app.pageExtensionsActOn else { return nil }
       return app.runtime.browser(for: tab)
     }
+    extensions.pageActedOn = { [weak self] in self?.appState?.pageExtensionsActOn?.id }
     extensions.openTabBehindNewPage = { [weak self] in
       guard let app = self?.appState, let tab = app.pageExtensionsActOn, tab.isNewPage,
             let handle = app.runtime.openTab(behindNewPage: tab) else { return nil }
@@ -1979,7 +1979,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       withAppAnimation(.fastSnap) { app.layout.showingExtensionPopover = hold }
     }
     extensions.openWorkspaceSettings = { [weak self] id in self?.appState?.startEditingWorkspace(id, attribute: .settings) }
-    extensions.workspacesOnProfile = { [weak self] id in self?.services?.library.workspacesUsing(profile: id).map(\.id) ?? [] }
   }
 
   // MARK: Updates

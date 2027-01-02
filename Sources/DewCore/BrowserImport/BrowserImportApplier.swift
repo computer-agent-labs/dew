@@ -24,8 +24,11 @@ import GRDB
 public struct BrowserImportTarget: Sendable, Equatable {
   /// The source profile's name; nil: Personal.
   public var profileName: String?
-  public init(profileName: String? = nil) {
+  /// The only source profile of its import: its extensions are on in every Dew profile, not only in its own.
+  public var isOnlyProfile: Bool
+  public init(profileName: String? = nil, isOnlyProfile: Bool = false) {
     self.profileName = profileName
+    self.isOnlyProfile = isOnlyProfile
   }
   public static let personal = BrowserImportTarget()
 }
@@ -65,10 +68,16 @@ public struct BrowserImportApplier {
     var summary = BrowserImportSummary(browser: payload.browser)
     summary.succeeded = payload.succeeded
     summary.failures = payload.failures
-    // Each extension's own data goes to the profile its cookies go to (below).
-    let dataProfile = (profile?.engineProfile).flatMap { if case .isolated(let id) = $0 { id } else { nil } }
+    // Extensions are per profile: with several source profiles, each one's land in its Dew profile (one made for it,
+    // or one of its name already here; Personal otherwise), from the Web Store or a folder alike (one in two source
+    // profiles lands in both: `ImportedExtension.merging`). The only source profile's land in every profile. Each one's
+    // own data goes to that Dew profile's Chromium profile, where its copy runs.
+    let extensionProfile = profile ?? target.profileName.flatMap {
+      Self.existingDewProfile(source: $0, browser: payload.browser, in: library)
+    } ?? library.personalProfile
+    let dataProfile: String? = if case .isolated(let id) = extensionProfile.engineProfile { id } else { nil }
     summary.extensions = payload.extensions.map { ext in
-      var ext = ext
+      var ext = target.isOnlyProfile ? ext.landingEverywhere() : ext.landing(in: extensionProfile.id)
       for i in ext.data.indices { ext.data[i].isolatedProfileID = dataProfile }
       return ext
     }

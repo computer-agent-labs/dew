@@ -63,7 +63,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
 
   // MARK: Changing defaults
 
-  /// Extension choices are activated everywhere and pinned. One not installed yet
+  /// Extension choices are on in every profile and pinned there. One not installed yet
   /// installs in the background, with no store page (`DefaultExtensionInstalls`), and becomes the default once it's in;
   /// until then the default stays as it was (Dew Keychain keeps filling).
   /// Dew Keychain picked again while an extension still holds the browser's password saving off: that's the answer to
@@ -105,7 +105,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       // the uninstall fails, whatever the blocker was before); its popup closes, its icons go after.
       if kind == .adBlocker, id == ExtensionDefaults.off, let removal = model.adBlockerRemoval {
         if popup?.extensionID == uBOL { closePopup() }
-        Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+        Task { await model.syncChromeEnabledState() }
         Task { @MainActor [weak self] in
           await removal.value
           if let self, model.info(uBOL) == nil { removeIconFiles(uBOL) }
@@ -113,8 +113,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       }
       // The blocker it replaces goes off: two blockers never run at once.
       if kind == .adBlocker, before != id, model.info(before) != nil {
-        model.move(before, to: .disabled, from: currentWorkspaceID)
-        Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+        model.setOn(before, false, inProfiles: model.profileIDs)
       }
       if kind == .adBlocker, id == ExtensionDefaults.builtIn, case .now(let announce) = install { installDewAdBlocker(announce: announce) }
       adoptDefault(id)
@@ -123,19 +122,17 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     if case .now(let announce) = install { installDefaultExtension(id, kind: kind, announce: announce) }
   }
 
-  /// An installed extension as the default: on everywhere and pinned.
+  /// An installed extension as the default: on and pinned in every profile.
   func adoptDefault(_ id: String) {
     guard id != ExtensionDefaults.builtIn, id != ExtensionDefaults.off, model.info(id) != nil else { return }
-    model.move(id, to: .global, from: currentWorkspaceID)
-    model.setPinned(id, in: currentWorkspaceID, pinned: true)
-    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+    model.pinEverywhere(id)
   }
 
   /// Called after installs: finishes default adoption, or offers to make a new password manager / ad blocker default.
   func handleNewlyInstalledDefaultCandidate(_ id: String) {
     guard let info = model.info(id) else { return }
     if pendingDefaultIDs.remove(id) != nil {
-      model.setPinned(id, in: currentWorkspaceID, pinned: true)
+      model.pinEverywhere(id)
       model.dismissNewExtension()
       context.showToast(ToastRequest(title: "\(info.name) was added to Dew!", icon: "checkmark.circle.fill", sentiment: .positive))
       return
@@ -175,10 +172,10 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     return false
   }
 
-  func disable(_ id: String) {
+  /// Turns an extension off in a profile (the default password manager / ad blocker asks to change it instead).
+  func disable(_ id: String, inProfile profile: UUID) {
     guard allowRemoval(of: id) else { return }
-    model.move(id, to: .disabled, from: currentWorkspaceID)
-    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+    model.setOn(id, false, inProfiles: [profile])
   }
 
   /// The default password manager / ad blocker is uninstalled too, after a question: Dew's own takes over.

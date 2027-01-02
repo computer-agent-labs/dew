@@ -150,12 +150,12 @@ final class WebKitExtensionsPerfSuites: E2ESuiteProvider {
             ctx.metric("compile.\(label).stalls_over_100ms", Double(stalls.count(over: 100)), unit: "count")
           }
           try await event("toggle_off") {
-            system.model.move(id, to: .disabled, from: app.currentWorkspaceID)
-            await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+            system.model.setOnEverywhere(id, false)
+            await system.model.syncChromeEnabledState()
           }
           try await event("toggle_on") {
-            system.model.move(id, to: .global, from: app.currentWorkspaceID)
-            await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+            system.model.setOnEverywhere(id, true)
+            await system.model.syncChromeEnabledState()
           }
           let extensions = ctx.engine.extensions
           try await extensions.uninstall(id)
@@ -347,8 +347,8 @@ final class WebKitExtensionsPerfSuites: E2ESuiteProvider {
   /// The three off or on, as Dew's menus do it (the model, then Chrome's state made to match), and until it settled.
   @MainActor static func setExtensions(_ ctx: E2EContext, _ app: AppState, on: Bool) async {
     guard let system = app.extensions else { return }
-    for (id, _) in extensions { system.model.move(id, to: on ? .global : .disabled, from: app.currentWorkspaceID) }
-    await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
+    for (id, _) in extensions { system.model.setOnEverywhere(id, on) }
+    await system.model.syncChromeEnabledState()
     _ = await settle(ctx, on ? "extensions on" : "extensions off")
   }
 

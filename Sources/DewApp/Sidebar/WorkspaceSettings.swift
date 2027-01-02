@@ -276,6 +276,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// The workspace's extensions after Incognito (`ExtensionsSettingsSlot`), 12 pt below it.
   private lazy var extensionsSection: PinnedExtensionsSection? = ExtensionShellSlots.settingsSection(app: app, workspace: workspace).map { section in
     addSubview(section)
+    // Its line or tiles changing while the popover is open (none on any more, the "Pins show" line for a new profile) size it.
+    section.changed = { [weak self] in self?.fittingSizeChanged?() }
     return section
   }
   private var extensionsHeight: CGFloat {
@@ -963,8 +965,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var action: (() -> Void)?
     // Its 50 % comes from the settings' layout (a fade with the rest as the icon picker closes).
     var isEnabledButton = true { didSet { if isEnabledButton != oldValue { Pointer.refresh(self); superview?.needsLayout = true } } }
-    private let badge = StillLayer()
-    private let initial = Label(labelWithString: "")
+    private let badge = ProfileBadge()
     private let name = Label(labelWithString: "")
     private let chevron = StillLayer()
     private var hovering = false
@@ -973,12 +974,10 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      badge.cornerRadius = 8
-      layer?.addSublayer(badge)
-      initial.font = NSFont(descriptor: DewType.font(16 * 0.55, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 16 * 0.55)
-      initial.alignment = .center
-      addSubview(initial)
+      badge.add(to: self, layer: layer)
       DewType.track(name, 13)
+      // Narrower than its words (a row with little room): cut with ….
+      name.lineBreakMode = .byTruncatingTail
       addSubview(name)
       layer?.addSublayer(chevron)
       setAccessibilityRole(.popUpButton)
@@ -1005,19 +1004,31 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     private var chevronWidth: CGFloat { chevron.bounds.width > 0 ? chevron.bounds.width : 9 }
 
+    /// The badge's room: none when it shows words alone (`show(words:)`).
+    private var badgeRoom: CGFloat { badge.isHidden ? 0 : ProfileBadge.side + 5 }
+
     override var fittingSize: NSSize {
-      NSSize(width: 7 + 16 + 5 + wordsWidth + 5 + chevronWidth + 7, height: 16 + 6)
+      NSSize(width: 7 + badgeRoom + wordsWidth + 5 + chevronWidth + 7, height: 16 + 6)
     }
 
     func show(_ profile: BrowserProfile, appearance: NSAppearance, scale: CGFloat) {
-      let color = Self.color(profile.color)
-      badge.backgroundColor = color.cgColor(in: appearance)
-      initial.stringValue = profile.initial
-      letterColor = NSColor.white.readable(on: color)  // color: words on the profile's own color
-      name.stringValue = profile.name
+      badge.show(profile, appearance: appearance)
+      badge.isHidden = false
+      showWords(profile.name, appearance: appearance, scale: scale)
+    }
+
+    /// Words with no profile's badge: an extension's profiles in Settings › Profiles ("All profiles", "Personal and
+    /// Work", "Off").
+    func show(words: String, appearance: NSAppearance, scale: CGFloat) {
+      badge.isHidden = true
+      showWords(words, appearance: appearance, scale: scale)
+    }
+
+    private func showWords(_ words: String, appearance: NSAppearance, scale: CGFloat) {
+      name.stringValue = words
       name.textColor = hovering ? .textPrimary : .textSecondary
       fadePieces()
-      setAccessibilityLabel(profile.name)
+      setAccessibilityLabel(words)
       if let image = SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .textSecondary, appearance: appearance,
                                        scale: scale) {
         image.apply(to: chevron)
@@ -1043,12 +1054,13 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
 
     override func layout() {
       super.layout()
-      badge.frame = CGRect(x: 7, y: (bounds.height - 16) / 2, width: 16, height: 16)
-      let iss = initial.intrinsicContentSize
-      initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
+      badge.place(x: 7, midY: bounds.height / 2)
       let ns = name.intrinsicContentSize
-      name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
-      let slot = CGRect(x: badge.frame.maxX + 5 + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
+      let wordsX = 7 + badgeRoom
+      // Given less than it fits (`fittingSize`): the words give up the room, cut with ….
+      let words = max(0, min(wordsWidth, bounds.width - wordsX - 5 - chevronWidth - 7))
+      name.place(text: CGRect(x: wordsX, y: (bounds.height - ns.height) / 2, width: words, height: ns.height))
+      let slot = CGRect(x: wordsX + words + 5, y: 0, width: chevronWidth, height: bounds.height)
       if let chevronSymbol {
         // Centered, on a pixel (`Rendered.origin`).
         chevron.frame = CGRect(origin: chevronSymbol.origin(centeredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)
@@ -1079,15 +1091,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       let a: Float = hovering ? 0.9 : 0.7
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      badge.opacity = a
       chevron.opacity = a
       CATransaction.commit()
       // The letter (words on its badge's color) faded on its view, as the badge is.
-      initial.textColor = letterColor
-      initial.alphaValue = CGFloat(a)
+      badge.fade(a)
     }
-    // color: words on the profile's own color
-    private var letterColor: NSColor = .white
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { if isEnabledButton { action?() } }
   }

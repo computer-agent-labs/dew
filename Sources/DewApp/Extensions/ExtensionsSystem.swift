@@ -170,6 +170,10 @@ final class ExtensionsSystem {
 
   /// The page the extension acts on (active tab's browser).
   @ObservationIgnored var activeBrowser: () -> (any BrowserHandle)? = { nil }
+  /// The page an extension's click acts on (`AppState.pageExtensionsActOn`): with a New Page's own search open in Side,
+  /// that New Page, not the active page. Its profile is the one the bar shows and a click checks. Until the app sets it:
+  /// the active page.
+  @ObservationIgnored var pageActedOn: (() -> UUID?)?
   /// The New Page in front gets a tab for the extension used on it (`TabRuntime.openTab(behindNewPage:)`), and is the
   /// page it acts on from then. Nil when it's no New Page.
   @ObservationIgnored var openTabBehindNewPage: () -> (any BrowserHandle)? = { nil }
@@ -216,9 +220,6 @@ final class ExtensionsSystem {
   /// Its extension buttons show that page's action state (icon, badge). Until the app sets it: the active page, in the
   /// current workspace's row.
   @ObservationIgnored var rowBrowser: ((UUID) -> (any BrowserHandle)?)?
-  /// The workspaces on a profile (its isolated Chromium profile gets their extensions). Until the app sets it: the
-  /// workspace with the profile's id (a profile of its own).
-  @ObservationIgnored var workspacesOnProfile: (UUID) -> [UUID] = { [$0] }
 
   var env: CommandEnvironment { commands.env }
   var context: any CommandContext { commands.env.context }
@@ -276,8 +277,6 @@ final class ExtensionsSystem {
   @ObservationIgnored var personOpenedExtension: ((String) -> Bool)?
   /// Takes the windows an extension's popup or side panel opens (`TabRuntime.keepsWindow`, `extensionPageOpened`).
   @ObservationIgnored weak var runtime: TabRuntime?
-  /// A page shown waits for its extension (`keepPagesThroughSwitches`).
-  @ObservationIgnored private var pagesWait = false
 
   /// Other browsers' extensions from folders that imports found, for `dew://unpacked-extensions` (`UnpackedExtensionsPage`).
   @ObservationIgnored let unpackedStore: UnpackedExtensionsStore
@@ -285,9 +284,13 @@ final class ExtensionsSystem {
   /// The page's rows, made when a page first shows them (`unpackedOfferForPage`).
   var unpackedOffer: ImportFolderExtensions?
 
-  init(commands: CommandSystem, controller: any ExtensionsController, userDataDirectory: URL) {
+  /// The profiles and each extension's state in them (`BrowserLibrary.extensionStates`).
+  @ObservationIgnored private(set) weak var library: BrowserLibrary?
+
+  init(commands: CommandSystem, controller: any ExtensionsController, userDataDirectory: URL, library: BrowserLibrary?) {
     self.commands = commands
     self.controller = controller
+    self.library = library
     self.iconDirectory = userDataDirectory.appendingPathComponent("ExtensionIcons", isDirectory: true)
     self.unpackedStore = UnpackedExtensionsStore(directory: userDataDirectory.appendingPathComponent("UnpackedExtensions", isDirectory: true))
     self.unpackedRecord = LaunchPrefetch.takeUnpackedRecord(for: userDataDirectory) ?? unpackedStore.load()
@@ -298,7 +301,8 @@ final class ExtensionsSystem {
       : JSONFileExtensionSettingsPersistence(url: extURL)
     let barMemory = FileExtensionsBarMemoryStore(dataDirectory: userDataDirectory,
                                                  preloaded: LaunchPrefetch.takeExtensionsBarMemory(for: userDataDirectory))
-    self.model = ExtensionsModel(controller: controller, persistence: persistence, barMemory: barMemory)
+    self.model = ExtensionsModel(controller: controller, persistence: persistence, barMemory: barMemory,
+                                host: library)
     commands.extensions = self
     // Fewer extensions open to agents (however it went): what a DevTools client may hold of them goes.
     self.model.onAgentDebugNarrowed = { AppExtras.commandLineStart?.agentDebugTurnedOff() }
@@ -321,34 +325,134 @@ final class ExtensionsSystem {
     controller.onPasswordSavingControllersChange = { [weak self] in self?.passwordDefaultMayAsk() }
     controller.onKeyBindingsChange = { [weak self] in self?.keyClashesMayChange(announce: true) }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
-    // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
+    // extensions on in that profile into it and keeps it in sync. Personal is the shared profile, where Chrome's own
+    // enable state follows Personal's.
     controller.isolatedProfileExtensions = { [weak self] profileID in
       guard let self, let profile = UUID(uuidString: profileID) else { return [] }
-      return self.model.isolatedProfileExtensionIDs(forWorkspaces: self.workspacesOnProfile(profile))
+      return self.model.isolatedProfileExtensionIDs(forProfile: profile)
     }
-    model.onSettingsChange = { [weak controller, weak self] in
-      controller?.isolatedProfileExtensionsDidChange()
-      self?.passwordAppCardMayShow()
-    }
+    model.onSettingsChange = { [weak self] in self?.statesDidChange() }
+    model.shownProfile = { [weak self] workspace in self?.shownProfile(of: workspace) }
     observeActivationForPasswordAppCard()
     watchDewKeysForClashes()
     installLiveSyncHooks()
     writeIcons()
-    model.activateDefaultsEverywhere()
-    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+    observeStates()
+    // Before the engine's first listing this does nothing; `installedDidChange` runs it again with the list.
+    Task { await model.syncChromeEnabledState() }
+  }
+
+  /// States, pins or defaults changed (here, or synced from another Mac): Chrome's enable state and the other profiles'
+  /// copies follow.
+  private func statesDidChange() {
+    controller.isolatedProfileExtensionsDidChange()
+    Task { await model.syncChromeEnabledState() }
+    // Turned off in another profile: its copy goes off there, and Chrome's own list doesn't change.
+    sidePanels.extensionsDidChange()
+    passwordAppCardMayShow()
+  }
+
+  /// States changed in the library (a profile made or deleted, a test's restore) reach Chrome and the account's records
+  /// too.
+  private func observeStates() {
+    guard let library else { return }
+    withObservationTracking { _ = library.extensionStates } onChange: { [weak self] in
+      Task { @MainActor in
+        self?.model.statesDidChange()
+        self?.statesDidChange()
+        self?.observeStates()
+      }
+    }
   }
 
   /// A SigmaOS import's extension places (`ExtensionsModel.takeSigmaOSPlaces`; `awaiting`: the extensions it's
   /// installing, placed as each comes in, `installedDidChange`); Chrome's enable state follows.
   func takeSigmaOSPlaces(_ places: SigmaOSExtensionPlaces, awaiting: Set<String> = []) {
     guard !places.isEmpty, model.takeSigmaOSPlaces(places, awaiting: awaiting) else { return }
-    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+    Task { await model.syncChromeEnabledState() }
   }
 
-  /// The default password manager / ad blocker runs in every workspace; Chrome's enable state follows.
-  func activateDefaultsEverywhere() {
-    guard !model.activateDefaultsEverywhere().isEmpty else { return }
-    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
+  // MARK: Profiles
+
+  /// The profile of the page in front (`profile(forPage:)`): its own with per-page profiles, else the current
+  /// workspace's.
+  var currentProfileID: UUID { model.profile(of: currentWorkspaceID) }
+
+  /// The profile a page runs in: its own with per-page profiles (`BrowserLibrary.profileID(of:)`), else its workspace's.
+  /// Its extensions, pins and popups are that profile's, as its Chromium profile runs that profile's copies. Nil for a
+  /// page this Mac doesn't have, or a profile it doesn't.
+  func profile(forPage id: UUID?) -> UUID? {
+    guard let id, let library, let tab = library.tab(withID: id) else { return nil }
+    let profile = library.profileID(of: tab)
+    return library.profiles.contains { $0.id == profile } ? profile : nil
+  }
+
+  /// The profile whose extensions a workspace's bar shows: in the current workspace the page a click acts on
+  /// (`pageActedOn`), so the bar, the off check and the tab a New Page gets agree; its main page's in another
+  /// (`ExtensionsModel.shownProfile`).
+  private func shownProfile(of workspace: UUID?) -> UUID? {
+    guard let workspace, let library, let ws = library.workspace(withID: workspace) else { return nil }
+    return profile(forPage: workspace == currentWorkspaceID ? (pageActedOn?() ?? context.activeTabID) : ws.primaryTab?.id)
+  }
+
+  /// The profile the manager shows when the person picked another in its menu (nil: the current workspace's). Back to
+  /// the current workspace's when the manager closes.
+  var managerProfileID: UUID?
+
+  /// The profile the manager shows.
+  var shownProfileID: UUID {
+    guard let picked = managerProfileID, profiles.contains(where: { $0.id == picked }) else { return currentProfileID }
+    return picked
+  }
+
+  /// Every profile, Personal's first.
+  var profiles: [BrowserProfile] { library?.profiles ?? [.personal()] }
+
+  /// Two or more profiles. Only then do the extension screens name one: with Personal alone there is nothing to tell
+  /// apart, so they say "On", "Turn on" and the like, without its name.
+  var namesProfiles: Bool { profiles.count > 1 }
+
+  func profileName(_ id: UUID) -> String {
+    profiles.first { $0.id == id }?.name ?? BrowserProfile.personalName
+  }
+
+  /// The profiles menu, one for every place that picks where an extension is on (a tile's Profiles submenu, Settings ›
+  /// Profiles' Extensions list, the folders page's rows): "All profiles", ticked when every profile is, a divider, then each
+  /// profile, ticked where `ticked` has it. `keepsOne`: the last ticked profile can't be unticked.
+  static func profilesMenu(_ profiles: [BrowserProfile], ticked: Set<UUID>, keepsOne: Bool = false, all: @escaping @MainActor () -> Void,
+                           pick: @escaping @MainActor (_ profile: UUID, _ wasTicked: Bool) -> Void) -> [DewMenuItem] {
+    let allTicked = profiles.allSatisfy { ticked.contains($0.id) }
+    let lone = keepsOne && profiles.filter { ticked.contains($0.id) }.count == 1
+    return [.button("All profiles", checked: allTicked, action: all), .divider] + profiles.map { profile in
+      let on = ticked.contains(profile.id)
+      return .button(profile.name, checked: on, enabled: !(on && lone)) { pick(profile.id, on) }
+    }
+  }
+
+  /// `profilesMenu` for an installed extension: a pick turns it on or off in that profile, "All profiles" on in every
+  /// one (already on everywhere, nothing changes). The default password manager / ad blocker asks to change it instead
+  /// of turning off (`disable`).
+  func profilesMenu(for id: String) -> [DewMenuItem] {
+    let profiles = profiles
+    return Self.profilesMenu(profiles, ticked: Set(profiles.map(\.id).filter { model.isOn(id, inProfile: $0) }),
+                             all: { [weak self] in self?.model.setOn(id, true, inProfiles: profiles.map(\.id)) },
+                             pick: { [weak self] profile, on in
+                               if on { self?.disable(id, inProfile: profile) } else { self?.model.setOn(id, true, inProfiles: [profile]) }
+                             })
+  }
+
+  /// Where an extension is on, in words (Settings › Profiles' Extensions list): "All profiles", the profiles' names, or
+  /// "Off"; with its one profile when it's in one only.
+  func profilesSummary(for id: String) -> (text: String, profile: BrowserProfile?) {
+    profilesSummary(of: profiles.filter { model.isOn(id, inProfile: $0.id) })
+  }
+
+  /// `on` (some of `profiles`), in words: "All profiles", their names, "Off" for none; with its one profile when it's one.
+  func profilesSummary(of on: [BrowserProfile]) -> (text: String, profile: BrowserProfile?) {
+    if on.isEmpty { return ("Off", nil) }
+    if on.count == profiles.count { return ("All profiles", nil) }
+    if on.count == 1 { return (on[0].name, on[0]) }
+    return (on.map(\.name).formatted(.list(type: .and)), nil)
   }
 
   // MARK: Action state (chrome.action setIcon / setBadgeText / setBadgeBackgroundColor / setBadgeTextColor / setTitle)
@@ -559,7 +663,7 @@ final class ExtensionsSystem {
     // goes at once, as one unpinned does).
     model.reloadInstalled()
     // A SigmaOS import's extension came in and took SigmaOS's places: Chrome's enable state follows them.
-    if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState(for: currentWorkspaceID) } }
+    if model.sigmaOSArrivals != arrivals { Task { await model.syncChromeEnabledState() } }
     // Judged on Chrome's list only (before its first listing, and after a failed one, it's empty, not "none installed").
     if model.isInstalledListCurrent { ExtensionDebuggers.shared.keep(installed: Set(model.installed.map(\.id))) }
     if !actionBuckets.isEmpty {
@@ -572,6 +676,10 @@ final class ExtensionsSystem {
     controller.isolatedProfileExtensionsDidChange()
     // WebKit pages run the same extensions (`WebKitExtensionHost`): they follow (also posted by an account's engine).
     NotificationCenter.default.post(name: .chromiumExtensionsChanged, object: nil)
+    // Chrome's own profile matches Personal: at launch the first sync runs before the engine lists anything, and an
+    // earlier build left Chrome as its last workspace had it (workspace switches no longer sync). Only when what Dew
+    // wants changed (the first listing, an install): Chrome turning one off by itself isn't fought over.
+    if model.chromeSyncNeededAfterListChange { Task { await model.syncChromeEnabledState() } }
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
     runHeldClick()
@@ -579,7 +687,6 @@ final class ExtensionsSystem {
     keyClashesMayChange(announce: true)
     if model.isInstalledListCurrent { findChromeSignInUsers() }
     sidePanels.extensionsDidChange()
-    activateDefaultsEverywhere()
     defer { passwordDefaultMayAsk() }
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
@@ -589,38 +696,14 @@ final class ExtensionsSystem {
 
   // MARK: Workspace / tab changes
 
-  /// An extension's own pages through a workspace switch that turns it off: freed before it goes, in their place in the
-  /// list, and loaded again when shown (`showPages`) once it's on. One whose extension is off in the page's own workspace
-  /// isn't kept: it goes as the extension does. A favorite shows in every workspace, so it's kept while any has it on.
-  func keepPagesThroughSwitches(showPages: @escaping () -> Void) {
-    model.onTurningOff = { [weak self] id in
-      self?.runtime?.freeExtensionPages(of: id) { [weak self] page in
-        guard let self else { return false }
-        return page.isFavorite ? model.isActiveSomewhere(id) : model.isActive(id, in: page.workspace?.id)
-      }
-    }
-    runtime?.waitsForExtension = { [weak self] page, url in
-      guard let self, let runtime, let id = ExtensionFrames.extensionID(of: url.absoluteString),
-            TabRuntime.followsWorkspace(runtime.expectedProfile(for: page)),
-            model.waitsForChrome(id, in: page.isFavorite ? currentWorkspaceID : page.workspace?.id) else { return false }
-      pagesWait = true
-      return true
-    }
-    model.onChromeSynced = { [weak self] in
-      guard let self, pagesWait else { return }
-      pagesWait = false
-      showPages()
-    }
-  }
-
-  /// Workspace switch: docked popups go back to the manager, Chrome enable state follows the workspace scope.
+  /// Workspace switch: docked popups go back to the manager. Chrome's enable state stays: it's Personal's, whichever
+  /// workspace is in front.
   func workspaceDidChange() {
     pendingOpen = nil
     closePopup(returnToManager: true)
     sidePanels.activePageDidChange()
     // The new install's greeting is the workspace it came in: the top bar stops waiting for it.
     holdTopBarForPrompt(false)
-    Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
   /// Main tab changed: the docked popup goes back to the manager; an anchored one closes, and one still being created is
@@ -675,6 +758,20 @@ final class ExtensionsSystem {
       reviewNewPermissions(id)
       return
     }
+    // The popup acts on the current page, in its workspace's profile: an extension off there (the manager shows another
+    // profile's) has no copy to open there. The toast's Turn on turns it on in that profile, as the manager does.
+    guard model.isActive(id, in: currentWorkspaceID) else {
+      let profileID = currentProfileID
+      // With Personal alone (reached only when a click held for a remembered pin runs after another Mac turned it
+      // off), no profile's name.
+      let profile = library?.profile(withID: profileID)?.name ?? "this profile"
+      let title = namesProfiles ? "\(info.name) is off in \(profile)" : "\(info.name) is off"
+      let turnOn = Toast.Action(title: "Turn on", plain: true) { [weak model] in model?.setOn(id, true, inProfiles: [profileID]) }
+      (context as? AppState)?.toasts.post(Toast(id: "extension.offInProfile", title: title,
+                                                icon: "puzzlepiece.extension.fill", showsDismissButton: true, action: turnOn))
+      return
+    }
+    // On New Page (no page yet) the click gives it a tab behind it, only once the extension is on in its profile.
     guard let tab = activeBrowser() ?? openTabBehindNewPage() else {
       context.showToast(ToastRequest(title: "Open a page first", subtitle: "\(info.name) acts on the current page.", icon: "puzzlepiece.extension.fill"))
       return
@@ -1080,19 +1177,19 @@ final class ExtensionsSystem {
                 ModalButton(title: "OK", style: .cancelAction) { [env] in env.modals.dismiss() }]), large: false))
   }
 
-  /// "Only <workspace>" (or "This workspace") / "All workspaces" / "Cancel".
-  func answerInstall(_ scope: ExtensionScope?) {
+  /// "All profiles" / "Only <profile>" (or "Add", with one profile) / "Cancel".
+  func answerInstall(_ target: ExtensionInstallTarget?) {
     guard let request = pendingInstall else { return }
     // An outside agent's click or Return accepts nothing: the prompt stays up for the person (`OutsideAgentAccess`).
-    if scope != nil, let refusal = OutsideAgentAccess.extensionTrustRefusal(.install, outsideAgent: AgentInput.outsideAgentActive) {
+    if target != nil, let refusal = OutsideAgentAccess.extensionTrustRefusal(.install, outsideAgent: AgentInput.outsideAgentActive) {
       AgentInput.refused = refusal
       return
     }
     pendingInstall = nil
     env.modals.dismiss()
-    if let scope {
-      // Installing the chosen default password manager / ad blocker: active everywhere, whichever button.
-      model.expectInstall(request.extensionID, scope: pendingDefaultIDs.contains(request.extensionID) ? .global : scope)
+    if let target {
+      // Installing the chosen default password manager / ad blocker: on in every profile, whichever button.
+      model.expectInstall(request.extensionID, target: pendingDefaultIDs.contains(request.extensionID) ? .everywhere : target)
       request.respond(install: true)
       // That one was installed, never which (docs/analytics.md).
       Analytics.capture(.extensionInstalled)
@@ -1111,7 +1208,7 @@ final class ExtensionsSystem {
   // MARK: New permissions (an update Chrome turned off)
 
   /// Shows Dew's prompt for an extension Chrome turned off until its new permissions are accepted (Chrome's own bubble
-  /// and dialog never show). `activate`: asked from its Disabled tile, so "Allow" also turns it on in this workspace.
+  /// and dialog never show). `activate`: asked from its Off tile, so "Allow" also turns it on in that profile.
   func reviewNewPermissions(_ id: String, activate: Bool = false) {
     guard model.info(id)?.needsPermissionApproval == true else { return }
     if popup?.extensionID == id { closePopup() }
@@ -1148,11 +1245,11 @@ final class ExtensionsSystem {
       return
     }
     guard allow else { return }
-    let workspace = currentWorkspaceID
+    let profile = managerProfileID ?? currentProfileID
     let activate = permissionsPromptActivates
     Task {
       do {
-        try await model.acceptNewPermissions(id, version: version, in: workspace, activate: activate)
+        try await model.acceptNewPermissions(id, version: version, inProfile: profile, activate: activate)
         context.showToast(ToastRequest(title: "\(info.name) is on", icon: "checkmark.circle.fill", sentiment: .positive))
       } catch {
         context.showToast(ToastRequest(title: "Couldn't turn on \(info.name)", subtitle: "Try again.",
@@ -1274,12 +1371,14 @@ final class ExtensionsSystem {
   }
 
   /// Whether an extension's menus offer Details: where Chromium has a page for it. Not in a private workspace, where it
-  /// won't open one, and on a profile other than Personal only while the extension is on in one of its workspaces: the
-  /// profile gets its copy then (`isolatedProfileExtensions`), and without one Chromium shows its whole list.
+  /// won't open one, and on a profile other than Personal (the page in front's, `currentProfileID`) only while the
+  /// extension is on there: the profile gets its copy then (`isolatedProfileExtensions`), and without one Chromium shows
+  /// its whole list.
   func offersDetails(_ id: String) -> Bool {
     guard let workspace = workspace(currentWorkspaceID), !workspace.isPrivate else { return false }
-    guard workspace.hasOwnProfile, let profile = workspace.profileID else { return true }
-    return model.isolatedProfileExtensionIDs(forWorkspaces: workspacesOnProfile(profile)).contains(id)
+    let profile = currentProfileID
+    guard profile != BrowserProfile.personalID else { return true }
+    return model.isolatedProfileExtensionIDs(forProfile: profile).contains(id)
   }
 
   /// Chromium's own page for the extension, with the switches Dew's list doesn't have (site access, Allow User Scripts,
@@ -1297,7 +1396,6 @@ final class ExtensionsSystem {
 
   func workspace(_ id: UUID?) -> WorkspaceSummary? { id.flatMap { id in context.workspaces.first { $0.id == id } } }
 
-  func workspaceLabel(_ id: UUID?) -> String? { workspace(id).map { IconText.titleWithIcon($0) } }
 }
 
 extension ExtensionsSystem: ExtensionCommandHandling {

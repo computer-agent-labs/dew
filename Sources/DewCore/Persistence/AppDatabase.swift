@@ -584,6 +584,12 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v41-workspace-icon-pictures", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: workspacePictureRecordKeys)
     }
+    // Extensions per profile (`ExtensionProfileStates`; the `webext` records carry a field per profile): the account's
+    // rows an earlier build applied as workspaces' places are applied again, now as profiles' states, over this Mac's
+    // own migrated ones (`ExtensionsModel.migrateToProfiles`).
+    m.registerMigration("v42-extension-profiles", foreignKeyChecks: .immediate) { db in
+      try applyLearnedRecords(db, keys: webextRecordKeys)
+    }
     return m
   }
 
@@ -719,6 +725,9 @@ public struct AppDatabase: Sendable {
   /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
   /// `pinnedSectionRecordsSQL`).
   static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"
+  /// The live-sync records `v42-extension-profiles` applies again: the account's extensions (a range of the key's index,
+  /// as `bookmarkRecordKeys`).
+  static let webextRecordKeys = "key >= 'webext/' AND key < 'webext0'"
 
   /// The live-sync records `v34-page-profile` applies again: pages whose server copy names a profile (the stored copy
   /// is compact JSON, `LiveSyncEngine.Base`; a page without one has `"profile":null`).
@@ -749,6 +758,7 @@ public struct AppDatabase: Sendable {
     pageProfileRecordKeys,    // v34-page-profile
     workspaceThemeRecordKeys, // v39-workspace-theme
     workspacePictureRecordKeys, // v41-workspace-icon-pictures
+    webextRecordKeys,         // v42-extension-profiles
   ]
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {

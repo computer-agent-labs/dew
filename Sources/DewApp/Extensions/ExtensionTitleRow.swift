@@ -464,9 +464,9 @@ final class ExtensionIconButton: NSView {
     var isOpen = false
     var needsApproval = false
     var reportsFrame = false
-    /// Runs for this workspace's pages: Chrome has it on (`ExtensionInfo.isEnabled`, read live from the model, not
-    /// waiting on new permissions) and Dew's scope has it on here (`ExtensionsModel.isActive`, all workspaces or this
-    /// one). Its accessibility value, interactive buttons only.
+    /// Runs for this workspace's pages: it's on in the workspace's profile (`ExtensionsModel.isActive`; that profile's
+    /// copy runs, not Chrome's own, which is Personal's) and not waiting on new permissions (read live from the model).
+    /// Its accessibility value, interactive buttons only.
     var isActive = false
   }
 
@@ -513,7 +513,7 @@ final class ExtensionIconButton: NSView {
     state.isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
     state.needsApproval = system.model.shownInfo(info.id)?.needsPermissionApproval == true
     state.reportsFrame = interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID
-    if interactive, let live = system.model.shownInfo(info.id), live.isEnabled, !live.needsPermissionApproval {
+    if interactive, let live = system.model.shownInfo(info.id), !live.needsPermissionApproval {
       state.isActive = system.model.isActive(info.id, in: workspaceID)
     }
     return state
@@ -1745,8 +1745,9 @@ final class ExtensionNavButton: NSView {
 
 // MARK: - Workspace settings
 
-/// The workspace settings popover's "Extensions" section (`PinnedExtensionsSettingsSection`): its title (headline, medium),
-/// a line when none are on, then the workspace's extensions as 48 × 32 tiles (8 pt apart, rows 10 pt apart; 5 pt kept on
+/// The workspace settings popover's "Extensions on <profile>" section (`PinnedExtensionsSettingsSection`; "Extensions"
+/// with one profile): its title (headline, medium), a line when none are on (with several profiles and some on, a caption that pins show in every
+/// workspace on the profile: extensions and pins are the profile's), then the workspace's extensions as 48 × 32 tiles (8 pt apart, rows 10 pt apart; 5 pt kept on
 /// the right and below for the pin badges), "+" last; past three rows it scrolls, three rows high. A click on a tile opens
 /// the extension (the settings close first: its popup hangs from the top bar); its badge pins or unpins it.
 @MainActor
@@ -1770,6 +1771,9 @@ final class PinnedExtensionsSection: NSView {
     TileHover.key(at: sample.windowPoint, in: self?.ordered ?? [])
   }, changed: { [weak self] old, new in TileHover.show(old, new, in: self?.ordered ?? []) })
   private var observation: StateObservation?
+  /// After each change of what it shows: its height may have changed (a line or a row of tiles came or went, one of them
+  /// while the popover is open), so the popover it's in sizes again.
+  var changed: (() -> Void)?
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
     self.app = app
@@ -1800,12 +1804,15 @@ final class PinnedExtensionsSection: NSView {
     var noneInstalled: Bool
     var listed: Bool
     var pinned: [String]
+    var profile: String
+    var profiles: Int
   }
 
   private func readShown() -> Shown {
     Shown(active: system.model.activeExtensions(in: workspaceID), noneInstalled: system.model.installed.isEmpty,
           listed: system.model.isInstalledListCurrent,
-          pinned: system.model.pinnedExtensions(in: workspaceID).map(\.id))
+          pinned: system.model.pinnedExtensions(in: workspaceID).map(\.id),
+          profile: system.profileName(system.model.profile(of: workspaceID)), profiles: system.profiles.count)
   }
 
   override var isFlipped: Bool { true }
@@ -1814,8 +1821,23 @@ final class PinnedExtensionsSection: NSView {
     let active = system.model.activeExtensions(in: workspaceID).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     // Only once the engine has listed them (`isInstalledListCurrent`): before its first listing after launch the
     // list is empty, and "No extensions are on…" showed until it came, then went, the popover shrinking 24 pt.
-    empty.isHidden = !active.isEmpty || !system.model.isInstalledListCurrent
-    empty.stringValue = system.model.installed.isEmpty ? "You have no extensions installed." : "No extensions are on in this workspace."
+    // With Personal alone, no profile's name: "Extensions", "No extensions are on."
+    let profile = system.profileName(system.model.profile(of: workspaceID))
+    let names = system.namesProfiles
+    title.stringValue = names ? "Extensions on \(profile)" : "Extensions"
+    if active.isEmpty && system.model.isInstalledListCurrent {
+      empty.isHidden = false
+      DewType.track(empty, 13)
+      empty.stringValue = system.model.installed.isEmpty ? "You have no extensions installed."
+        : names ? "No extensions are on in \(profile)." : "No extensions are on."
+    } else if names {
+      // Extensions and pins are the profile's: changing them here changes its other workspaces too.
+      empty.isHidden = false
+      DewType.track(empty, 12)
+      empty.stringValue = "Pins show in every workspace on \(profile)."
+    } else {
+      empty.isHidden = true
+    }
     var keep: Set<String> = []
     ordered = active.map { info in
       keep.insert(info.id)
@@ -1835,6 +1857,7 @@ final class PinnedExtensionsSection: NSView {
     }
     needsLayout = true
     superview?.needsLayout = true
+    changed?()
     // Tiles come, go or move under a still pointer: the hover is read again once they're laid out.
     hover.syncSoon()
   }
@@ -2167,8 +2190,8 @@ final class ExtensionSettingsTile: NSView {
   }
 }
 
-/// "+" (`AddExtensionTile`): 14 pt medium in secondary on the tile's plate; its menu: another installed extension added to
-/// this workspace, "Find extensions" (the Chrome Web Store), "Manage extensions".
+/// "+" (`AddExtensionTile`): 14 pt medium in secondary on the tile's plate; its menu: another installed extension turned on
+/// in this workspace's profile, "Find extensions" (the Chrome Web Store), "Manage extensions".
 @MainActor
 final class AddExtensionTile: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -2237,13 +2260,10 @@ final class AddExtensionTile: NSView {
     let others = system.model.disabled(in: workspaceID)
     let workspaceID = workspaceID
     if !others.isEmpty {
-      items.append(.section("Add to this workspace", others.map { info in
+      let profile = system.model.profile(of: workspaceID)
+      items.append(.section(system.namesProfiles ? "Turn on in \(system.profileName(profile))" : "Turn on", others.map { info in
         .button(info.name, image: system.icon(info.id).map { MenuImages.resized($0, to: 17) }) { [weak system] in
-          guard let system else { return }
-          system.model.enableInWorkspace(info.id, workspace: workspaceID)
-          // Chrome's on/off follows, as from the manager (for the workspace in front; these settings may be another's):
-          // added to the workspace in front, it runs in its pages now, not after the next workspace switch.
-          Task { await system.model.syncChromeEnabledState(for: system.currentWorkspaceID) }
+          system?.model.setOn(info.id, true, inProfiles: [profile])
         }
       }))
       items.append(.divider)

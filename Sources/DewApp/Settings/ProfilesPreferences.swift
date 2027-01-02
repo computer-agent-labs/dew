@@ -3,9 +3,11 @@ import DewCore
 
 /// Settings › Profiles (Profiles/ProfilesPreferencesView.swift, in AppKit): a gray note, then the profiles beside every
 /// workspace with its profile, two columns of one width 24 pt apart under one line of headers, the two cards one height
-/// (the longer list's, down to the page's room, then it scrolls inside); then what a profile keeps apart.
-/// A profile's row: its badge (26 pt), name (medium, "Default" chip) over how many workspaces and favorites (caption,
-/// gray), up to four of its workspaces' icons and its ⋯ menu (rename, color, use for new workspaces, delete). A double
+/// (the longer list's, down to the page's room, then it scrolls inside); with several profiles, every extension and
+/// where it's on, full width under them (`ExtensionProfilesRow`): the whole list, the page scrolling once it's longer
+/// than the room; then what a profile keeps apart.
+/// A profile's row: its badge (26 pt), name (medium, "Default" chip) over how many workspaces, favorites and, with
+/// several profiles, extensions on in it (caption, gray), up to four of its workspaces' icons and its ⋯ menu (rename, color, use for new workspaces, delete). A double
 /// click on the name renames it in place.
 ///
 /// Tooltips: the "Default" chip's ("New workspaces start in this profile") and each workspace icon's name.
@@ -18,13 +20,16 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
   private let intro = WrapLabel(wrappingLabelWithString: "")
   private let profilesLabel = Label(labelWithString: "Profiles")
   private let workspacesLabel = Label(labelWithString: "Workspaces")
+  private let extensionsLabel = Label(labelWithString: "Extensions")
   private let newProfile = StandardButton()
   private let newIcon = StillLayer()
   private let newLabel = Label(labelWithString: "New Profile")
   private let profilesCard = ScrollingCard()
   private let workspacesCard = ScrollingCard()
+  /// Every extension and its profiles, with several profiles (hidden with one).
+  private let extensionsCard = ScrollingCard()
   private let notes: [(icon: String, text: String)] = [
-    ("person.2.circle", "Separate per profile: cookies, sign-ins, site data, favorites, and extension sign-ins."),
+    ("person.2.circle", "Separate per profile: cookies, sign-ins, site data, favorites, and extensions (on, pinned and signed in)."),
     ("square.on.square", "Shared across profiles: history, saved passwords, and installed extensions."),
   ]
   private var noteLabels: [NSTextField] = []
@@ -50,8 +55,9 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     intro.stringValue = "Workspaces on the same profile share sign-ins. Use another profile for a second account."
     profilesCard.levels = app.palette.levels
     workspacesCard.levels = app.palette.levels
+    extensionsCard.levels = app.palette.levels
     column.addSubview(intro)
-    for label in [profilesLabel, workspacesLabel] {
+    for label in [profilesLabel, workspacesLabel, extensionsLabel] {
       label.font = Settings.groupLabelFont
       column.addSubview(label)
     }
@@ -67,6 +73,8 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     column.addSubview(newProfile)
     column.addSubview(profilesCard)
     column.addSubview(workspacesCard)
+    column.addSubview(extensionsCard)
+    ViewAnchors.tag(extensionsCard, "preferences.profiles.extensions")
     for note in notes {
       let label = WrapLabel(wrappingLabelWithString: note.text)
       label.font = Settings.subtitleFont
@@ -96,6 +104,25 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       _ = library.profile(of: ws)
     }
     for p in library.profiles { _ = library.favorites(in: FavoriteScope(profileID: p.id)).count }
+    // Each extension's profiles, and its name and icon's place in the list.
+    if let system = app.extensions, library.profiles.count > 1 {
+      let model = system.model
+      _ = (model.settings.defaultPasswordManager, model.settings.defaultAdBlocker)
+      for info in model.installed {
+        _ = info.name
+        for p in library.profiles { _ = model.isOn(info.id, inProfile: p.id) }
+      }
+    }
+  }
+
+  /// The extensions listed, with several profiles: the default password manager and ad blocker first, then the rest by
+  /// name.
+  private var listedExtensions: [ExtensionInfo] {
+    guard let system = app.extensions, library.profiles.count > 1 else { return [] }
+    let model = system.model
+    let defaults = [model.settings.defaultPasswordManager, model.settings.defaultAdBlocker]
+    let byName = model.installed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    return byName.filter { defaults.contains($0.id) } + byName.filter { !defaults.contains($0.id) }
   }
 
   // MARK: Rows
@@ -128,6 +155,14 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       nameField = nil
     }
     workspacesCard.setRows(library.profileListedWorkspaces.map { ProfileWorkspaceRow(app: app, workspace: $0) })
+    let listed = listedExtensions
+    if let system = app.extensions, !listed.isEmpty {
+      extensionsCard.setRows(listed.map { ExtensionProfilesRow(app: app, system: system, info: $0) })
+    } else {
+      extensionsCard.setRows([])
+    }
+    extensionsCard.isHidden = listed.isEmpty
+    extensionsLabel.isHidden = listed.isEmpty
     needsLayout = true
     if editor != nil, let field = nameField, let window = field.window, field.currentEditor() == nil {
       window.makeFirstResponder(field)
@@ -140,6 +175,10 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     let w = workspaces.count
     var parts = [workspaces.isEmpty ? "No workspaces" : "\(w) \(w == 1 ? "workspace" : "workspaces")"]
     if favorites > 0 { parts.append("\(favorites) \(favorites == 1 ? "favorite" : "favorites")") }
+    if let model = app.extensions?.model, library.profiles.count > 1 {
+      let on = model.installed.filter { model.isOn($0.id, inProfile: profile.id) }.count
+      parts.append(on == 0 ? "No extensions" : "\(on) \(on == 1 ? "extension" : "extensions")")
+    }
     return parts.joined(separator: " · ")
   }
 
@@ -279,6 +318,8 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
 
   /// The two columns' gap, and the room under the page's last line.
   private static let columnGap: CGFloat = 24
+  /// Between the cards and the extensions' label (design rule K14: groups 24 apart).
+  private static let groupGap: CGFloat = 24
   private static let bottomRoom: CGFloat = 24
 
   override func layout() {
@@ -327,16 +368,30 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
       lines.append((label, lh, textX, icon))
     }
     let notesHeight = lines.reduce(0) { $0 + $1.height } + CGFloat(max(0, lines.count - 1)) * 4
+    // The extensions, whole (the page scrolls when they're longer than its room): their label's line 24 pt under the
+    // cards (design rule K14's gap between groups), the card 8 under it.
+    let extensionsHeight = extensionsCard.isHidden ? 0 : ceil(extensionsCard.contentHeight(width: width))
+    let extensionsBlock = extensionsCard.isHidden ? 0 : Self.groupGap + bh + 8 + extensionsHeight
     // The two cards at one size: tall enough for the longer list, down to the room the page has (then that list scrolls
     // inside its card), never under 180 pt while a list needs it.
     // A lone workspace is as tall as the profile row beside it, so the two sit centered on each other.
     workspacesCard.loneRowHeight = profilesCard.firstRowHeight(width: columnWidth)
     let needed = max(profilesCard.contentHeight(width: columnWidth), workspacesCard.contentHeight(width: columnWidth))
-    let room = bounds.height - cardsY - 16 - notesHeight - Self.bottomRoom
+    let room = bounds.height - cardsY - extensionsBlock - 16 - notesHeight - Self.bottomRoom
     let cardHeight = ceil(max(min(needed, 180), min(needed, room)))
     profilesCard.frame = CGRect(x: 0, y: cardsY, width: columnWidth, height: cardHeight)
     workspacesCard.frame = CGRect(x: rightX, y: cardsY, width: columnWidth, height: cardHeight)
-    y = cardsY + cardHeight + 16
+    y = cardsY + cardHeight
+    if !extensionsCard.isHidden {
+      y += Self.groupGap
+      extensionsLabel.textColor = Settings.secondaryText
+      let ls = extensionsLabel.intrinsicContentSize
+      extensionsLabel.frame = CGRect(x: 14 - 2, y: y + (bh - ls.height) / 2, width: ls.width, height: ls.height)
+      y += bh + 8
+      extensionsCard.frame = CGRect(x: 0, y: y, width: width, height: extensionsHeight)
+      y += extensionsHeight
+    }
+    y += 16
     let line = ceil(Settings.subtitleFont.ascender - Settings.subtitleFont.descender)
     for (k, note) in lines.enumerated() {
       note.label.frame = CGRect(x: note.textX - 2, y: y, width: width - note.textX - 14 + 4, height: note.height)
@@ -706,6 +761,109 @@ final class ProfileWorkspaceRow: NSView, ListRow {
     let ts = title.intrinsicContentSize
     let x: CGFloat = 14 + 20 + 8
     title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: min(ts.width, max(0, picker.frame.minX - 8 - x + 4)), height: ts.height)
+  }
+}
+
+/// An extension and where it's on (`ProfilesPage`, with several profiles), laid out as the workspace's row: its icon (18
+/// pt in 20), its name, what the default password manager or ad blocker is for (12 pt, gray), and at the end the
+/// workspace row's picker (`WorkspaceSettings.ProfileButton`) saying where it's on: "All profiles", its one profile
+/// (badge and name), their names, or "Off". It opens the profiles menu (`ExtensionsSystem.profilesMenu`). The default
+/// password manager and ad blocker are on in every profile: "All profiles", with no picker. 14 pt in, 6 above and below.
+// Design exception K20 (X30): an extension's on and off in each profile here as well as in the Extensions panel, so
+// Settings › Profiles shows what each profile has, as it does its workspaces (2027-01-01).
+@MainActor
+final class ExtensionProfilesRow: NSView, ListRow {
+  private let system: ExtensionsSystem
+  private let info: ExtensionInfo
+  private let icon: ExtensionIcon
+  private let title = Label(labelWithString: "")
+  private let kind = Label(labelWithString: "")
+  private let picker = WorkspaceSettings.ProfileButton()
+  /// The default password manager's and ad blocker's "All profiles", in place of the picker.
+  private let everywhere = Label(labelWithString: "All profiles")
+  /// Where it's on when the row was made (the page makes its rows again when that changes): layout shows this.
+  private let shown: (text: String, profile: BrowserProfile?)
+
+  init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo) {
+    self.system = system
+    self.info = info
+    icon = ExtensionIcon(system: system, id: info.id, size: 18)
+    shown = system.profilesSummary(for: info.id)
+    super.init(frame: .zero)
+    let settings = system.model.settings
+    kind.stringValue = info.id == settings.defaultPasswordManager ? "Passwords" : info.id == settings.defaultAdBlocker ? "Ad blocker" : ""
+    let isDefault = !kind.stringValue.isEmpty
+    addSubview(icon)
+    DewType.track(title, 13)
+    title.stringValue = info.name
+    title.lineBreakMode = .byTruncatingTail
+    addSubview(title)
+    kind.font = Settings.subtitleFont
+    kind.isHidden = !isDefault
+    addSubview(kind)
+    DewType.track(everywhere, 13)
+    everywhere.isHidden = !isDefault
+    addSubview(everywhere)
+    picker.isHidden = isDefault
+    picker.action = { [weak self] in self?.openMenu() }
+    picker.opensMenu { [weak self] in self?.menuItems ?? [] }
+    picker.setAccessibilityIdentifier("extensionProfilesPicker.\(info.id)")
+    ViewAnchors.tag(picker, "extensionProfilesPicker.\(info.id)")
+    addSubview(picker)
+    ViewAnchors.tag(self, "preferences.profiles.extension.\(info.name)")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Design rule K14's row height (the sheet's workspace rows are shorter, sized to their picker).
+  func height(width: CGFloat) -> CGFloat { max(40, max(20, picker.fittingSize.height, ceil(title.intrinsicContentSize.height)) + 12) }
+
+  private var menuItems: [DewMenuItem] { system.profilesMenu(for: info.id) }
+
+  private func openMenu() {
+    Menus.menu(menuItems).popUp(positioning: nil, at: CGPoint(x: 0, y: picker.bounds.maxY + 2), in: picker)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    icon.frame = CGRect(x: 14 + 1, y: (bounds.height - 18) / 2, width: 18, height: 18)
+    var end = bounds.width - 14
+    if picker.isHidden {
+      // Where the picker's words would end: its 7 pt padding and ⇕ past them.
+      everywhere.textColor = .textSecondary
+      let es = everywhere.intrinsicContentSize
+      end -= 7 + 9 + 5
+      everywhere.frame = CGRect(x: end - es.width + 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
+      end = everywhere.frame.minX + 2
+    } else {
+      if let profile = shown.profile {
+        picker.show(profile, appearance: appearance, scale: scale)
+      } else {
+        picker.show(words: shown.text, appearance: appearance, scale: scale)
+      }
+      let ps = picker.fittingSize
+      picker.frame = CGRect(x: end - ps.width, y: (bounds.height - ps.height) / 2, width: ps.width, height: ps.height)
+      end = picker.frame.minX
+    }
+    let x: CGFloat = 14 + 20 + 8
+    let room = max(0, end - 8 - x)
+    title.textColor = .textPrimary
+    let ts = title.intrinsicContentSize
+    kind.textColor = Settings.secondaryText
+    let ks = kind.isHidden ? .zero : kind.intrinsicContentSize
+    let kindRoom = kind.isHidden ? 0 : min(ks.width - 4 + 6, room / 2)
+    let titleWidth = min(ts.width - 4, room - kindRoom)
+    title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: titleWidth + 4, height: ts.height)
+    if !kind.isHidden {
+      // Its words on the name's baseline, 6 pt after it.
+      let ky = title.frame.minY + title.firstBaselineOffsetFromTop - kind.firstBaselineOffsetFromTop
+      kind.frame = CGRect(x: x + titleWidth + 6 - 2, y: ky, width: max(0, kindRoom - 6) + 4, height: ks.height)
+    }
   }
 }
 

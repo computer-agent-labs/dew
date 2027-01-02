@@ -450,6 +450,8 @@ public final class SessionStore {
     case SettingKey.defaultProfileId: DewStorageMigration.encode(library.defaultProfileID.uuidString)
     case SettingKey.linkPreviewMode: DewStorageMigration.encode(library.linkPreviewMode.rawValue)
     case SettingKey.tweaksOff: library.tweaksOff ? DewStorageMigration.encode(true) : nil
+    case SettingKey.extensionStates:
+      library.extensionStates.byExtension.isEmpty ? nil : DewStorageMigration.encode(library.extensionStates)
     case SettingKey.retiredAgentThreads:
       library.retiredAgentThreads.isEmpty ? nil
         : DewStorageMigration.encode(RetiredAgentThreadsSetting(
@@ -950,6 +952,7 @@ public final class SessionStore {
     var defaultProfileID: UUID?
     var currentWorkspaceID: UUID?
     var legacyExternalLinksPrivateID: UUID?
+    var extensionStates: ExtensionProfileStates
     var linkPreviewMode: LinkPreviewMode?
     var tweaksOff: Bool
     var savedFolderKeys: [UUID: Double]
@@ -1385,6 +1388,7 @@ public final class SessionStore {
       self.defaultProfileID = defaultProfileID
       self.currentWorkspaceID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
       self.legacyExternalLinksPrivateID = state[AppStateKey.legacyExternalLinksPrivateId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
+      self.extensionStates = setting(SettingKey.extensionStates, as: ExtensionProfileStates.self) ?? ExtensionProfileStates()
       self.linkPreviewMode = linkPreviewMode
       self.tweaksOff = decodedTweaksOff ?? false
       self.savedFolderKeys = savedKeys
@@ -1581,6 +1585,7 @@ public final class SessionStore {
     }
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
+      library.extensionStates = prepared.extensionStates
       if !prepared.favorites.isEmpty {
         let owners = Set(library.profiles.map(\.id))
         var sets: [FavoriteScope: [BrowserTab]] = [:]

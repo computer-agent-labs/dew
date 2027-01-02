@@ -19,55 +19,160 @@ final class LiveExtensionsRecordsTests: XCTestCase {
     return (ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(settings)), controller)
   }
 
-  func testARecordHoldsWhereItIsOnAndAWorkspaceKeptHereIsLeftOut() {
-    let synced = SyncedExtension(name: "Dark Reader", on: .workspaces, workspaces: [work: true, home: false])
-    let record = LiveSyncRecords.webextRecord(synced) { $0 == self.home }
-    XCTAssertEqual(record, ["name": .string("Dark Reader"), "on": .string("workspaces"), "pinned": .bool(false),
-                            LiveSyncRecords.workspaceField(work)!: .string("pinned")])
-    XCTAssertEqual(LiveSyncRecords.workspaceID(field: LiveSyncRecords.workspaceField(work)!), work)
-    XCTAssertTrue(record.keys.allSatisfy { $0.range(of: "^[a-zA-Z][a-zA-Z0-9]{0,39}$", options: .regularExpression) != nil })
+  /// A record holds each profile's state, and for builds from before profiles `on` and `pinned` as they read them:
+  /// everywhere (pinned in every profile), off, or "profiles" while it's on in some only.
+  func testARecordHoldsEachProfilesStateAndAnOnOlderBuildsRead() {
+    let work = UUID(), personal = BrowserProfile.personalID
+    let mixed = SyncedExtension.summarized(name: "Dark Reader", profiles: [personal.uuidString: .off, work.uuidString: .pinned],
+                                           profileIDs: [personal, work])
+    XCTAssertEqual(LiveSyncRecords.webextRecord(mixed),
+                   ["name": .string("Dark Reader"), "on": .string("profiles"), "pinned": .bool(false),
+                    LiveSyncRecords.profileField(personal.uuidString)!: .string("off"), LiveSyncRecords.profileField(work.uuidString)!: .string("pinned")])
+    XCTAssertEqual(LiveSyncRecords.profileID(field: LiveSyncRecords.profileField(work.uuidString)!), work.uuidString)
+    let pinned = SyncedExtension.summarized(name: "x", profiles: [personal.uuidString: .pinned, work.uuidString: .pinned], profileIDs: [personal, work])
+    XCTAssertEqual([pinned.on.rawValue, "\(pinned.pinned)"], ["everywhere", "true"])
+    let on = SyncedExtension.summarized(name: "x", profiles: [personal.uuidString: .pinned], profileIDs: [personal, work])
+    XCTAssertEqual([on.on.rawValue, "\(on.pinned)"], ["everywhere", "false"], "a profile with none of its own is on, not pinned")
+    let off = SyncedExtension.summarized(name: "x", profiles: [personal.uuidString: .off, work.uuidString: .off], profileIDs: [personal, work])
+    XCTAssertEqual(off.on, .off)
+    XCTAssertTrue(LiveSyncRecords.webextRecord(mixed).keys.allSatisfy { $0.range(of: "^[a-zA-Z][a-zA-Z0-9]{0,39}$", options: .regularExpression) != nil })
   }
 
-  /// A record carries at most 37 workspace fields (the server takes 40 a change), the same ones each time.
-  func testARecordCarriesAtMost37WorkspacesTheSameOnesEachTime() {
-    let many = Dictionary(uniqueKeysWithValues: (0..<45).map { _ in (UUID().uuidString, false) })
-    let record = LiveSyncRecords.webextRecord(SyncedExtension(name: "x", on: .workspaces, workspaces: many))
+  /// A record carries at most 37 profile fields (the server takes 40 a change), the same ones each time.
+  func testARecordCarriesAtMost37ProfilesTheSameOnesEachTime() {
+    let many = Dictionary(uniqueKeysWithValues: (0..<45).map { _ in (UUID().uuidString, ExtensionProfileState.on) })
+    let record = LiveSyncRecords.webextRecord(SyncedExtension(name: "x", profiles: many))
     XCTAssertEqual(record.count, 40)
-    XCTAssertEqual(LiveSyncRecords.webextRecord(SyncedExtension(name: "x", on: .workspaces, workspaces: many)), record)
+    XCTAssertEqual(LiveSyncRecords.webextRecord(SyncedExtension(name: "x", profiles: many)), record)
   }
 
   /// A value this build doesn't know (a newer build's, after a downgrade) doesn't empty `extensions.json`.
   func testAnUnknownValueDoesntEmptyTheFile() throws {
-    let json = #"{"defaultPasswordManager":"nngceckbapebfimnlniiiahkandclblb","account":{"eimadpbcbfnmbkopoojfekhnkhdbieeh":{"name":"Dark Reader","on":"somewhere"}}}"#
+    let json = #"{"defaultPasswordManager":"nngceckbapebfimnlniiiahkandclblb","account":{"eimadpbcbfnmbkopoojfekhnkhdbieeh":{"name":"Dark Reader","on":"somewhere","profiles":{"A":"sometimes","B":"pinned"}}}}"#
     let settings = try JSONDecoder().decode(ExtensionSettings.self, from: Data(json.utf8))
     XCTAssertEqual(settings.account[darkReader]?.on, .everywhere)
+    XCTAssertEqual(settings.account[darkReader]?.profiles, ["B": .pinned])
     XCTAssertEqual(settings.defaultPasswordManager, bitwarden)
   }
 
-  /// A change's fields go over this Mac's copy: another workspace's place stays, a kept workspace's isn't taken, and
-  /// moving to everywhere leaves no workspace.
-  func testFieldsMergeOverThisMacsCopy() {
-    let mine = SyncedExtension(name: "Dark Reader", on: .workspaces, workspaces: [work: false])
-    let other = UUID().uuidString, kept = UUID().uuidString
-    let merged = LiveSyncRecords.syncedExtension([LiveSyncRecords.workspaceField(other)!: .string("pinned"),
-                                                  LiveSyncRecords.workspaceField(kept)!: .string("on")],
-                                                 over: mine, id: darkReader) { $0 == kept }
-    XCTAssertEqual(merged?.workspaces, [work: false, other: true])
-    XCTAssertEqual(LiveSyncRecords.syncedExtension(["on": .string("everywhere"), "pinned": .bool(true)], over: merged, id: darkReader)?.placement,
-                   SyncedExtension(name: "", on: .everywhere, pinned: true))
-    XCTAssertNil(LiveSyncRecords.syncedExtension(["pinned": .bool(true)], over: nil, id: darkReader), "no copy and no on: nothing to make")
-    XCTAssertEqual(LiveSyncRecords.syncedExtension(["on": .string("somewhere")], over: mine, id: darkReader), mine, "a newer build's value: this Mac's stays")
+  /// `extensions.json` as a build from before profiles saves it (it keeps the top-level keys it doesn't know, and only
+  /// those): each account entry loses its `profiles`, and one it took in while it ran has none.
+  private func savedByAnOlderBuild(_ url: URL, adding added: [String: JSONValue] = [:]) throws {
+    var file = try XCTUnwrap(JSONValue.decode(Data(contentsOf: url))?.object)
+    var account = file["account"]?.object ?? [:]
+    for (id, entry) in account { account[id] = .object((entry.object ?? [:]).filter { $0.key != "profiles" }) }
+    for (id, entry) in added { account[id] = entry }
+    file["account"] = .object(account)
+    try JSONEncoder().encode(JSONValue.object(file)).write(to: url)
   }
 
-  /// A workspace this Mac showed and left goes null; one kept here is neither sent nor nulled.
-  func testAWorkspaceLeftHereGoesNullAndAKeptOneIsLeftAlone() {
-    let kept = UUID().uuidString
+  private func fileURL() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+    return dir.appendingPathComponent("extensions.json")
+  }
+
+  /// An older build ran on the data and saved `extensions.json`: an extension of the account not installed here keeps
+  /// every profile's state, and its record goes up as it was (no profile's field null). One that build took in while it
+  /// ran is kept, to install (its states come with its record again: `testAMacBackFromAnOlderBuildTakesTheAccountsNewerStates`).
+  func testAnOlderBuildsSaveKeepsTheAccountsStatesAndSendsNoNulls() throws {
+    let url = try fileURL()
+    let work = UUID(), personal = BrowserProfile.personalID
+    let host = InMemoryExtensionProfilesHost()
+    host.extensionProfileIDs = [personal, work]
+    let controller = MockExtensionsController(sample: false)
+    let before = ExtensionsModel(controller: controller, persistence: JSONFileExtensionSettingsPersistence(url: url), host: host)
+    let states: [String: ExtensionProfileState] = [personal.uuidString: .pinned, work.uuidString: .off]
+    before.takeSynced(darkReader, SyncedExtension(name: "Dark Reader", profiles: states))
+    let shown = LiveSyncRecords.webextRecord(try XCTUnwrap(before.syncedExtensions[darkReader]))
+
+    try savedByAnOlderBuild(url, adding: [bitwarden: .object(["name": .string("Bitwarden"), "on": .string("everywhere"), "pinned": .bool(false)])])
+    let after = ExtensionsModel(controller: controller, persistence: JSONFileExtensionSettingsPersistence(url: url), host: host)
+    XCTAssertEqual(after.settings.account[darkReader]?.profiles, states)
+    let out = LiveSyncRecords.outgoingWebext(LiveSyncRecords.webextRecord(try XCTUnwrap(after.syncedExtensions[darkReader])), shown: shown)
+    XCTAssertFalse(out.values.contains(.null), "\(out)")
+    XCTAssertEqual(out, shown)
+    XCTAssertTrue(after.syncedInstallsWanted.contains(bitwarden), "kept, to install")
+  }
+
+  /// An older build's save of the whole library can drop its row of extension states (it writes back only the settings
+  /// it knows): they come back from `extensions.json`, which keeps a copy that build leaves alone, rather than from the
+  /// earlier builds' lists again.
+  func testStatesTheLibraryLostComeBackFromTheFileNotTheOldLists() throws {
+    let url = try fileURL()
+    let personal = BrowserProfile.personalID
+    var old = ExtensionSettings()
+    old.globalActiveIDs = [ubol]
+    old.knownIDs = [ubol]
+    JSONFileExtensionSettingsPersistence(url: url).save(old)
+    let controller = MockExtensionsController(sample: false)
+    controller.installed = [LiveMac.storeExtension(ubol, "uBlock Origin Lite")]
+    let host = InMemoryExtensionProfilesHost()
+    let model = ExtensionsModel(controller: controller, persistence: JSONFileExtensionSettingsPersistence(url: url), host: host)
+    XCTAssertTrue(model.isOn(ubol, inProfile: personal), "moved from the old lists")
+    model.setOn(ubol, false, inProfiles: [personal])
+
+    let lostRow = InMemoryExtensionProfilesHost()
+    let again = ExtensionsModel(controller: controller, persistence: JSONFileExtensionSettingsPersistence(url: url), host: lostRow)
+    XCTAssertFalse(again.isOn(ubol, inProfile: personal), "turned off since: not moved from the old lists again")
+    XCTAssertEqual(lostRow.extensionStates, host.extensionStates)
+  }
+
+  /// A row's profile fields go over this Mac's copy: another profile's state stays, a null drops one, a deleted profile's
+  /// is let go, and an `on` or `pinned` beside them (an older build's) changes nothing.
+  func testProfileFieldsMergeOverThisMacsCopy() {
+    let work = UUID().uuidString, other = UUID().uuidString, gone = UUID().uuidString
+    let mine = SyncedExtension(name: "Dark Reader", profiles: [work: .on, other: .off])
+    let taken = LiveSyncRecords.syncedExtension([LiveSyncRecords.profileField(other)!: .string("pinned"), LiveSyncRecords.profileField(gone)!: .string("on"),
+                                                 "on": .string("everywhere"), "pinned": .bool(true)],
+                                                over: mine, id: darkReader, deletedProfiles: [gone]) { _ in XCTFail("not an older build's"); return [:] }
+    XCTAssertEqual(taken?.perProfile, true)
+    XCTAssertEqual(taken?.synced.profiles, [work: .on, other: .pinned])
+    let dropped = LiveSyncRecords.syncedExtension([LiveSyncRecords.profileField(work)!: .null], over: taken?.synced, id: darkReader) { _ in [:] }
+    XCTAssertEqual(dropped?.synced.profiles, [other: .pinned])
+    XCTAssertNil(LiveSyncRecords.syncedExtension(["pinned": .bool(true)], over: nil, id: darkReader) { _ in [:] }, "no copy and no on: nothing to make")
+  }
+
+  /// An older build's record (no profile fields) maps to profiles as this Mac's migration maps its own: everywhere on (and
+  /// pinned) in every profile, workspaces on in theirs (pinned where pinned), off off everywhere; its "profiles" (only a
+  /// profile-aware build writes it) changes nothing.
+  func testAnOlderBuildsRecordMapsToProfiles() {
+    let host = InMemoryExtensionProfilesHost()
+    let work = UUID(), workSpace = UUID(), homeSpace = UUID(), elsewhere = UUID()
+    host.extensionProfileIDs = [BrowserProfile.personalID, work]
+    host.workspaceProfiles = [workSpace: work, homeSpace: BrowserProfile.personalID]
+    let m = ExtensionsModel(controller: MockExtensionsController(sample: false), persistence: InMemoryExtensionSettingsPersistence(), host: host)
+    let (p, w) = (BrowserProfile.personalID.uuidString, work.uuidString)
+    func map(_ fields: LiveFields, over current: SyncedExtension? = nil) -> [String: ExtensionProfileState]? {
+      let taken = LiveSyncRecords.syncedExtension(fields, over: current, id: darkReader, mapOlder: m.profileStates(of:))
+      XCTAssertEqual(taken?.perProfile ?? false, false)
+      return taken?.synced.profiles
+    }
+    XCTAssertEqual(map(["on": .string("everywhere"), "pinned": .bool(true)]), [p: .pinned, w: .pinned])
+    XCTAssertEqual(map(["on": .string("everywhere"), "pinned": .bool(false)]), [p: .on, w: .on])
+    XCTAssertEqual(map(["on": .string("off")]), [p: .off, w: .off])
+    XCTAssertEqual(map(["on": .string("workspaces"), LiveSyncRecords.workspaceField(workSpace.uuidString)!: .string("pinned"),
+                        LiveSyncRecords.workspaceField(elsewhere.uuidString)!: .string("on")]), [p: .off, w: .pinned],
+                   "a workspace this Mac doesn't have turns nothing on")
+    XCTAssertEqual(map(["on": .string("workspaces"), LiveSyncRecords.workspaceField(homeSpace.uuidString)!: .string("on")]), [p: .on, w: .off])
+    let theirs = SyncedExtension(name: "Dark Reader", profiles: [p: .pinned, w: .on])
+    XCTAssertEqual(map(["on": .string("profiles")], over: theirs), theirs.profiles)
+    // A profile another Mac has that this one doesn't keeps its state.
+    let far = UUID().uuidString
+    XCTAssertEqual(map(["on": .string("off")], over: SyncedExtension(name: "x", profiles: [far: .pinned])), [p: .off, w: .off, far: .pinned])
+  }
+
+  /// A field this Mac showed and doesn't send any more goes null: an older build's workspace, or a deleted profile's.
+  func testAWorkspaceOrProfileLeftHereGoesNull() {
+    let work = UUID().uuidString, gone = UUID().uuidString
     let shown: LiveFields = ["on": .string("workspaces"), LiveSyncRecords.workspaceField(work)!: .string("on"),
-                             LiveSyncRecords.workspaceField(kept)!: .string("pinned")]
-    let mine: LiveFields = ["on": .string("everywhere"), "pinned": .bool(false), "name": .string("x")]
-    let out = LiveSyncRecords.outgoingWebext(mine, shown: shown) { $0 == kept }
+                             LiveSyncRecords.profileField(gone)!: .string("pinned"), LiveSyncRecords.profileField(work)!: .string("on")]
+    let mine: LiveFields = ["on": .string("everywhere"), "pinned": .bool(false), "name": .string("x"), LiveSyncRecords.profileField(work)!: .string("on")]
+    let out = LiveSyncRecords.outgoingWebext(mine, shown: shown)
     XCTAssertEqual(out[LiveSyncRecords.workspaceField(work)!], .null)
-    XCTAssertNil(out[LiveSyncRecords.workspaceField(kept)!])
+    XCTAssertEqual(out[LiveSyncRecords.profileField(gone)!], .null)
+    XCTAssertEqual(out[LiveSyncRecords.profileField(work)!], .string("on"))
   }
 
   /// What goes: a Web Store install, not an unpacked one (its id is shaped like a store id) nor a known ad blocker.
@@ -86,34 +191,47 @@ final class LiveExtensionsRecordsTests: XCTestCase {
 
   /// The engine's profile lost (every extension gone at once): not the person's uninstalls, they stay the account's.
   func testEveryExtensionGoingAtOnceKeepsThemTheAccounts() {
-    let (m, controller) = model([LiveMac.storeExtension(darkReader, "Dark Reader"), LiveMac.storeExtension(bitwarden, "Bitwarden")])
-    m.move(darkReader, to: .workspace(UUID(uuidString: work)!), from: nil)
+    let host = InMemoryExtensionProfilesHost()
+    let work = UUID()
+    host.extensionProfileIDs = [BrowserProfile.personalID, work]
+    let controller = MockExtensionsController(sample: false)
+    controller.installed = [LiveMac.storeExtension(darkReader, "Dark Reader"), LiveMac.storeExtension(bitwarden, "Bitwarden")]
+    let m = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(), host: host)
+    m.setOn(darkReader, false, inProfiles: [BrowserProfile.personalID])
+    m.setPinned(darkReader, inProfile: work, pinned: true)
     controller.installed = []
     m.reloadInstalled()
     XCTAssertEqual(Set(m.syncedExtensions.keys), [darkReader, bitwarden])
     XCTAssertEqual(m.syncedInstallsWanted, [bitwarden, darkReader].sorted())
-    // Back from the store: where it was.
+    // Back from the store: as it was in each profile.
+    host.extensionStates = ExtensionProfileStates()
     controller.installed.append(LiveMac.storeExtension(darkReader, "Dark Reader"))
     m.reloadInstalled()
-    XCTAssertEqual(m.scope(of: darkReader, in: UUID(uuidString: work)!), .workspace(UUID(uuidString: work)!))
+    XCTAssertEqual(m.state(darkReader, inProfile: BrowserProfile.personalID), .off)
+    XCTAssertEqual(m.state(darkReader, inProfile: work), .pinned)
   }
 
-  /// Another Mac's extension lands where the account has it; the default stays on everywhere here (held).
-  func testASyncedInstallLandsWhereTheAccountHasItAndTheDefaultStaysOnEverywhere() {
+  /// Another Mac's extension lands as the account has it in each profile; the default stays on in every profile here.
+  func testASyncedInstallLandsAsTheAccountHasItAndTheDefaultStaysOnEverywhere() {
+    let host = InMemoryExtensionProfilesHost()
+    let work = UUID()
+    host.extensionProfileIDs = [BrowserProfile.personalID, work]
     var settings = ExtensionSettings()
     settings.defaultPasswordManager = bitwarden
-    let (m, controller) = model([LiveMac.storeExtension(bitwarden, "Bitwarden")], settings: settings)
-    m.reloadInstalled()
-    XCTAssertTrue(m.takeSynced(darkReader, SyncedExtension(name: "Dark Reader", on: .workspaces, workspaces: [work: true])))
+    let controller = MockExtensionsController(sample: false)
+    controller.installed = [LiveMac.storeExtension(bitwarden, "Bitwarden")]
+    let m = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(settings), host: host)
+    let (p, w) = (BrowserProfile.personalID.uuidString, work.uuidString)
+    m.takeSynced(darkReader, SyncedExtension(name: "Dark Reader", profiles: [p: .off, w: .pinned]))
     XCTAssertEqual(m.syncedInstallsWanted, [darkReader])
     controller.installed.append(LiveMac.storeExtension(darkReader, "Dark Reader"))
     m.reloadInstalled()
-    let ws = UUID(uuidString: work)!
-    XCTAssertEqual(m.scope(of: darkReader, in: ws), .workspace(ws))
-    XCTAssertTrue(m.isPinned(darkReader, in: ws))
+    XCTAssertFalse(m.isOn(darkReader, inProfile: BrowserProfile.personalID))
+    XCTAssertTrue(m.isPinned(darkReader, inProfile: work))
     XCTAssertNil(m.newlyInstalledID, "quiet: no New extension! popover")
-    XCTAssertFalse(m.takeSynced(bitwarden, SyncedExtension(name: "Bitwarden", on: .off)), "the default's off isn't taken")
-    XCTAssertEqual(m.scope(of: bitwarden, in: ws), .global)
+    m.takeSynced(bitwarden, SyncedExtension(name: "Bitwarden", profiles: [p: .off, w: .off]))
+    XCTAssertTrue(m.profileIDs.allSatisfy { m.isOn(bitwarden, inProfile: $0) }, "the default stays on in every profile")
+    XCTAssertEqual(m.syncedExtensions[bitwarden]?.profiles, [p: .off, w: .off], "and the account's states aren't sent back over")
   }
 
   /// The account takes it back (another Mac installed it again) while Chrome is uninstalling it for another Mac's
@@ -187,26 +305,64 @@ final class LiveExtensionsSyncTests: XCTestCase {
 
   private func row(_ id: String) -> FakeLiveServer.Row? { server.row(LiveSyncRecords.webext, id) }
 
-  func testAnExtensionInstalledOnOneMacInstallsOnTheOtherWhereItIsOn() async throws {
-    let work = Fixture.workspace("Work", in: a.library)
+  /// A profile on both Macs (its record went with the library), Dark Reader's states in it and in Personal.
+  private func workProfile() -> BrowserProfile {
+    let work = BrowserProfile(name: "Work", color: .green)
+    a.library.addProfile(work)
+    return work
+  }
+
+  private func field(_ profile: UUID) -> String { LiveSyncRecords.profileField(profile.uuidString)! }
+
+  func testAnExtensionInstalledOnOneMacInstallsOnTheOtherAsItIsInEachProfile() async throws {
+    let work = workProfile()
+    let personal = BrowserProfile.personalID
     a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    a.extensions!.move(darkReader, to: .workspace(work.id), from: work.id)
-    a.extensions!.setPinned(darkReader, in: work.id, pinned: true)
+    a.extensions!.setOn(darkReader, false, inProfiles: [personal])
+    a.extensions!.setPinned(darkReader, inProfile: work.id, pinned: true)
     b.useExtensions()
     try await a.start()
     try await b.start()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "profiles", "mixed: older builds keep their own")
+    XCTAssertEqual(row(darkReader)?.fields[field(work.id)] as? String, "pinned")
     XCTAssertEqual(b.extensions!.syncedInstallsWanted, [darkReader])
     b.installWanted()
     await noted()
     try await b.round()
-    XCTAssertEqual(b.extensions!.scope(of: darkReader, in: work.id), .workspace(work.id))
-    XCTAssertTrue(b.extensions!.isPinned(darkReader, in: work.id))
+    XCTAssertFalse(b.extensions!.isOn(darkReader, inProfile: personal))
+    XCTAssertTrue(b.extensions!.isPinned(darkReader, inProfile: work.id))
     // Installed later on A: B gets it too.
     a.install(grammarly, "Grammarly")
     await noted()
     try await a.round()
     try await b.round()
     XCTAssertEqual(b.extensions!.syncedInstallsWanted, [grammarly])
+  }
+
+  /// A profile deleted on one Mac: its field goes null and stays so, though the other Mac kept the account's state for it
+  /// without the extension installed (its account entry, which it would otherwise send back over the null).
+  func testADeletedProfilesStateDoesntComeBackFromAMacWithoutTheExtension() async throws {
+    let work = workProfile()
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.setPinned(darkReader, inProfile: work.id, pinned: true)
+    b.useExtensions()
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.extensions!.settings.account[darkReader]?.profiles[work.id.uuidString], .pinned, "B keeps the account's")
+    a.library.removeProfile(work.id)
+    await noted()
+    for mac in [a!, b!, a!, b!] { try await mac.round() }
+    XCTAssertTrue(b.library.deletedProfileIDs.contains(work.id), "deleted on B too")
+    XCTAssertTrue(row(darkReader)?.fields[field(work.id)] is NSNull, "its field goes")
+    XCTAssertNil(b.extensions!.settings.account[darkReader]?.profiles[work.id.uuidString], "B lets it go")
+    // A later change goes up without it, from either Mac.
+    a.extensions!.setOn(darkReader, false, inProfiles: [BrowserProfile.personalID])
+    await noted()
+    for mac in [a!, b!, a!, b!] { try await mac.round() }
+    XCTAssertTrue(row(darkReader)?.fields[field(work.id)] is NSNull, "and stays null")
+    XCTAssertFalse(a.live.state.hasPending)
+    XCTAssertFalse(b.live.state.hasPending)
   }
 
   func testAnUninstallOnOneMacUninstallsOnTheOthers() async throws {
@@ -233,24 +389,143 @@ final class LiveExtensionsSyncTests: XCTestCase {
     XCTAssertTrue(b.extensions!.settings.removedByAnotherMac.isEmpty)
   }
 
-  /// Each Mac's change of place stays: A puts it in one workspace, B (before hearing of it) in another.
-  func testTwoMacsPuttingItInDifferentWorkspacesBothKeepTheirs() async throws {
-    let one = Fixture.workspace("One", in: a.library), two = Fixture.workspace("Two", in: a.library)
+  /// Each Mac's change in a profile stays: A turns it off in Work, B (before hearing of it) pins it in Personal; a profile
+  /// made on B after copies Personal's state and goes up.
+  func testTwoMacsChangingItInDifferentProfilesBothKeepTheirs() async throws {
+    let work = workProfile()
+    let personal = BrowserProfile.personalID
     a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
     b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
     try await a.start()
     try await b.start()
     try await a.round()
-    a.extensions!.move(darkReader, to: .workspace(one.id), from: one.id)
-    b.extensions!.move(darkReader, to: .workspace(two.id), from: two.id)
+    XCTAssertNotNil(b.library.profile(withID: work.id), "the profile is B's too")
+    a.extensions!.setOn(darkReader, false, inProfiles: [work.id])
+    b.extensions!.setPinned(darkReader, inProfile: personal, pinned: true)
     await noted()
     try await a.round()
     try await b.round()
     try await a.round()
     for mac in [a!, b!] {
-      XCTAssertTrue(mac.extensions!.isActive(darkReader, in: one.id), mac.deviceID)
-      XCTAssertTrue(mac.extensions!.isActive(darkReader, in: two.id), mac.deviceID)
+      XCTAssertEqual(mac.extensions!.state(darkReader, inProfile: work.id), .off, mac.deviceID)
+      XCTAssertEqual(mac.extensions!.state(darkReader, inProfile: personal), .pinned, mac.deviceID)
     }
+    let client = BrowserProfile(name: "Client", color: .blue)
+    b.library.addProfile(client)
+    await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields[field(client.id)] as? String, "pinned", "a new profile starts with Personal's")
+    XCTAssertEqual(a.extensions!.state(darkReader, inProfile: client.id), .pinned, "and A takes it with the profile")
+    XCTAssertFalse(a.live.state.hasPending)
+    XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
+  }
+
+  /// An older build's record (no profile fields) is taken as profiles' states, and this Mac's profiles go up over it;
+  /// once it has them, an older build's `on` or `pinned` changes nothing here and isn't sent back over.
+  func testAnOlderBuildsRecordMapsToProfilesAndItsLaterOnIsHeld() async throws {
+    let work = workProfile()
+    let personal = BrowserProfile.personalID
+    let ws = Fixture.workspace("Work", in: a.library)
+    ws.profileID = work.id
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await a.round()
+    // The older build's own record: made over a tombstone (an uninstall there, then an install), so it has only its fields.
+    server.injectDelete(LiveSyncRecords.webext, darkReader, device: "older-build", at: a.clock * 1000 + 9_000)
+    server.inject(LiveSyncRecords.webext, darkReader, device: "older-build", create: true,
+                  fields: ["name": "Dark Reader", "on": "workspaces", "pinned": false, LiveSyncRecords.workspaceField(ws.id.uuidString)!: "pinned"],
+                  at: a.clock * 1000 + 10_000)
+    XCTAssertNil(row(darkReader)?.fields[field(personal)], "no profile fields on the older build's record")
+    try await a.round()
+    XCTAssertEqual(a.extensions!.state(darkReader, inProfile: work.id), .pinned, "its workspace's profile")
+    XCTAssertEqual(a.extensions!.state(darkReader, inProfile: personal), .off, "off in the others")
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields[field(work.id)] as? String, "pinned", "the record gets its profiles")
+    XCTAssertEqual(row(darkReader)?.fields[field(personal)] as? String, "off")
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "profiles")
+    XCTAssertTrue(row(darkReader)?.fields[LiveSyncRecords.workspaceField(ws.id.uuidString)!] is NSNull, "the workspace's field goes")
+    // The older build then pins it everywhere: the profiles decide; this Mac keeps its own and doesn't send "profiles" back.
+    server.inject(LiveSyncRecords.webext, darkReader, device: "older-build", fields: ["on": "everywhere", "pinned": true],
+                  at: a.clock * 1000 + 20_000)
+    try await a.round()
+    try await a.round()
+    XCTAssertEqual(a.extensions!.state(darkReader, inProfile: personal), .off)
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere", "not sent back over the older build's")
+    XCTAssertFalse(a.live.state.hasPending)
+    // A real change here still goes.
+    a.extensions!.setOn(darkReader, true, inProfiles: [personal])
+    await noted()
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields[field(personal)] as? String, "on")
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere")
+  }
+
+  /// B updates to this build after it applied the account's rows as workspaces' places (`v42-extension-profiles` marks them
+  /// unapplied again): the account's states win over B's own migrated ones.
+  func testAMacThatUpdatesTakesTheAccountsRowsAgainAsProfiles() async throws {
+    let work = workProfile()
+    let personal = BrowserProfile.personalID
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.setOn(darkReader, false, inProfiles: [personal])
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    // B's own states drift (an earlier build's migration, say), then the update's migration marks the rows unapplied.
+    b.followsExtensionStates = false
+    b.library.extensionStates[darkReader, personal] = .pinned
+    b.library.extensionStates[darkReader, work.id] = .off
+    try await b.database.writer.write { db in try AppDatabase.applyLearnedRecords(db, keys: AppDatabase.webextRecordKeys) }
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    for mac in [a!, b!] {
+      XCTAssertEqual(mac.extensions!.state(darkReader, inProfile: personal), .off, "\(mac.deviceID): the account's in Personal")
+      XCTAssertEqual(mac.extensions!.state(darkReader, inProfile: work.id), .on, "\(mac.deviceID): and in Work")
+    }
+  }
+
+  /// An older build ran on B's data after B updated, and took in A's newer states: it marks the row applied, with nowhere
+  /// to keep its profile fields. Back on this build, the rows of the sets that build didn't know are applied again
+  /// (`LiveSyncLedger.applyLearnedAgain`, `v42-extension-profiles`'s), so B ends on A's newer states and sends nothing
+  /// back over them.
+  func testAMacBackFromAnOlderBuildTakesTheAccountsNewerStates() async throws {
+    let work = workProfile()
+    let personal = BrowserProfile.personalID
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.setOn(darkReader, false, inProfiles: [personal])
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(b.extensions!.state(darkReader, inProfile: personal), .off, "B on the account's states")
+
+    // The older build on B's data: it knows the sets before v42's, and takes A's change in.
+    b.extensionsOlderBuild = true
+    b.learnedRecords = AppDatabase.learnedRecordSets.firstIndex(of: AppDatabase.webextRecordKeys)!
+    try await b.relaunch()
+    a.extensions!.setPinned(darkReader, inProfile: personal, pinned: true)
+    a.extensions!.setOn(darkReader, false, inProfiles: [work.id])
+    await noted()
+    try await a.round()
+    try await b.round()
+    // It applies the row as it knows it (workspaces' places) and marks it applied.
+    try await b.database.writer.write { db in
+      try db.execute(sql: "UPDATE liveRecord SET unapplied = 0, shown = NULL WHERE \(AppDatabase.webextRecordKeys)")
+    }
+
+    b.extensionsOlderBuild = false
+    b.learnedRecords = nil
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.extensions!.state(darkReader, inProfile: personal), .pinned, "B takes A's newer states")
+    XCTAssertEqual(b.extensions!.state(darkReader, inProfile: work.id), .off)
+    XCTAssertEqual(row(darkReader)?.fields[field(personal)] as? String, "pinned", "not sent back over them")
+    XCTAssertEqual(row(darkReader)?.fields[field(work.id)] as? String, "off")
+    XCTAssertEqual(a.extensions!.state(darkReader, inProfile: personal), .pinned)
+    XCTAssertFalse(b.live.state.hasPending)
   }
 
   /// `mac`'s next sync pulls a row a page; once all of `keys` are taken in and not applied yet, its Chrome list is
@@ -276,17 +551,17 @@ final class LiveExtensionsSyncTests: XCTestCase {
 
   private func key(_ id: String) -> String { LiveRecordKey(LiveSyncRecords.webext, id).string }
 
-  /// Another Mac's new place, taken in and not applied yet when this Mac's extensions are looked at again: it isn't
-  /// taken for a workspace this Mac left, so it isn't sent back null.
-  func testAnotherMacsPlaceTakenInButNotAppliedYetIsntSentBackAsLeft() async throws {
-    let one = Fixture.workspace("One", in: a.library)
+  /// Another Mac's change, taken in and not applied yet when this Mac's extensions are looked at again: it isn't taken
+  /// for this Mac's, so it isn't sent back.
+  func testAnotherMacsChangeTakenInButNotAppliedYetIsntSentBack() async throws {
+    let work = workProfile()
     a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
     b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
     try await a.start()
     try await b.start()
     try await a.round()
     try await b.round()
-    a.extensions!.move(darkReader, to: .workspace(one.id), from: one.id)
+    a.extensions!.setPinned(darkReader, inProfile: work.id, pinned: true)
     await noted()
     try await a.round()
     // A row after it, so B's pull goes on to another page once it has A's.
@@ -294,27 +569,24 @@ final class LiveExtensionsSyncTests: XCTestCase {
     try await a.round()
     let refreshed = try await refreshingMidPull(b, once: [key(darkReader)])
     XCTAssertTrue(refreshed, "B's extensions looked at again between taking A's row and applying it")
-    XCTAssertTrue(b.extensions!.isActive(darkReader, in: one.id), "A's place applied on B")
+    XCTAssertTrue(b.extensions!.isPinned(darkReader, inProfile: work.id), "A's change applied on B")
     try await b.round()
-    let field = try XCTUnwrap(LiveSyncRecords.workspaceField(one.id.uuidString))
-    XCTAssertEqual(row(darkReader)?.fields[field] as? String, "on", "A's place stays the account's")
+    XCTAssertEqual(row(darkReader)?.fields[field(work.id)] as? String, "pinned", "A's change stays the account's")
     try await a.round()
-    XCTAssertTrue(a.extensions!.isActive(darkReader, in: one.id), "and A's")
+    XCTAssertTrue(a.extensions!.isPinned(darkReader, inProfile: work.id), "and A's")
   }
 
   /// An extension this Mac doesn't take (unpacked here under the same id) keeps the account's row as it is: another
-  /// Mac's change taken in mid-pull isn't sent back as this Mac's (newer than it is), so that Mac's later move still
+  /// Mac's change taken in mid-pull isn't sent back as this Mac's (newer than it is), so that Mac's later change still
   /// wins; and a record new to this Mac (one it never showed) isn't emptied or deleted meanwhile.
   func testAnExtensionThisMacDoesntTakeDoesntSendBackAnotherMacsChangeTakenInMidPull() async throws {
-    let one = Fixture.workspace("One", in: a.library)
     a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    a.extensions!.move(darkReader, to: .workspace(one.id), from: one.id)
     b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader", unpacked: true)])
     try await a.start()
     try await b.start()
     try await a.round()
     try await b.round()
-    a.extensions!.move(darkReader, to: .disabled, from: one.id)
+    a.extensions!.setOn(darkReader, false, inProfiles: a.extensions!.profileIDs)
     a.install(grammarly, "Grammarly")
     await noted()
     try await a.round()
@@ -325,142 +597,14 @@ final class LiveExtensionsSyncTests: XCTestCase {
     b.clock = a.clock + 100
     let refreshed = try await refreshingMidPull(b, once: [key(darkReader), key(grammarly)])
     XCTAssertTrue(refreshed, "B's extensions looked at again with both rows taken in and not applied")
-    a.extensions!.move(darkReader, to: .global, from: nil)
+    a.extensions!.setOn(darkReader, true, inProfiles: a.extensions!.profileIDs)
     await noted()
     try await a.round()
     try await b.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere", "A's later move stays the account's")
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere", "A's later change stays the account's")
     XCTAssertNil(row(grammarly)?.deletedAt, "the record new to B isn't deleted")
     XCTAssertEqual(row(grammarly)?.fields as NSDictionary?, grammarlyRow.fields as NSDictionary, "nor changed")
     XCTAssertEqual(b.extensions!.syncedInstallsWanted, [grammarly], "B takes it in as the account's")
-  }
-
-  /// On only in A's private workspace, the account's "off" held over it: B's move to everywhere, taken in on A while A's
-  /// pull is still going, isn't sent back as A's "workspaces" (off on every other Mac).
-  func testAPrivateOnlyPlaceDoesntSendBackAnotherMacsEverywhereTakenInMidPull() async throws {
-    let secret = Fixture.workspace("Secret", in: a.library)
-    secret.isPrivate = true
-    let shared = Fixture.workspace("Shared", in: a.library)
-    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
-    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    try await a.start()
-    try await b.start()
-    for mac in [b!, a!, b!, a!] {
-      await noted()
-      try await mac.round()
-    }
-    // B (which sees it nowhere) moves it to everywhere, then turns it off: A holds the account's "off".
-    for to in [ExtensionScope.global, .disabled] {
-      b.extensions!.move(darkReader, to: to, from: nil)
-      await noted()
-      try await b.round()
-      try await a.round()
-    }
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
-    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id))
-    b.extensions!.move(darkReader, to: .global, from: nil)
-    await noted()
-    try await b.round()
-    _ = Fixture.workspace("Later", in: b.library)
-    try await b.round()
-    a.clock = b.clock + 100
-    let refreshed = try await refreshingMidPull(a, once: [key(darkReader)])
-    XCTAssertTrue(refreshed, "A's extensions looked at again between taking B's row and applying it")
-    try await a.round()
-    try await b.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere", "B's move stays the account's")
-    XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id), "and on everywhere on B")
-  }
-
-  /// On only in A's private workspace: B (which can't see it) keeps the account's "workspaces" instead of sending "off",
-  /// and A's place stays through the round trips, and through B turning it off for real.
-  func testAPrivateOnlyPlaceSurvivesRoundTripsAndAnOffElsewhere() async throws {
-    let secret = Fixture.workspace("Secret", in: a.library)
-    secret.isPrivate = true
-    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
-    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    try await a.start()
-    try await b.start()
-    for mac in [b!, a!, b!, a!] {
-      await noted()
-      try await mac.round()
-    }
-    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id), "A's private place stays")
-    XCTAssertNotEqual(row(darkReader)?.fields["on"] as? String, "off", "B didn't send off")
-    // B moves it to everywhere, then turns it off: A's private place is still A's.
-    b.extensions!.move(darkReader, to: .global, from: nil)
-    await noted()
-    try await b.round()
-    try await a.round()
-    b.extensions!.move(darkReader, to: .disabled, from: nil)
-    await noted()
-    try await b.round()
-    try await a.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
-    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id), "off elsewhere leaves A's private place")
-    await noted()
-    try await a.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off", "A doesn't send its private place back as the account's")
-  }
-
-  /// A holds the account's "off" over its private place; then A's person puts it in a synced workspace: that goes up as
-  /// the account's "workspaces", and B gets it there.
-  func testAHeldOnDoesntSwallowALaterRealChange() async throws {
-    let secret = Fixture.workspace("Secret", in: a.library)
-    secret.isPrivate = true
-    let shared = Fixture.workspace("Shared", in: a.library)
-    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
-    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    try await a.start()
-    try await b.start()
-    for mac in [b!, a!, b!, a!] {
-      await noted()
-      try await mac.round()
-    }
-    // B (which sees it nowhere: it's on only in A's private workspace) moves it to everywhere, then turns it off.
-    b.extensions!.move(darkReader, to: .global, from: nil)
-    await noted()
-    try await b.round()
-    try await a.round()
-    b.extensions!.move(darkReader, to: .disabled, from: nil)
-    await noted()
-    try await b.round()
-    try await a.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
-    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id))
-    a.extensions!.move(darkReader, to: .workspace(shared.id), from: shared.id)
-    await noted()
-    try await a.round()
-    try await b.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "workspaces")
-    XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id), "B has it in Shared")
-  }
-
-  /// On everywhere on both Macs; A's person moves it into A's private workspace only: B no longer has it on everywhere.
-  func testMovingFromEverywhereToPrivateOnlyReachesTheOtherMac() async throws {
-    let secret = Fixture.workspace("Secret", in: a.library)
-    secret.isPrivate = true
-    let shared = Fixture.workspace("Shared", in: a.library)
-    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    try await a.start()
-    try await b.start()
-    for mac in [a!, b!, a!] {
-      await noted()
-      try await mac.round()
-    }
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere")
-    XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id))
-    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
-    await noted()
-    try await a.round()
-    try await b.round()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "workspaces")
-    XCTAssertFalse(b.extensions!.isActive(darkReader, in: shared.id), "off on B")
-    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id), "A's private place stays")
   }
 
   /// B's uninstall for A failed and waits; then A installs it again: B's next launch keeps it (an uninstall would take its
@@ -580,17 +724,6 @@ final class LiveExtensionsSyncTests: XCTestCase {
     try await a.round()
     XCTAssertEqual(Set(fresh.syncedExtensions.keys), [darkReader, grammarly])
     XCTAssertNil(row(darkReader)?.deletedAt)
-  }
-
-  /// A private workspace's place is this Mac's: it never reaches the record.
-  func testAPrivateWorkspacesPlaceStaysOnItsMac() async throws {
-    let secret = Fixture.workspace("Secret", in: a.library)
-    secret.isPrivate = true
-    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
-    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
-    try await a.start()
-    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "workspaces")
-    XCTAssertNil(row(darkReader)?.fields[LiveSyncRecords.workspaceField(secret.id.uuidString)!])
   }
 
   /// A new Mac's extensions join the account's, over an uninstall on another Mac too.

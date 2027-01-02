@@ -166,7 +166,7 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(library.linkRules[3].workspaceID, work, "the Work profile's site goes to its workspace")
     XCTAssertEqual(library.profile(withID: workProfile)?.sites, [])
     XCTAssertEqual(library.linkPreviewMode, .withoutRule)
-    // Earlier builds' pins, read by no build now: moved and left where they are (Dew's pins are in `ExtensionSettings`).
+    // Earlier builds' pins, read by no build now: moved and left where they are (pins are per profile now, in `extensionStates`).
     let kept = try database.writer.read { db in
       (try String.fetchOne(db, sql: "SELECT pinnedExtensionIds FROM workspace WHERE id = ?", arguments: [home.uuidString]),
        try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = ?", arguments: [SettingKey.globalPinnedExtensionIds]))

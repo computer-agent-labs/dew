@@ -1986,7 +1986,7 @@ extension UISuites {
       let probe = try await ctx.probeExtension()
       try await ctx.waitUntil("the probe in the extensions model", timeout: 10) { model.info(probe.id) != nil }
       let wsID = try ctx.unwrap(UUID(uuidString: t.ws), "the workspace's id")
-      try ctx.require(model.isActive(probe.id, in: wsID), "the probe on in this workspace at the start", "scope \(model.scope(of: probe.id, in: wsID))")
+      try ctx.require(model.isActive(probe.id, in: wsID), "the probe on in this workspace at the start", "state \(model.state(probe.id, inProfile: model.profile(of: wsID)))")
       let wasPinned = model.isPinned(probe.id, in: wsID)
       model.setPinned(probe.id, in: wsID, pinned: true)
       ctx.onCleanup { model.setPinned(probe.id, in: wsID, pinned: wasPinned) }

@@ -1192,9 +1192,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let ext = try await ctx.sidePanelExtension()
         let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
         try await ctx.waitUntil("side panel extension in the extensions model", timeout: 10) { extensions.model.info(ext.id) != nil }
-        // Active everywhere, the private workspace included.
-        extensions.model.move(ext.id, to: .global, from: workspace)
-        await extensions.model.syncChromeEnabledState(for: workspace)
+        // On in every profile, the private workspace's included.
+        _ = workspace
+        extensions.model.setOn(ext.id, true, inProfiles: extensions.model.profileIDs)
+        await extensions.model.syncChromeEnabledState()
         let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
         if app.rightPanel.isShowingOrOpening { app.rightPanel.showing = false }
 
@@ -1316,8 +1317,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let ext = try await ctx.sidePanelExtension()
         try await ctx.waitUntil("side panel extension in the extensions model", timeout: 10) { model.info(ext.id) != nil }
         let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
-        model.move(ext.id, to: .workspace(workspace), from: workspace)
-        await model.syncChromeEnabledState(for: workspace)
+        model.setOn(ext.id, true, inProfiles: [model.profile(of: workspace)])
+        await model.syncChromeEnabledState()
         try await ctx.waitUntil("side panel extension enabled in Chrome", timeout: 10) {
           await extensions.controller.refresh()
           return extensions.controller.installed.first { $0.id == ext.id }?.isEnabled == true
@@ -2659,7 +2660,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         // A leak from an earlier test would show up here (the probe disabled in Chrome) rather than as a content-script timeout.
         try ctx.require(model.isActive(probe.id, in: workspace), "probe active in this workspace at the start",
-                        "scope \(model.scope(of: probe.id, in: workspace))")
+                        "state \(model.state(probe.id, inProfile: model.profile(of: workspace)))")
         try await ctx.waitUntil("probe enabled in Chrome", timeout: 10) {
           await extensions.controller.refresh()
           return extensions.controller.installed.first { $0.id == probe.id }?.isEnabled == true
@@ -2671,24 +2672,23 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let pageResult = try await ctx.waitForJS(browser, "window.__result && window.__result.csRan && window.__result.csResponse && window.__result", timeout: 15)
         let pageTabID = pageResult["csResponse"]["tabId"].int
 
-        try await ctx.step("manager: the probe's tile in \"Active in <workspace>\", not pinned") {
-          // Scope the probe to this workspace (the manager's drag & drop), unpinned; the state restore puts it back.
-          model.move(probe.id, to: .workspace(workspace), from: workspace)
-          model.setPinned(probe.id, in: workspace, pinned: false)
-          await model.syncChromeEnabledState(for: workspace)
+        try await ctx.step("manager: the probe's tile in \"On in <profile>\", not pinned") {
+          // On in this workspace's profile (the manager's drag & drop), unpinned; the state restore puts it back.
+          model.setState(probe.id, inProfile: model.profile(of: workspace), .on)
+          await model.syncChromeEnabledState()
           if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
           if !(app.rightPanel.showing && app.rightPanel.sideViewType == .extensions) { system.env.context.toggleSideView(.extensions) }
           try await ctx.waitUntil("probe tile laid out in the manager", timeout: 5) {
             E2EViewFrames.frame(tileID, in: w) != nil && E2EViewFrames.frame(pinID, in: w) != nil
           }
           let tile = try ctx.unwrap(E2EViewFrames.frame(tileID, in: w), "tile frame")
-          let section = try ctx.unwrap(E2EViewFrames.frame("extension.section.workspace", in: w), "\"Active in\" section frame")
-          ctx.expect(section.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is in the \"Active in <workspace>\" section",
+          let section = try ctx.unwrap(E2EViewFrames.frame("extension.section.on", in: w), "\"On in\" section frame")
+          ctx.expect(section.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is in the \"On in <profile>\" section",
                      "tile \(tile), section \(section)")
-          if let global = E2EViewFrames.frame("extension.section.global", in: w) {
-            ctx.expect(!global.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is not in \"Active everywhere\"")
+          if let off = E2EViewFrames.frame("extension.section.off", in: w) {
+            ctx.expect(!off.contains(NSPoint(x: tile.midX, y: tile.midY)), "tile is not in \"Off\"")
           }
-          ctx.expectEqual(model.scope(of: probe.id, in: workspace), .workspace(workspace), "model scope = this workspace")
+          ctx.expect(model.isActive(probe.id, in: workspace), "model: on in this workspace's profile")
           // Observable outcomes are awaited (bounded), never sampled once: renders can lag while the app isn't frontmost.
           try await ctx.waitUntil("not pinned yet: model + no icon in the title pill", timeout: 5) {
             !model.isPinned(probe.id, in: workspace) && !pinnedIconShown()
@@ -2906,20 +2906,21 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         try await ctx.step("in a second window: docked there and back to its icon, that window's side view goes back once its own panel has slid shut") {
           let windows = try ctx.unwrap(app.services.windows, "windows")
-          model.move(probe.id, to: .global, from: workspace)   // active in the second window's workspace too
+          let statesBefore = model.profileStates
+          model.setOn(probe.id, true, inProfiles: model.profileIDs)   // on in the second window's workspace's profile too
           let second = try ctx.unwrap(windows.openNewWindow(presentsSearch: false), "a second browser window")
           @MainActor func putBack() async {
             if extensions.popup != nil { extensions.closePopup() }
             if second.window?.isVisible == true { second.window?.close() }
             windows.activate(app)
-            model.move(probe.id, to: .workspace(workspace), from: workspace)
-            await model.syncChromeEnabledState(for: workspace)
+            model.replaceSettings(model.settings, states: statesBefore)
+            await model.syncChromeEnabledState()
           }
           ctx.onCleanup { await putBack() }
           try await ctx.waitUntil("the second window is the active one", timeout: 5) { windows.active === second && second.window?.isVisible == true }
           let w2 = try ctx.unwrap(second.window, "the second window")
           let workspace2 = try ctx.unwrap(second.currentWorkspace?.id, "the second window's workspace")
-          await model.syncChromeEnabledState(for: workspace2)
+          await model.syncChromeEnabledState()
           let page2 = await d.e2eCreateTab(url: try ctx.fixture("/extension/page.html"), workspaceID: workspace2.uuidString, parentID: nil, select: true)
           try await ctx.waitUntil("a page shows in the second window", timeout: 10) {
             second.focusedTab?.id.uuidString == page2 && second.focusedTab.flatMap { app.runtime.browser(for: $0) }?.view.window === w2
@@ -2945,8 +2946,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(app.rightPanel.sideViewType, firstSideView, "the first window's side view untouched")
           // Back to the first window as it was, for the steps after.
           await putBack()
-          try await ctx.waitUntil("the first window active again, the probe in this workspace only", timeout: 5) {
-            windows.active === app && extensions.currentWorkspaceID == workspace && model.scope(of: probe.id, in: workspace) == .workspace(workspace)
+          try await ctx.waitUntil("the first window active again, the probe as it was", timeout: 5) {
+            windows.active === app && extensions.currentWorkspaceID == workspace && model.profileStates == statesBefore
           }
         }
 
@@ -3121,7 +3122,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         let work = UUID()
         let snapshot = SigmaOSSnapshot(sourceStoreUUID: "E2E-SIGMAOS-EXTENSIONS", currentWorkspaceID: work, workspaces: [
-          SigmaOSWorkspace(id: work, title: "Dew E2E SigmaOS Work", icon: "💼", pinnedExtensionIDs: [probe.id],
+          // Cookies of its own: a profile of its own here, so where the probe lands is that profile (extensions are per
+          // profile), and the current workspace's stays as it was.
+          SigmaOSWorkspace(id: work, title: "Dew E2E SigmaOS Work", icon: "💼", separateCookies: true, pinnedExtensionIDs: [probe.id],
                            activeExtensionIDs: [probe.id, helper, gone], tabs: [SigmaOSTab(id: UUID(), url: "https://example.com/", title: "Page")]),
         ])
         let saved = (importer.locator, importer.readSigmaOS, importer.offersSigmaOS)
@@ -3150,7 +3153,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           return SigmaOSImportScanner.Result(scan: scan, snapshot: snapshot, dataDirectory: data, extensions: found)
         }
         // Off here, so where it lands is SigmaOS's doing.
-        model.move(probe.id, to: .disabled, from: nil)
+        model.setOnEverywhere(probe.id, false)
         let elsewhere = try ctx.unwrap(extensions.currentWorkspaceID, "the current workspace")
 
         try await ctx.step("Import from SigmaOS: Workspaces and Extensions") {
@@ -3180,9 +3183,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.finishImport(flow)
         }
 
-        try await ctx.step("the probe: on and pinned in the workspace SigmaOS's became, nowhere else") {
+        try await ctx.step("the probe: on and pinned in the profile of the workspace SigmaOS's became, nowhere else") {
           ctx.expect(d.e2eWorkspaces().contains { $0.id == work.uuidString }, "the workspace came over under its SigmaOS id")
-          ctx.expectEqual(model.scope(of: probe.id, in: work), .workspace(work), "on there")
+          ctx.expect(model.isActive(probe.id, in: work), "on there")
           ctx.expect(model.isPinned(probe.id, in: work), "pinned there")
           ctx.expect(!model.isActive(probe.id, in: elsewhere), "still off where it was off")
           await d.e2eSelectWorkspace(id: work.uuidString)
@@ -3194,8 +3197,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
       }
 
       // The other browser's extensions from folders (its "Load unpacked"): the import lists one row for them, which opens
-      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every workspace), a folder gone
-      // since says why, Remove takes it out; the Extensions manager has a row back to the page.
+      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every profile: each row's picker says
+      // "All profiles", its menu picks one or several for that row, never none; once added, it says where it's on now and
+      // changes it as Settings › Profiles does), a folder gone since says why, Remove takes it out; the Extensions
+      // manager has a row back to the page.
       s.test("import: extensions from folders wait on their own page; Add loads the same folder, Remove takes it out", timeout: 150,
              requires: [.shellDriver, .commandDriver, .realEngine]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
@@ -3213,7 +3218,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let store = E2EScriptedWebStore()
         importer.webStore = store
         let recordBefore = extensions.unpackedRecord
+        // A second profile: the page says where Add lands them.
+        let work = app.actions.createProfile(name: "E2E Folders Work \(Int.random(in: 1000...9999))")
         ctx.onCleanup {
+          if app.library.profile(withID: work.id) != nil { app.actions.deleteProfile(work.id) }
           importer.locator = originalLocator
           importer.webStore = nil
           model.cancelExpectedInstall(FixtureChromeHome.extensionID)
@@ -3274,17 +3282,85 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
         }
 
-        try await ctx.step("Add loads the folder: same id, on in every workspace, quietly") {
+        // An anchor's view is the probe placed inside the control it tags.
+        @MainActor func picker(_ id: String) -> WorkspaceSettings.ProfileButton? {
+          E2EViewFrames.tagged("unpacked.profiles.\(id)", in: w)?.view.superview as? WorkspaceSettings.ProfileButton
+        }
+        @MainActor func says(_ id: String) -> String? { picker(id).flatMap { $0.isHidden ? nil : $0.accessibilityLabel() } }
+        @MainActor func menu(_ id: String) async throws -> [DewMenuEntry] {
+          let frame = try await ctx.visibleControl("unpacked.profiles.\(id)", in: w, "its profiles")
+          return try ctx.unwrap(DewBackgroundMenus.items(at: NSPoint(x: frame.midX, y: frame.midY), in: w), "its menu")
+        }
+
+        try await ctx.step("each row's picker: All profiles; its menu picks one or several for that row only, never none") {
+          ctx.expect(offer.items.allSatisfy { $0.ext.profiles.isEmpty }, "they land in every profile")
+          ctx.expect(says(tool.id) == "All profiles" && says(gone.id) == "All profiles", "both rows say All profiles",
+                     "\(says(tool.id) ?? "none"), \(says(gone.id) ?? "none")")
+          let profiles = app.library.profiles
+          ctx.expectEqual(try await menu(tool.id).map(\.title), ["All profiles"] + profiles.map(\.name), "All profiles, then each")
+          ctx.expect(try await menu(tool.id).allSatisfy(\.checked), "every one ticked")
+          // Each but Personal unticked on the first row: Personal alone is left there, and it can't be unticked. The row
+          // reads the page again after each pick, as the menu closes.
+          var left = Set(profiles.map(\.id))
+          for other in profiles where !other.isPersonal {
+            try ctx.unwrap(try await menu(tool.id).first { $0.title == other.name }, other.name).pick()
+            left.remove(other.id)
+            let expected = [false] + profiles.map { left.contains($0.id) }
+            try await ctx.waitUntil("\(other.name) unticked", timeout: 5) { (try? await menu(tool.id).map(\.checked)) == expected }
+          }
+          let personal = app.library.personalProfile.name
+          try await ctx.waitUntil("the first row says \(personal)", timeout: 5) { says(tool.id) == personal }
+          ctx.expect(offer.items.first { $0.id == tool.id }?.ext.profiles == [BrowserProfile.personalID], "Personal only")
+          // A pick on one row leaves the other alone.
+          ctx.expect(offer.items.first { $0.id == gone.id }?.ext.profiles.isEmpty == true && says(gone.id) == "All profiles",
+                     "the other row still lands in every profile")
+          ctx.expect(try await menu(tool.id).first { $0.title == personal }?.enabled == false, "the last one ticked can't be unticked")
+          try ctx.unwrap(try await menu(tool.id).first { $0.title == "All profiles" }, "All profiles").pick()
+          ctx.expect(offer.items.allSatisfy { $0.ext.profiles.isEmpty }, "All profiles again")
+          try await ctx.waitUntil("All profiles again on the first row", timeout: 5) { says(tool.id) == "All profiles" }
+          // Only Work, then Work deleted: Personal is left alone, the row has no picker, and Add (next) lands it
+          // everywhere.
+          extensions.setUnpackedProfiles([work.id], for: [tool.id])
+          try await ctx.waitUntil("the first row says \(work.name)", timeout: 5) { says(tool.id) == work.name }
+          app.actions.deleteProfile(work.id)
+          try await ctx.waitUntil("one profile: no picker", timeout: 5) { says(tool.id) == nil && says(gone.id) == nil }
+          ctx.expect(offer.items.first { $0.id == tool.id }?.ext.landing(among: model.profileIDs).profiles.isEmpty == true,
+                     "\(work.name) deleted: all profiles")
+        }
+
+        try await ctx.step("Add loads the folder: same id, on in every profile, quietly") {
           let add = try await ctx.visibleControl("unpacked.add.\(tool.id)", in: w, "Fixture Dev Tool's Add")
           await E2EInput.click(at: NSPoint(x: add.midX, y: add.midY), in: w)
           try await ctx.waitUntil("added", timeout: 30) { offer.items.first?.state == .added }
           ctx.expect(model.info(tool.id) != nil, "in Dew under its id")
           ctx.expect(model.isActive(tool.id, in: app.currentWorkspace?.id), "on here")
-          ctx.expectEqual(model.scope(of: tool.id, in: nil), .global, "on in every workspace")
+          // The only source profile's, then picked for a profile deleted since: on in every profile.
+          ctx.expectEqual(Set(model.onProfiles(tool.id)), Set(model.profileIDs), "on in every profile")
           ctx.expect(model.newlyInstalledID != tool.id, "no \"New extension!\" for it")
           ctx.expect(extensions.unpackedRecord.entries.first { $0.id == tool.id }?.addedByDew == true, "remembered as Dew's to remove")
           try await UISuites().windowAtRest(ctx, "unpacked extension added settled", in: w)
           ctx.capture(w, "unpacked-page-added")
+        }
+
+        try await ctx.step("an added row says where it's on now, and its picker turns it on or off as Settings › Profiles does") {
+          // A new profile starts with Personal's extensions: on there too.
+          let side = app.actions.createProfile(name: "E2E Folders Side \(Int.random(in: 1000...9999))")
+          ctx.onCleanup { if app.library.profile(withID: side.id) != nil { app.actions.deleteProfile(side.id) } }
+          try await ctx.waitUntil("the added row says All profiles", timeout: 5) { says(tool.id) == "All profiles" }
+          // Turned off in the new profile elsewhere (the panel, Settings): the row follows.
+          model.setOn(tool.id, false, inProfiles: [side.id])
+          let personal = app.library.personalProfile.name
+          try await ctx.waitUntil("the added row says \(personal)", timeout: 5) { says(tool.id) == personal }
+          // Its menu is Settings › Profiles': the new profile picked, on there again.
+          try ctx.unwrap(try await menu(tool.id).first { $0.title == side.name }, side.name).pick()
+          try await ctx.waitUntil("on in \(side.name) again, All profiles", timeout: 5) {
+            model.isOn(tool.id, inProfile: side.id) && says(tool.id) == "All profiles"
+          }
+          // The row not added yet still says where Add would land it.
+          ctx.expect(says(gone.id) == "All profiles", "the other row: All profiles")
+          try await UISuites().windowAtRest(ctx, "unpacked extension added, two profiles settled", in: w)
+          ctx.capture(w, "unpacked-page-added-profiles")
+          app.actions.deleteProfile(side.id)
         }
 
         try await ctx.step("a folder gone since the import: its row says so, nothing added") {

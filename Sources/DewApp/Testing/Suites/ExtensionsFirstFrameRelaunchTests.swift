@@ -148,11 +148,9 @@ final class ExtensionsFirstFrameRelaunchE2ESuites: E2ESuiteProvider {
     let icons = ExtensionsBarMemory.iconDirectory(in: directory)
     try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
     try png.write(to: icons.appendingPathComponent("\(goneID).png"))
-    var settings = extensions.model.settings
-    settings.globalActiveIDs.append(goneID)
-    settings.globalPinnedIDs.append(goneID)
-    settings.pinStamps["*/\(goneID)"] = (settings.pinStamps.values.max() ?? 0) + 1
-    JSONFileExtensionSettingsPersistence(url: directory.appendingPathComponent("extensions.json")).save(settings)
+    // Pinned in every profile, last (states are the library's, saved as this launch quits; its pin's place in
+    // extensions.json, saved now).
+    extensions.model.pinEverywhere(goneID)
     memory.save(in: directory)
   }
 }

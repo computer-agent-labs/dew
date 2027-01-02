@@ -368,7 +368,7 @@ extension UISuites {
       let info = try ctx.unwrap(ext, "the microphone extension")
       app.extensions?.model.reloadInstalled()
       // Active in every workspace, so a separate-cookies workspace's profile gets its copy.
-      if let system = app.extensions { system.model.move(info.id, to: .global, from: system.currentWorkspaceID) }
+      if let system = app.extensions { system.model.setOnEverywhere(info.id, true) }
       let origin = try ctx.unwrap(URL(string: ExtensionMediaEditor.listKey(info.id)), "its origin")
       let editor = ExtensionMediaEditor(extensionID: info.id, name: info.name, store: sites.store, engine: app.engine)
       let tree = try await ctx.workspace(d, "Separate recorder", tree: [("ext", [])], urls: [origin.appendingPathComponent("page.html")])

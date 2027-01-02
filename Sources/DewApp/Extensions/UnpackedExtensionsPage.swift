@@ -92,6 +92,9 @@ final class UnpackedExtensionsPage: NSView {
       let offer = self.system.unpackedOfferForPage()
       _ = offer.items
       _ = self.system.unpackedRecord.entries
+      _ = self.system.profiles
+      // Where each added one is on: changed in Settings › Profiles or the panel, its row follows.
+      for item in offer.items { _ = self.system.unpackedProfiles(item, offer: offer)?.text }
       _ = self.app.palette.accent
       _ = self.app.palette.levels
     }, changed: { [weak self] motion in self?.refresh(motion) })
@@ -142,9 +145,11 @@ final class UnpackedExtensionsPage: NSView {
       rows = next
       builtIDs = ids
     }
+    // With Personal alone, no row's picker: everything lands there.
     for (k, item) in items.enumerated() {
       let browser = system.unpackedRecord.entries.first { $0.id == item.id }?.browser
-      rows[k].update(item: item, offer: offer, browser: browser, open: expanded.contains(item.id), last: k == items.count - 1)
+      rows[k].update(item: item, offer: offer, browser: browser, open: expanded.contains(item.id), last: k == items.count - 1,
+                     profiles: system.unpackedProfiles(item, offer: offer))
     }
     let none = items.isEmpty
     empty.isHidden = !none
@@ -183,7 +188,8 @@ final class UnpackedExtensionsPage: NSView {
     y += th + 10
     let ih = UnpackedText.height(intro, width: width)
     UnpackedText.place(intro, x: x, y: y, width: width, height: ih)
-    y += ih + 18
+    y += ih
+    y += 18
     if !empty.isHidden {
       let eh = UnpackedText.height(empty, width: width)
       UnpackedText.place(empty, x: x, y: y, width: width, height: eh)
@@ -258,8 +264,9 @@ final class UnpackedCard: NSView {
 
 /// An extension's row (`row`): 16 pt in, 12 down; its icon (32 pt, r8), 12 pt, its name (14.5 pt semibold, one line) and,
 /// when it was off there, "off in <browser>" (12 pt tertiary, 6 pt after), with under it (2 pt) why it failed (12.5 pt
-/// orange, two lines) or what it can reach in a few words (12.5 pt gray, one line); then the chevron (22 pt; it turns
-/// over when open) and Add (92 × 28), 12 apart. Open, Chrome's lines under it, 8 pt down and 44 pt in. A hairline (primary
+/// orange, two lines) or what it can reach in a few words (12.5 pt gray, one line); with several profiles, Settings ›
+/// Profiles' picker (`WorkspaceSettings.ProfileButton`, up to half the room left, 12 pt after the text); then the chevron
+/// (22 pt, 6 pt on; it turns over when open) and Add (92 × 28), 12 apart. Open, Chrome's lines under it, 8 pt down and 44 pt in. A hairline (primary
 /// 6 %, 60 pt in) under every row but the last.
 @MainActor
 final class UnpackedRow: NSView {
@@ -273,6 +280,10 @@ final class UnpackedRow: NSView {
   private let icon = StillLayer()
   private let name = UnpackedText.line("", size: 14.5, weight: .semibold)
   private let off = UnpackedText.line("", size: 12, color: .textTertiary)
+  /// Where it's on, or where Add lands it (`ExtensionsSystem.unpackedProfiles`), as Settings › Profiles' picker; none with
+  /// one profile.
+  private let picker = WorkspaceSettings.ProfileButton()
+  private var profiles: UnpackedProfiles?
   private let summary = UnpackedText.line("", size: 12.5, color: .textSecondary)
   private let failed = UnpackedText.wrapping("", size: 12.5, color: .warningInk)
   private let chevron: UnpackedChevron
@@ -299,7 +310,10 @@ final class UnpackedRow: NSView {
     failed.maximumNumberOfLines = 2
     failed.lineBreakMode = .byTruncatingTail
     failed.cell?.truncatesLastVisibleLine = true
-    for view in [name, off, summary, failed, chevron, add, details] as [NSView] { addSubview(view) }
+    for view in [name, off, summary, failed, picker, chevron, add, details] as [NSView] { addSubview(view) }
+    picker.isHidden = true
+    picker.action = { [weak self] in self?.openMenu() }
+    picker.opensMenu { [weak self] in self?.profiles?.menu() ?? [] }
     details.isHidden = true
     divider.wantsLayer = true
     divider.autoresizingMask = [.width, .minYMargin]
@@ -309,6 +323,8 @@ final class UnpackedRow: NSView {
     ViewAnchors.tag(add, "unpacked.add.\(id)")
     ViewAnchors.tag(details, "unpacked.details.\(id)")
     ViewAnchors.tag(failed, "unpacked.failed.\(id)")
+    picker.setAccessibilityIdentifier("unpacked.profiles.\(id)")
+    ViewAnchors.tag(picker, "unpacked.profiles.\(id)")
   }
 
   @available(*, unavailable)
@@ -316,9 +332,15 @@ final class UnpackedRow: NSView {
 
   override var isFlipped: Bool { true }
 
-  func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, browser: String?, open: Bool, last: Bool) {
+  /// `profiles`: its picker (nil with one profile).
+  func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, browser: String?, open: Bool, last: Bool,
+              profiles: UnpackedProfiles?) {
     self.item = item
     self.last = last
+    self.profiles = profiles
+    picker.isHidden = profiles == nil
+    picker.isEnabledButton = profiles?.enabled ?? false
+    showPicker()
     name.stringValue = item.ext.name
     off.isHidden = item.ext.isEnabled
     off.stringValue = "off in \(browser ?? "the other browser")"
@@ -336,6 +358,22 @@ final class UnpackedRow: NSView {
     details.update(item: item, accent: accent, levels: app.palette.levels)
     if open != isOpen { setOpen(open, animation: nil) }
     needsLayout = true
+  }
+
+  /// The picker's words (and badge), so its width is known before the row is measured.
+  private func showPicker() {
+    guard let profiles else { return }
+    let scale = window?.backingScaleFactor ?? 2
+    if let profile = profiles.profile {
+      picker.show(profile, appearance: effectiveAppearance, scale: scale)
+    } else {
+      picker.show(words: profiles.text, appearance: effectiveAppearance, scale: scale)
+    }
+  }
+
+  private func openMenu() {
+    guard let profiles, profiles.enabled else { return }
+    Menus.menu(profiles.menu()).popUp(positioning: nil, at: CGPoint(x: 0, y: picker.bounds.maxY + 2), in: picker)
   }
 
   /// Chrome's lines shown or not (`if open { details(item) }`: faded in and out on the change's animation).
@@ -372,8 +410,15 @@ final class UnpackedRow: NSView {
 
   private var lastWidth: CGFloat = 0
 
-  /// The text column: what's left between the icon (32 + 12) and the chevron and Add (12 + 22 + 12 + 92), 16 in each side.
-  private func textWidth(_ width: CGFloat) -> CGFloat { max(0, width - 32 - 16 - 12 - 12 - 22 - 12 - 92 - 16) }
+  /// The text column and the picker: what's left between the icon (32 + 12) and the chevron and Add (6 + 22 + 12 + 92), 16
+  /// in each side. The picker as wide as its words, up to half of it (cut with … past that), then 12 pt, then the text.
+  private func columns(_ width: CGFloat) -> (text: CGFloat, picker: CGFloat) {
+    let room = max(0, width - 16 - 32 - 12 - 6 - 22 - 12 - 92 - 16)
+    guard !picker.isHidden else { return (max(0, room + 6 - 12), 0) }
+    let p = min(picker.fittingSize.width, (room / 2).rounded(.down))
+    return (max(0, room - p - 12), p)
+  }
+  private func textWidth(_ width: CGFloat) -> CGFloat { columns(width).text }
 
   func height(width: CGFloat) -> CGFloat {
     lastWidth = width
@@ -421,13 +466,21 @@ final class UnpackedRow: NSView {
     // From the right: Add (92 × 28), 12 pt, the chevron (22 pt).
     add.frame = CGRect(x: bounds.width - 16 - 92, y: midY - 14, width: 92, height: 28)
     chevron.frame = CGRect(x: add.frame.minX - 12 - 22, y: midY - 11, width: 22, height: 22)
+    // Its picker just before the chevron, 6 pt from it (the ⇕ inside its own 7 pt padding).
+    showPicker()
+    let (tw, pw) = columns(bounds.width)
+    if let profiles {
+      let ph = picker.fittingSize.height
+      picker.frame = CGRect(x: chevron.frame.minX - 6 - pw, y: (midY - ph / 2).rounded(), width: pw, height: ph)
+      picker.alphaValue = profiles.enabled ? 1 : 0.5
+    }
     let tx = box.maxX + 12
-    let tw = max(0, chevron.frame.minX - 12 - tx)
     let nameH = UnpackedText.size(name).height
     let second = failed.isHidden ? UnpackedText.size(summary).height : UnpackedText.height(failed, width: tw)
     let top = midY - (nameH + 2 + second) / 2
     let ns = UnpackedText.size(name)
-    let offW = off.isHidden ? 0 : UnpackedText.size(off).width + 6
+    // The name first, "off in Chrome" after it in what's left (cut with …).
+    let offW = off.isHidden ? 0 : min(UnpackedText.size(off).width + 6, max(0, tw / 2))
     let nameW = min(ns.width, max(0, tw - offW))
     name.textColor = .textPrimary
     UnpackedText.place(name, x: tx, y: top, width: nameW)

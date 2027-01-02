@@ -1,10 +1,11 @@
 import Foundation
 
-/// Dew's overlay on Chrome's installed extensions: where each is active and pinned, and the default password manager and
-/// ad blocker. Chrome's profile stays the source of truth for what is installed; this decides where
-/// each extension is active and pinned. A SigmaOS import adds its places here (`ExtensionsModel.takeSigmaOSPlaces`).
+/// Dew's overlay on Chrome's installed extensions: the default password manager / ad blocker and the ids Dew has seen.
+/// Chrome's profile stays the source of truth for what is installed; where each is on and pinned is per profile
+/// (`ExtensionProfileStates`, in the library). The per-workspace lists are earlier builds', read once to move them to
+/// profiles (`ExtensionsModel.migrateToProfiles`) and kept as they were. A SigmaOS import's places land as profiles' states (`ExtensionsModel.takeSigmaOSPlaces`).
 public struct ExtensionSettings: Codable, Equatable, Sendable {
-  /// "Active everywhere".
+  /// Earlier builds' "Active everywhere".
   public var globalActiveIDs: [String] = []
   /// Pinned in every workspace (used for globally active extensions).
   public var globalPinnedIDs: [String] = []
@@ -16,7 +17,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   public var defaultPasswordManager: String = ExtensionDefaults.builtIn
   /// `"dew"` (the built-in one), `"off"` or an extension id.
   public var defaultAdBlocker: String = ExtensionDefaults.builtIn
-  /// Extension ids seen so far: new ids that Dew didn't install itself are made active everywhere once.
+  /// Extension ids seen so far: a new one Dew didn't install itself is on (off everywhere when it came off in Chrome).
   public var knownIDs: [String] = []
   /// A password manager / ad blocker picked as the default and waiting for its install, by `ExtensionDefaultKind`'s raw
   /// value: kept, so a launch tries an install that didn't finish again.
@@ -32,9 +33,10 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// Another Mac's uninstalls not done here yet (Chrome refused, the data closed, Dew quit): tried again at the next
   /// launch, and never taken back into the account meanwhile.
   public var pendingUninstalls: [String] = []
-  /// When each pin was made, by `"<workspace id or *>/<extension id>"` (`*`: pinned everywhere): a counter, so the top
-  /// bar keeps pins in the order they were made, a new one last. Pins from before it was kept have none and come first, in
-  /// their lists' order. This Mac's own: not synced.
+  /// When each pin was made, by `"<profile id>/<extension id>"`: a counter, so the top bar keeps a profile's pins in the
+  /// order they were made, a new one last. Pins from before it was kept have none and come first, by name. Earlier builds
+  /// keyed it by workspace (`"<workspace id or *>/<extension id>"`, `*`: pinned everywhere): `migrateToProfiles` re-keys
+  /// those once. This Mac's own: not synced.
   public var pinStamps: [String: Int] = [:]
   /// Extensions the person lets agents debug (`AgentDebugExtensions`): their own menu's Let agents debug. This Mac's own,
   /// not synced (unpacked extensions aren't).
@@ -54,13 +56,23 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// they're installed here again: what Dew may offer in place of one (`ICloudPasswords.connectAsk`). This Mac's own,
   /// not synced.
   public var removedByAnotherMac: [String] = []
+  /// The per-workspace lists became per-profile states (`ExtensionsModel.migrateToProfiles`).
+  public var profilesMigrated = false
+  /// Copies for when a build from before profiles runs on the data: it keeps the keys of this file it doesn't know, and
+  /// drops what it doesn't know inside the ones it does (each `account` entry's `profiles`). Written with every save
+  /// (`ExtensionsModel.persist`): the library's states (`statesCopy`, back when that build's whole-library save drops
+  /// their row: `ExtensionsModel.restoreLostStates`) and each account entry's (`accountStates`, back on an entry it saved
+  /// without them).
+  public var statesCopy = ExtensionProfileStates()
+  public var accountStates: [String: [String: ExtensionProfileState]] = [:]
 
   public init() {}
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
     case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
-    case passwordDefaultAsked, passwordAppCardDismissed, announcedKeyClashes, removedByAnotherMac
+    case passwordDefaultAsked, passwordAppCardDismissed, announcedKeyClashes, removedByAnotherMac, profilesMigrated
+    case statesCopy, accountStates
   }
 
   public init(from decoder: any Decoder) throws {
@@ -82,6 +94,14 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     passwordAppCardDismissed = c.lenient([String].self, forKey: .passwordAppCardDismissed, in: decoder) ?? []
     announcedKeyClashes = c.lenient([String].self, forKey: .announcedKeyClashes, in: decoder) ?? []
     removedByAnotherMac = c.lenient([String].self, forKey: .removedByAnotherMac, in: decoder) ?? []
+    profilesMigrated = c.lenient(Bool.self, forKey: .profilesMigrated, in: decoder) ?? false
+    statesCopy = c.lenient(ExtensionProfileStates.self, forKey: .statesCopy, in: decoder) ?? ExtensionProfileStates()
+    let kept = c.lenient([String: [String: String]].self, forKey: .accountStates, in: decoder) ?? [:]
+    accountStates = kept.mapValues { $0.compactMapValues(ExtensionProfileState.init(rawValue:)) }
+    // An entry an older build saved has no states: the copy's (none for one it took in while it ran).
+    for (id, entry) in account where entry.profiles.isEmpty {
+      if let states = accountStates[id], !states.isEmpty { account[id]?.profiles = states }
+    }
   }
 }
 

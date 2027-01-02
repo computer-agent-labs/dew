@@ -22,7 +22,7 @@ final class PixelKitSuites: E2ESuiteProvider {
         for look in PixelKit.looks {
           await k.scenario("extensions", "extensions/manager/installed", look, reset: false)
           // A section's keys show while the pointer is over it (`hoveredSection`).
-          await k.hovered("extension.section.global", "extensions/manager/section-keys/\(look.name)")
+          await k.hovered("extension.section.on", "extensions/manager/section-keys/\(look.name)")
           if let installed = UIScenarios.Scenario(rawValue: "extensions") { await installed.reset(app: k.app); await ctx.sleep(0.4) }
           await k.scenario("extneedsyoutoast", "extensions/title-row/needs-ok", look)
           await k.scenario("extneedsyou", "extensions/manager/needs-ok", look)
@@ -130,12 +130,13 @@ final class PixelKitSuites: E2ESuiteProvider {
             logFrame("extensions/\(tag)/\(look.name)")
             // A tile hovered: its pin (an unpinned one's outline) and its hover face.
             await k.hovered("extension.tile.kbfnbcaeplbcioakkpcpgfkobkghlhen", "side-panels/extensions-tile-hover/\(tag)/\(look.name)")
-            // This workspace's zone empty: its one extension back to everywhere; then lit, as a dragged tile over it.
-            if let ws = k.app.currentWorkspace, let model = k.app.extensions?.model {
-              model.move("bmnlcjabgnpnenekpadlanbbkooimhnj", to: .global, from: ws.id)
+            // The Off zone empty: this profile's off extensions turned on; then lit, as a dragged tile over it.
+            if let system = k.app.extensions {
+              let profile = system.shownProfileID
+              for info in system.model.offExtensions(inProfile: profile) { system.model.setOn(info.id, true, inProfiles: [profile]) }
               await ctx.sleep(0.6)
               await k.shoot("side-panels/extensions-empty-zone/\(tag)/\(look.name)")
-              let zones = PixelKit.allViews(ExtensionsManager.DropZone.self, in: k.w.contentView).filter { $0.target == .workspace }
+              let zones = PixelKit.allViews(ExtensionsManager.DropZone.self, in: k.w.contentView).filter { $0.target == .off }
               for zone in zones { zone.dragging = true; zone.over = true }
               await ctx.sleep(0.4)
               await k.shoot("side-panels/extensions-lit-zone/\(tag)/\(look.name)")

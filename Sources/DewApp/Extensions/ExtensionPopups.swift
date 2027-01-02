@@ -504,28 +504,32 @@ final class ModalGlyphButton: NSView {
 
 // MARK: - Prompts
 
-/// `ExtensionInstallPromptView`: "Install <name>" — only this workspace, all workspaces, or cancel, in one row
-/// (design rule K3).
+/// `ExtensionInstallPromptView`: "Install <name>". Extensions are per profile: all profiles (the main button, Return),
+/// only the current page's profile, or cancel, in one row (design rule K3); with Personal alone, "Add" or cancel.
 @MainActor
 enum ExtensionInstallPrompt {
   static func card(app: AppState, system: ExtensionsSystem, name: String, icon: IconSpec) -> NSView {
-    // "Only <workspace>" while the row fits with it; a long name falls back to "This workspace" so the three buttons
-    // never stack (the title already says "Install").
-    if let workspace = system.workspaceLabel(system.currentWorkspaceID) {
-      let named = card(app: app, system: system, name: name, icon: icon, only: "Only \(workspace)")
-      if named.buttonsFitRow { return named }
+    guard system.namesProfiles else {
+      return PromptCard(app: app, title: "Install \(name)", iconSpec: icon, text: "This will install the extension from the Chrome Web Store.",
+                        buttons: [
+                          PromptCard.Button(title: "Add", role: .mainAction) { [weak system] in system?.answerInstall(.everywhere) },
+                          PromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
+                        ], keyRowAlways: false, identifier: "modal.dialog")
     }
-    return card(app: app, system: system, name: name, icon: icon, only: "This workspace")
+    // "Only <profile>" while the row fits with it; a long name falls back to "This profile" so the three buttons never
+    // stack (the title already says "Install").
+    let profile = system.currentProfileID
+    let named = card(app: app, system: system, name: name, icon: icon, profile: profile, only: "Only \(system.profileName(profile))")
+    if named.buttonsFitRow { return named }
+    return card(app: app, system: system, name: name, icon: icon, profile: profile, only: "This profile")
   }
 
-  private static func card(app: AppState, system: ExtensionsSystem, name: String, icon: IconSpec, only: String) -> PromptCard {
+  private static func card(app: AppState, system: ExtensionsSystem, name: String, icon: IconSpec, profile: UUID,
+                           only: String) -> PromptCard {
     PromptCard(app: app, title: "Install \(name)", iconSpec: icon, text: "This will install the extension from the Chrome Web Store.",
                buttons: [
-                 PromptCard.Button(title: only, role: .mainAction) { [weak system] in
-                   guard let system else { return }
-                   system.answerInstall(system.currentWorkspaceID.map { .workspace($0) } ?? .global)
-                 },
-                 PromptCard.Button(title: "All workspaces", role: .secondaryAction) { [weak system] in system?.answerInstall(.global) },
+                 PromptCard.Button(title: "All profiles", role: .mainAction) { [weak system] in system?.answerInstall(.everywhere) },
+                 PromptCard.Button(title: only, role: .secondaryAction) { [weak system] in system?.answerInstall(.profiles([profile])) },
                  PromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
                ], keyRowAlways: false, identifier: "modal.dialog")
   }
@@ -683,7 +687,7 @@ final class ExtensionRequestPrompt: ExtensionIconCard {
     super.init(card: { icon in
       PromptCard(app: app, title: permissions ? "\(name) asks for more" : "Remove \(name)?", iconSpec: icon,
                      text: request.message ?? (permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:")
-                                                           : "It's removed from every workspace."),
+                                                           : "It's removed from Dew."),
                      buttons: buttons, content: rows, contentSpacing: request.lines.isEmpty ? nil : 12, identifier: "modal.extensionRequest")
     }, picture: request.iconFile.flatMap { NSImage(contentsOf: $0) } ?? request.extensionID.flatMap { system.icon($0) })
     ViewAnchors.tag(self, "extension.requestPrompt")

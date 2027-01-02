@@ -155,6 +155,65 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertFalse(library.profiles.contains { $0.name == "School" })
   }
 
+  /// Extensions are per profile: a source profile's extensions land in its Dew profile, on there if
+  /// they were on; the same one from two profiles is on in both.
+  func testExtensionsLandInTheirSourceProfilesDewProfile() async throws {
+    try fixture.makeChrome()
+    var payload = read(.chrome, [.session, .cookies])
+    payload.extensions = [ImportedExtension(id: "a", name: "A"), ImportedExtension(id: "b", name: "B", isEnabled: false)]
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+    let personal = try await applier.apply(payload, into: .personal)
+    payload.extensions = [ImportedExtension(id: "a", name: "A", isEnabled: false), ImportedExtension(id: "c", name: "C")]
+    let work = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    let workID = try XCTUnwrap(library.profiles.first { $0.name == "Work" }).id
+    let personalID = BrowserProfile.personalID
+    XCTAssertEqual(personal.extensions.map(\.onProfiles), [[personalID], []])
+    XCTAssertEqual(personal.extensions.map(\.profiles), [[personalID], [personalID]])
+    XCTAssertEqual(work.extensions.map(\.onProfiles), [[], [workID]])
+
+    let merged = ImportedExtension.merging(personal.extensions, work.extensions)
+    XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
+    XCTAssertEqual(merged[0].onProfiles, [personalID], "on in Personal, off in Work")
+    XCTAssertEqual(merged[0].profiles, [personalID, workID])
+    XCTAssertTrue(merged[0].isEnabled)
+
+    // A profile with nothing of its own makes no Dew profile: its extensions land in Personal.
+    var extensionsOnly = read(.chrome, [.history])
+    extensionsOnly.session = []
+    extensionsOnly.extensions = [ImportedExtension(id: "d", name: "D")]
+    let school = try await applier.apply(extensionsOnly, into: BrowserImportTarget(profileName: "School"))
+    XCTAssertEqual(school.extensions.first?.onProfiles, [personalID])
+
+    // The only source profile's land in every profile (none named), on there if they were on.
+    payload.extensions = [ImportedExtension(id: "e", name: "E"), ImportedExtension(id: "f", name: "F", isEnabled: false)]
+    let only = try await applier.apply(payload, into: BrowserImportTarget(isOnlyProfile: true))
+    XCTAssertEqual(only.extensions.map(\.profiles), [[], []], "every profile")
+    XCTAssertEqual(only.extensions.map(\.isEnabled), [true, false], "one off there comes over off")
+
+    // One from a folder lands as a Web Store one does. From several source profiles: in the one it came from, or in
+    // both when two have it, on where it was on; its data goes to that source's Dew profile.
+    var folder = ImportedExtension(id: "g", name: "G", folder: URL(fileURLWithPath: "/dev/g"))
+    folder.data = [ImportedExtensionData(folder: URL(fileURLWithPath: "/staged/g"), stores: ["Local Extension Settings/g"])]
+    payload.extensions = [folder]
+    let fromFolder = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    XCTAssertEqual(fromFolder.extensions.first?.profiles, [workID])
+    XCTAssertEqual(fromFolder.extensions.first?.onProfiles, [workID])
+    XCTAssertEqual(fromFolder.extensions.first?.data.map(\.profile), [.isolated(id: workID.uuidString)])
+    var offInPersonal = folder
+    offInPersonal.isEnabled = false
+    payload.extensions = [offInPersonal]
+    let folderInPersonal = try await applier.apply(payload, into: .personal)
+    let both = ImportedExtension.merging(folderInPersonal.extensions, fromFolder.extensions)
+    XCTAssertEqual(both.first?.profiles, [personalID, workID], "found in two: starts on both")
+    XCTAssertEqual(both.first?.onProfiles, [workID], "on only where it was on")
+    // From the only source profile: every profile, off everywhere when it was off there.
+    payload.extensions = [folder, ImportedExtension(id: "h", name: "H", isEnabled: false, folder: URL(fileURLWithPath: "/dev/h"))]
+    let folderOnly = try await applier.apply(payload, into: BrowserImportTarget(isOnlyProfile: true))
+    XCTAssertEqual(folderOnly.extensions.map(\.profiles), [[], []], "every profile")
+    XCTAssertEqual(folderOnly.extensions.map(\.isEnabled), [true, false])
+  }
+
   /// Several profiles' results: one profile's cookies coming in doesn't hide another's declined Keychain or cancel; a
   /// kind one profile just doesn't have isn't a failure when another brought it.
   func testOneProfilesSuccessDoesntHideAnothersFailure() {

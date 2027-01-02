@@ -813,17 +813,18 @@ extension UISuites {
     }
 
     // Each way an extension with its own page open goes. An ordinary page closes and the next one shows; a pinned page
-    // and a favorite are freed in place and load again when opened; a switch to a workspace where the extension is off
-    // leaves the page, which loads again on the way back.
-    s.test("dew pages: an extension's own pages close as it goes, and stay freed when pinned, a favorite or left by a workspace switch",
+    // and a favorite are freed in place and load again when opened. Extensions are per profile: a switch to a workspace
+    // on another profile turns none off and leaves the page loaded, and turned off in another profile, only that
+    // profile's page of it closes.
+    s.test("dew pages: an extension's own pages close as it goes, stay freed when pinned or a favorite, and stay loaded through workspace switches and its turning off in another profile",
            timeout: 240, requires: [.shellDriver, .fixtures, .realEngine, .commandDriver]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(E2ECommandDriver.system?.extensions, "extensions system")
-      let saved = system.model.settings
+      let (saved, savedStates) = (system.model.settings, system.model.profileStates)
       ctx.onCleanup {
-        system.model.replaceSettings(saved)
-        await system.model.syncChromeEnabledState(for: system.currentWorkspaceID)
+        system.model.replaceSettings(saved, states: savedStates)
+        await system.model.syncChromeEnabledState()
       }
 
       let look = app.colorScheme
@@ -865,7 +866,10 @@ extension UISuites {
         let tree = try await ctx.workspace(d, "Own", tree: [("before", []), ("page", []), ("after", [])])
         let tab = try await open(tree["page"], ext.page)
         switch way {
-        case "is turned off": try await ctx.engine.extensions.setEnabled(ext.id, enabled: false)
+        case "is turned off":
+          // Off in Dew, everywhere (as its menu does), so Dew's states agree and no later sync turns it back on.
+          system.model.setOnEverywhere(ext.id, false)
+          await system.model.syncChromeEnabledState()
         case "is removed": try await system.model.uninstall(ext.id)
         default: try await reload(tab, reopening: way != "reloads")
         }
@@ -930,33 +934,51 @@ extension UISuites {
       try await clickFavorite()
       await loaded("favorite: a click loads it", favorite, ext.page)
 
-      let away = try await ctx.workspace(d, "Own away", tree: [("o", [])])
+      let work = app.actions.createProfile(name: "E2E Own Work \(Int.random(in: 1000...9999))")
+      ctx.onCleanup { app.actions.deleteProfile(work.id) }
+      let away = try await ctx.workspace(d, "Own away", tree: [("o", []), ("page", [])])
+      let awayWS = try ctx.unwrap(UUID(uuidString: away.ws).flatMap { app.library.workspace(withID: $0) }, "away")
+      app.actions.setProfile(work.id, for: awayWS)
+      system.model.setOn(ext.id, true, inProfiles: [BrowserProfile.personalID, work.id])
       let home = try await ctx.workspace(d, "Own home", tree: [("page", []), ("other", [])])
       let page = try await open(home["page"], ext.page)
-      let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "home")
-      system.model.move(ext.id, to: .workspace(homeID), from: homeID)
-      await system.model.syncChromeEnabledState(for: homeID)
       @MainActor func isOn() -> Bool { ctx.engine.extensions.installed.first { $0.id == ext.id }?.isEnabled == true }
-      ctx.expect(page.liveState.hasBrowser && isOn(), "on in its workspace alone: the page stays", state(page))
+      @MainActor func stays(_ what: String) -> Bool {
+        let fine = app.library.tab(withID: page.id) != nil && page.liveState.hasBrowser && isOn()
+        ctx.expect(fine, what, state(page))
+        return fine
+      }
+      _ = stays("on in Personal: the page stays")
       await d.e2eSelectWorkspace(id: away.ws)
-      try await ctx.waitUntil("off in the other workspace", timeout: 10) { !isOn() }
-      ctx.expect(await ctx.poll(timeout: 5) { freed(page, ext.page) }, "left by a switch: freed, with its name and address", state(page))
-      ctx.expect(favorite.isFavorite && freed(favorite, ext.page), "a favorite, on in another workspace: freed too", state(favorite))
+      await ctx.sleep(1.5)
+      _ = stays("a switch to a workspace on another profile: still on, the page still loaded")
       await d.e2eSelectWorkspace(id: home.ws)
-      await loaded("back in its workspace: loaded again", page, ext.page)
-      await ctx.sleep(1)
-      ctx.capture(w, "extension-page-switch")
-      // Quick switches: back while the extension is still being turned off, or before that began.
+      await loaded("back: shown as it was", page, ext.page)
+      // Quick switches: there and back at once, or a moment later.
       for wait in [0, 0.01, 0.03, 0.1] {
         await d.e2eSelectWorkspace(id: away.ws)
         if wait > 0 { await ctx.sleep(wait) }
         await d.e2eSelectWorkspace(id: home.ws)
         await ctx.sleep(1.5)
-        ctx.expect(app.library.tab(withID: page.id) != nil && isOn(), "there and back after \(wait) s: the page is still listed", state(page))
-        await loaded("there and back after \(wait) s: loaded", page, ext.page)
+        _ = stays("there and back after \(wait) s: the page is still loaded")
+        await loaded("there and back after \(wait) s: shown", page, ext.page)
       }
-      try await clickFavorite()
-      await loaded("the favorite, back where its extension is on: a click loads it", favorite, ext.page)
+
+      // Its page in the other profile, then the extension turned off there alone: that page closes, Personal's stays.
+      await d.e2eSelectWorkspace(id: away.ws)
+      try await ctx.waitUntil("its copy on in the other profile", timeout: 30) {
+        await DewEngineBootstrap.isolatedProfileExtensions(app.engine, profileID: work.id.uuidString)?.first { $0.id == ext.id }?.isEnabled == true
+      }
+      let workPage = try await open(away["page"], ext.page)
+      ctx.expect(app.runtime.browser(for: workPage)?.profile == work.engineProfile, "the other profile's page runs in it", state(workPage))
+      system.model.setOn(ext.id, false, inProfiles: [work.id])
+      ctx.expect(await ctx.poll(timeout: 10) { app.library.tab(withID: workPage.id) == nil },
+                 "turned off in the other profile: its page there closes", state(workPage))
+      await ctx.sleep(1.5)
+      _ = stays("turned off in the other profile: Personal's page stays loaded")
+      ctx.capture(w, "extension-page-other-profile-off")
+      await d.e2eSelectWorkspace(id: home.ws)
+      await loaded("back in Personal: shown as it was", page, ext.page)
     }
 
     // Chromium names an extension's page "New Tab" as the extension goes, and gives its own name back a moment later. The
@@ -1020,22 +1042,21 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(E2ECommandDriver.system?.extensions, "extensions system")
-      let (saved, look) = (system.model.settings, app.colorScheme)
+      let (saved, savedStates, look) = (system.model.settings, system.model.profileStates, app.colorScheme)
       ctx.onCleanup {
         system.closePopup()
         system.sidePanels.closeShown()
         app.colorScheme = look
-        system.model.replaceSettings(saved)
-        await system.model.syncChromeEnabledState(for: system.currentWorkspaceID)
+        system.model.replaceSettings(saved, states: savedStates)
+        await system.model.syncChromeEnabledState()
       }
       app.colorScheme = .light
       let tree = try await ctx.workspace(d, "Own views", tree: [("page", []), ("other", [])])
-      let workspace = try ctx.unwrap(UUID(uuidString: tree.ws), "workspace")
       try await ctx.clickRow(d, w, tree["other"])
       _ = try await ctx.readyBrowser(d, w, tree["other"])
       @MainActor func everywhere(_ id: String) async {
-        system.model.move(id, to: .global, from: workspace)
-        await system.model.syncChromeEnabledState(for: workspace)
+        system.model.setOnEverywhere(id, true)
+        await system.model.syncChromeEnabledState()
         system.model.dismissNewExtension()
       }
 
@@ -1096,7 +1117,9 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, rows["other"])
       let discarded = await ctx.poll(timeout: 8, interval: 0.3) { app.runtime.discard(page) }
       try ctx.require(discarded, "freed in place")
-      try await ctx.engine.extensions.setEnabled(freed.id, enabled: false)
+      // Off in Dew, everywhere, so the installs below don't sync it back on.
+      system.model.setOnEverywhere(freed.id, false)
+      await system.model.syncChromeEnabledState()
       await closes(page, "freed in place, its extension turned off")
 
       let newTabs = try await Self.ownPagesExtension(ctx, adding: ["name": "Dew E2E New Tab", "chrome_url_overrides": ["newtab": "page.html"]])

@@ -17,8 +17,10 @@ final class UnpackedExtensionsRecordTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let icon = folder.appendingPathComponent("icon128.png")
     try Data([0x89, 0x50, 0x4E, 0x47]).write(to: icon)
+    let profile = UUID()
     let found = [
-      ImportedExtension(id: "tool", name: "Tool", iconFile: icon, manifest: "{}", isEnabled: false, folder: folder),
+      ImportedExtension(id: "tool", name: "Tool", iconFile: icon, manifest: "{}", isEnabled: false, profiles: [profile], onProfiles: [],
+                        folder: folder),
       ImportedExtension(id: "store", name: "Store one", manifest: "{}"),
     ]
     let store = UnpackedExtensionsStore(directory: directory.appendingPathComponent("record", isDirectory: true))
@@ -32,14 +34,25 @@ final class UnpackedExtensionsRecordTests: XCTestCase {
     XCTAssertEqual(store.load(), record)
     let back = entries[0].imported(iconFile: store.iconURL(entries[0]))
     XCTAssertEqual(back.folder?.path, folder.path)
+    XCTAssertEqual(back.profiles, [profile])
     XCTAssertFalse(back.isEnabled)
+  }
+
+  /// A record #418's build wrote (before extensions were per profile) still reads: its entries have no profiles, so they
+  /// land as they were in the other browser.
+  func testARecordFromBeforeProfilesStillReads() throws {
+    let json = #"{"entries":[{"id":"tool","name":"Tool","folder":"/dev/tool","browser":"Chrome","isEnabled":true,"addedByDew":false}],"openedAfterSetup":true}"#
+    let record = try JSONDecoder().decode(UnpackedExtensionsRecord.self, from: Data(json.utf8))
+    XCTAssertEqual(record.entries.map(\.id), ["tool"])
+    XCTAssertEqual(record.entries[0].profiles, [])
+    XCTAssertEqual(record.entries[0].imported(iconFile: nil).profiles, [])
   }
 
   /// A later import updates what it found and keeps whether Dew added it; new ones join, by name.
   func testMergeKeepsWhatDewAdded() {
     func entry(_ id: String, _ name: String, added: Bool = false) -> UnpackedExtensionsRecord.Entry {
-      .init(id: id, name: name, folder: "/dev/\(id)", browser: "Chrome", manifest: nil, isEnabled: true, icon: nil,
-            addedByDew: added)
+      .init(id: id, name: name, folder: "/dev/\(id)", browser: "Chrome", manifest: nil, isEnabled: true, profiles: [], onProfiles: [],
+            icon: nil, addedByDew: added)
     }
     var record = UnpackedExtensionsRecord(entries: [entry("b", "Beta", added: true)], openedAfterSetup: true)
     var moved = entry("b", "Beta 2")
@@ -54,7 +67,7 @@ final class UnpackedExtensionsRecordTests: XCTestCase {
   /// What the page added is kept with the id it's installed under; one gone from Dew's list stops being Dew's.
   func testOwnershipFollowsThePageAndDewsList() {
     func entry(_ id: String) -> UnpackedExtensionsRecord.Entry {
-      .init(id: id, name: id, folder: "/dev/\(id)", browser: "Chrome", manifest: nil, isEnabled: true, icon: nil)
+      .init(id: id, name: id, folder: "/dev/\(id)", browser: "Chrome", manifest: nil, isEnabled: true, profiles: [], onProfiles: [], icon: nil)
     }
     var record = UnpackedExtensionsRecord(entries: [entry("a"), entry("b"), entry("c")])
     XCTAssertTrue(record.setOwned(["a": "a", "b": "other"]))

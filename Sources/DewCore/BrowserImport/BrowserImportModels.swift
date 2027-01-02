@@ -421,7 +421,8 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .cookies: return "Stay signed in to your sites in Dew."
     case .passwords: return "Saved to Dew Keychain, filled in for you."
     case .bookmarks: return "On your shelves, folders and all."
-    case .extensions: return "Added from the Chrome Web Store, on in every workspace."
+    // Where they land depends on how many profiles come over (every profile from one; each one's own from several).
+    case .extensions: return "Added from the Chrome Web Store."
     }
   }
 
@@ -565,25 +566,78 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   /// Its `manifest.json` as the profile has it (Chrome's `key` left out): what Dew hands the store's install call, whose
   /// check passes when the store's current version asks for no more than this copy did (`ImportExtensionInstaller`).
   public var manifest: String?
-  /// On in the browser it comes from; one turned off there comes over off.
+  /// On in the browser it comes from (in any of its profiles); one turned off there comes over off.
   public var isEnabled: Bool
+  /// The Dew profiles it came for: each source profile's (`BrowserImportApplier`), merged across a browser's profiles
+  /// (`merging(_:)`). Extensions are per profile: it lands on in `onProfiles` and off in Dew's other
+  /// profiles. Empty: every profile (an import's only source profile, one from a folder, one before an import applies
+  /// it, and pending installs from earlier builds), and `isEnabled` decides, on in every profile or off.
+  public var profiles: Set<UUID> = []
+  /// Those of `profiles` it was on in.
+  public var onProfiles: Set<UUID> = []
   /// Loaded from a folder on the Mac in the other browser ("Load unpacked", developer mode), not from a store: Dew loads
   /// the same folder only when the person adds it (`dew://unpacked-extensions`). Nil for a Web Store extension.
   public var folder: URL?
   /// Its own data from the other browser (settings, sign-in), staged at import: one per source profile it came from,
   /// each going to that profile's Dew profile before it's installed (`ImportedExtensionData`). Empty: it starts fresh.
   public var data: [ImportedExtensionData] = []
-  public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true, folder: URL? = nil) {
+  public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true,
+              profiles: Set<UUID> = [], onProfiles: Set<UUID> = [], folder: URL? = nil) {
     self.id = id
     self.name = name
     self.iconFile = iconFile
     self.manifest = manifest
     self.isEnabled = isEnabled
+    self.profiles = profiles
+    self.onProfiles = onProfiles
     self.folder = folder
   }
 
   /// From a folder, not the Chrome Web Store.
   public var isFromFolder: Bool { folder != nil }
+
+  /// Placed in a Dew profile: on there if it was on in the source profile.
+  public func landing(in profile: UUID) -> ImportedExtension {
+    var ext = self
+    ext.profiles = [profile]
+    ext.onProfiles = isEnabled ? [profile] : []
+    return ext
+  }
+
+  /// In every Dew profile: on everywhere if it was on in the source profile, else off everywhere.
+  public func landingEverywhere() -> ImportedExtension {
+    var ext = self
+    ext.profiles = []
+    ext.onProfiles = []
+    return ext
+  }
+
+  /// Where it lands among Dew's `profiles` now, as the folders page names it and Add and an import's install land it:
+  /// the profiles it came for that still exist, or every profile when each has been deleted since (on everywhere if it
+  /// was on there, else off everywhere).
+  public func landing(among profiles: [UUID]) -> ImportedExtension {
+    guard !self.profiles.isEmpty else { return self }
+    let kept = self.profiles.intersection(profiles)
+    if kept.isEmpty { return landingEverywhere() }
+    var ext = self
+    ext.profiles = kept
+    ext.onProfiles = onProfiles.intersection(kept)
+    return ext
+  }
+
+  /// The same extension from another source profile: on if it was on in either, in the profiles of both.
+  public func merging(_ other: ImportedExtension) -> ImportedExtension {
+    var ext = self
+    ext.isEnabled = isEnabled || other.isEnabled
+    ext.profiles.formUnion(other.profiles)
+    ext.onProfiles.formUnion(other.onProfiles)
+    if ext.manifest == nil { ext.manifest = other.manifest }
+    if ext.iconFile == nil { ext.iconFile = other.iconFile }
+    if ext.folder == nil { ext.folder = other.folder }
+    // Each source profile's data goes to its own Dew profile.
+    ext.data += other.data
+    return ext
+  }
 }
 
 /// A saved login (Chromium's `Login Data`), decrypted.

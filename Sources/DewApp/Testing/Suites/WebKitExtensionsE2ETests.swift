@@ -84,7 +84,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
           MainActor.assumeIsolated { posts += 1 }
         }
         ctx.onCleanup { NotificationCenter.default.removeObserver(watch) }
-        system.disable(id)
+        system.disable(id, inProfile: system.currentProfileID)
         do {
           try await ctx.waitUntil("off: WebKit follows", timeout: 15) { host.statuses.first { $0.id == id } == nil }
         } catch {
@@ -96,8 +96,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
                   + "Dew's model: \(system.model.info(id) != nil); WebKit's sources: \(sources)")
           throw error
         }
-        system.model.move(id, to: .global, from: workspace)
-        await system.model.syncChromeEnabledState(for: workspace)
+        system.model.setOnEverywhere(id, true)
+        await system.model.syncChromeEnabledState()
         try await ctx.waitUntil("on again: back in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
         // Uninstalled: it goes from WebKit too, and a page opened then runs none.
         try await ctx.engine.extensions.uninstall(id)
@@ -190,7 +190,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let system = try ctx.unwrap(app.extensions, "the extensions system")
         try await ctx.waitUntil("Dew lists the probe", timeout: 10) { system.model.info(id) != nil }
         let workspace = system.currentWorkspaceID
-        if system.model.scope(of: id, in: workspace) != .global { system.model.move(id, to: .global, from: workspace) }
+        if system.model.isOnEverywhere(id) == false { system.model.setOnEverywhere(id, true) }
         let separate = ProfileKind.isolated(id: UUID().uuidString)
         let theirs = await engine.chromiumExtensionSources(for: separate)
         ctx.log("the separate profile's extensions: \(theirs.map(\.id))")
@@ -1431,12 +1431,12 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let copiesBefore = host.copyLog.count
         let loadWatch = try await watch {
           marks.append("off \(await now())")
-          system.model.move(id, to: .disabled, from: workspace)
-          await system.model.syncChromeEnabledState(for: workspace)
+          system.model.setOnEverywhere(id, false)
+          await system.model.syncChromeEnabledState()
           try await ctx.waitUntil("the probe off in WebKit", timeout: 60, poll: 0.05) { host.statuses.first { $0.id == id }?.loaded != true }
           marks.append("unloaded \(await now())")
-          system.model.move(id, to: .global, from: workspace)
-          await system.model.syncChromeEnabledState(for: workspace)
+          system.model.setOnEverywhere(id, true)
+          await system.model.syncChromeEnabledState()
           try await ctx.waitUntil("the probe back in WebKit", timeout: 60, poll: 0.05) { host.statuses.first { $0.id == id }?.loaded == true }
           marks.append("loaded \(await now())")
           await ctx.sleep(12)

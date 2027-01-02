@@ -330,8 +330,8 @@ extension UISuites {
       ctx.expectEqual(Array(titles(icon).suffix(3)), ["-", "Details", "Manage extensions"], "its icon: Details above Manage extensions")
       try await opensDetails("its icon", icon, in: workspace)
 
-      system.disable(id)
-      try await ctx.waitUntil("disabled", timeout: 10) { system.model.scope(of: id, in: workspace.id) == .disabled }
+      system.disable(id, inProfile: system.currentProfileID)
+      try await ctx.waitUntil("disabled", timeout: 10) { !system.model.isActive(id, in: workspace.id) }
       var disabled = try await tileMenu()
       // The panel moves the tile to its disabled ones a moment later.
       try await ctx.waitUntil("its disabled tile", timeout: 5) {
@@ -362,7 +362,7 @@ extension UISuites {
       let absent = titles(try await tileMenu())
       ctx.expect(!absent.contains("Details") && absent.first != "-", "never on in another profile: no Details", "\(absent)")
 
-      system.model.enableInWorkspace(id, workspace: own.id)
+      system.model.setOnOnly(id, inProfileOf: own.id)
       try await ctx.waitUntil("its copy in the profile", timeout: 30, poll: 0.5) { await hasCopy() == true }
       var there = try await tileMenu()
       // The panel moves the tile to its active ones a moment later.
@@ -373,8 +373,8 @@ extension UISuites {
       ctx.expectEqual(Array(titles(there).prefix(3)), ["Options", "Details", "-"], "on in another profile: Details")
       try await opensDetails("its tile in another profile", there, in: own)
 
-      system.model.move(id, to: .global, from: own.id)
-      await system.model.syncChromeEnabledState(for: own.id)
+      system.model.setOnEverywhere(id, true)
+      await system.model.syncChromeEnabledState()
 
       let incognito = app.actions.createPrivateWorkspace()
       ctx.onCleanup {

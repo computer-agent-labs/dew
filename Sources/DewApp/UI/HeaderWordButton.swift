@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 
 /// A button with words in a page's or chat's header row, quiet with a hover plate: a way back ("‹ Pages"), or a name that
-/// opens a list ("Paris trip ⌄"), cut with … in the width it's given. 28 pt tall as the row's own buttons.
+/// opens a list ("Paris trip ⌄"), cut with … in the width it's given. 28 pt tall as the row's own buttons. A list can
+/// lead with a profile's badge (`profile`).
 @MainActor
 final class HeaderWordButton: StandardButton {
   static let height: CGFloat = 28
@@ -44,6 +45,21 @@ final class HeaderWordButton: StandardButton {
   /// The theme's accents, for the mark (the caller's, with `levels`).
   var accents = (dot: NSColor.clear, icon: NSColor.clear) { didSet { if accents != oldValue { needsLayout = true } } }
   private let markLayer = StillLayer()
+  /// A profile's badge before the words (the Extensions panel's "Personal profile ⌄"), 5 pt from them; none by default.
+  var profile: BrowserProfile? {
+    didSet {
+      guard profile != oldValue else { return }
+      badge?.isHidden = profile == nil
+      if profile != nil, badge == nil {
+        let made = ProfileBadge()
+        made.add(to: content, layer: content.layer)
+        badge = made
+      }
+      invalidateIntrinsicContentSize()
+      needsLayout = true
+    }
+  }
+  private var badge: ProfileBadge?
   /// Its list is up: the hover plate stays.
   var listShown = false { didSet { if listShown != oldValue { needsLayout = true } } }
 
@@ -73,6 +89,8 @@ final class HeaderWordButton: StandardButton {
   required init?(coder: NSCoder) { fatalError() }
 
   private var chevronRoom: CGFloat { chevron.isHidden ? 0 : kind == .back ? 13 : 15 }
+  /// The badge's width and the gap after it.
+  private var badgeRoom: CGFloat { profile == nil ? 0 : ProfileBadge.side + 5 }
   /// The mark's own width and the gap before it.
   private var markRoom: CGFloat {
     switch mark {
@@ -82,7 +100,7 @@ final class HeaderWordButton: StandardButton {
     }
   }
   override var intrinsicContentSize: NSSize {
-    NSSize(width: ceil(label.intrinsicContentSize.width - 4 + 2 * Self.pads + chevronRoom + markRoom), height: Self.height)
+    NSSize(width: ceil(label.intrinsicContentSize.width - 4 + 2 * Self.pads + badgeRoom + chevronRoom + markRoom), height: Self.height)
   }
 
   override func layout() {
@@ -90,9 +108,14 @@ final class HeaderWordButton: StandardButton {
     let words = NSColor.textPrimary
     label.textColor = words
     let ls = label.intrinsicContentSize
-    label.frame = CGRect(x: Self.pads + (kind == .back ? chevronRoom : 0) - 2, y: (bounds.height - ls.height) / 2,
-                         width: min(ls.width, max(0, bounds.width - 2 * Self.pads - chevronRoom - markRoom + 4)), height: ls.height)
+    label.frame = CGRect(x: Self.pads + badgeRoom + (kind == .back ? chevronRoom : 0) - 2, y: (bounds.height - ls.height) / 2,
+                         width: min(ls.width, max(0, bounds.width - 2 * Self.pads - badgeRoom - chevronRoom - markRoom + 4)), height: ls.height)
     let scale = window?.backingScaleFactor ?? 2
+    if let profile, let badge {
+      // Its left edge on the words' column (the padding's end), centered on the row as the words and ⌄ are.
+      badge.show(profile, appearance: effectiveAppearance)
+      badge.place(x: Self.pads, midY: bounds.midY)
+    }
     if !chevron.isHidden {
       if let image = SymbolImages.image(kind == .back ? "chevron.left" : "chevron.down", pointSize: DewType.icon(kind == .back ? 11 : 9), weight: .semibold,
                                         color: kind == .back ? words : .textSecondary, appearance: effectiveAppearance, scale: scale) {

@@ -49,7 +49,7 @@ public enum ImportFolderExtensionState: Equatable, Sendable {
 }
 
 /// The other browsers' extensions from folders on the Mac (developer mode's "Load unpacked"), as `dew://unpacked-extensions`
-/// lists them, one by one: Add loads that same folder in Dew, on in every workspace (off when it was off there),
+/// lists them, one by one: Add loads that same folder in Dew, on in the profiles it came for (off when it was off there),
 /// with Chrome's grant of everything its manifest asks for, which the row lists (`lines`). Turning an added one off takes
 /// it out of Dew again ("Uninstall it"), only when Dew added it (`ownedIDs`). Nothing is copied: the folder stays
 /// the extension, as in the other browser (same id, so its native app still knows it); one that moves or goes away later
@@ -62,7 +62,7 @@ public final class ImportFolderExtensions {
     public var state: ImportFolderExtensionState
     /// What its manifest asks for, in Chrome's words.
     public var lines: [String]
-    /// Lands on (in every workspace), or off (as in the other browser).
+    /// Lands on (in the profiles it came for), or off (as in the other browser).
     public var landsOn: Bool
     public var id: String { ext.id }
     /// The folder's own name, shown under the extension's (its full path in the row's help).
@@ -120,6 +120,14 @@ public final class ImportFolderExtensions {
     if dropped { didChange() } // no longer Dew's: saved, so a copy loaded again another way is never taken out
   }
 
+  /// Where these land, from now on: on (as they were in the other browser) in `profiles` only, or in every profile
+  /// when it's empty.
+  public func setProfiles(_ profiles: Set<UUID>, for ids: Set<String>) {
+    for i in items.indices where ids.contains(items[i].id) {
+      items[i].ext.profiles = profiles
+      items[i].ext.onProfiles = items[i].ext.isEnabled ? profiles : []
+    }
+  }
 
   /// The row's button: Add loads it (again, after a failure); on an added one Dew added from here, takes it out again. A
   /// row still adding or being taken out waits.

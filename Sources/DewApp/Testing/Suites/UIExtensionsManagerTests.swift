@@ -48,7 +48,7 @@ extension UISuites {
         }
         _ = try await ctx.visibleControl("extensions.empty.webStore", in: w, "the empty panel's Chrome Web Store")
         ctx.expect(E2EViewFrames.frame("extensions.empty.loadUnpacked", in: w) == nil, "no Load unpacked there")
-        ctx.expect(E2EViewFrames.frame("extension.section.global", in: w) == nil, "no drop zones")
+        ctx.expect(E2EViewFrames.frame("extension.section.on", in: w) == nil, "no drop zones")
         _ = ctx.capture(w, "extensions-empty")
       }
 
@@ -83,13 +83,13 @@ extension UISuites {
         model.reloadInstalled()
         model.dismissNewExtension()
         try await ctx.waitUntil("Dew lists the five", timeout: 10) { loaded.allSatisfy { id in model.info(id) != nil } }
-        for id in loaded { model.move(id, to: .global, from: system.currentWorkspaceID) }
+        for id in loaded { model.setOn(id, true, inProfiles: [system.currentProfileID]) }
         try await ctx.waitUntil("their tiles", timeout: 5) {
           loaded.allSatisfy { E2EViewFrames.frame("extension.tile.\($0)", in: w) != nil }
         }
         await ctx.sleep(0.4)
-        let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
-        let tiles = model.globallyActive().compactMap { E2EViewFrames.frame("extension.tile.\($0.id)", in: w) }
+        let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.on", in: w), "On in the profile")
+        let tiles = model.activeExtensions(inProfile: system.shownProfileID).compactMap { E2EViewFrames.frame("extension.tile.\($0.id)", in: w) }
           .filter { zone.insetBy(dx: -1, dy: -1).contains($0) }
         let rows = Dictionary(grouping: tiles) { Int($0.minY.rounded()) }.values.map(\.count)
         ctx.log("zone \(zone), tiles \(tiles.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }), rows \(rows)")
@@ -140,17 +140,17 @@ extension UISuites {
           guard let a = E2EViewFrames.frame("extension.tile.\(pm)", in: w), let b = E2EViewFrames.frame("extension.tile.\(blocker)", in: w) else { return nil }
           return (a, b)
         }
-        /// The grid's first row of "Active everywhere", left to right.
+        /// The grid's first row of "On in <profile>", left to right.
         @MainActor func gridRow() throws -> [NSRect] {
-          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
-          let all = model.globallyActive().compactMap { E2EViewFrames.frame("extension.tile.\($0.id)", in: w) }
+          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.on", in: w), "On in the profile")
+          let all = model.activeExtensions(inProfile: system.shownProfileID).compactMap { E2EViewFrames.frame("extension.tile.\($0.id)", in: w) }
             .filter { zone.insetBy(dx: -1, dy: -1).contains($0) }
           let top = all.map(\.minY).max() ?? 0  // window coordinates: y grows upward
           return all.filter { abs($0.minY - top) < 2 }.sorted { $0.minX < $1.minX }
         }
         /// `name`'s title whole (its label as wide as its words need, not ellipsized) and inside the panel.
         @MainActor func expectTitleWhole(_ name: String, at label: String) throws -> NSRect {
-          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
+          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.on", in: w), "On in the profile")
           let text = try ctx.unwrap(E2EViewFrames.frame("extension.sectionTitle.\(name)", in: w), "\(name)'s text")
           let whole = wrappingLabel(name, font: .systemFont(ofSize: 12, weight: .semibold), lines: 1).intrinsicContentSize.width
           ctx.expect(text.width >= whole - 0.5, "\(name) isn't cut off at \(label)", "\(text.width) for \(whole)")
@@ -162,7 +162,7 @@ extension UISuites {
         /// whole, apart and in the panel.
         @MainActor func expectOnColumns(_ label: String) throws {
           let row = try gridRow()
-          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
+          let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.on", in: w), "On in the profile")
           let (a, b) = try ctx.unwrap(tiles(), "the default tiles at \(label)")
           let first = try ctx.unwrap(row.first, "a grid tile")
           let columns = ExtensionsManager.tileColumns(width: zone.width)
@@ -185,7 +185,7 @@ extension UISuites {
         @MainActor func expectAloneOnFirst(_ label: String) async throws {
           model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
           try await ctx.waitUntil("the ad blocker alone at \(label), the old password manager in the grid", timeout: 3) {
-            guard let old = E2EViewFrames.frame("extension.tile.\(pm)", in: w), let zone = E2EViewFrames.frame("extension.section.global", in: w) else { return false }
+            guard let old = E2EViewFrames.frame("extension.tile.\(pm)", in: w), let zone = E2EViewFrames.frame("extension.section.on", in: w) else { return false }
             return zone.contains(old)
           }
           await ctx.sleep(0.3)
@@ -271,7 +271,7 @@ extension UISuites {
       model.reloadInstalled()
       model.dismissNewExtension()
       try await ctx.waitUntil("Dew lists it", timeout: 10) { model.info(id) != nil }
-      model.move(id, to: .global, from: system.currentWorkspaceID)
+      model.setOnEverywhere(id, true)
       model.setDefaultAdBlocker(id)
 
       /// The chooser's row titled `title`, in window coordinates.
@@ -285,12 +285,12 @@ extension UISuites {
       }
 
       try await ctx.step("Disable asks to change the ad blocker") {
-        system.disable(id)
+        system.disable(id, inProfile: system.currentProfileID)
         try await ctx.waitUntil("the question", timeout: 3) {
           if case .sensitiveOperation(let operation) = env.modals.modal { return operation.title == "Change ad blocker?" }
           return false
         }
-        ctx.expectEqual(model.scope(of: id, in: system.currentWorkspaceID), .global, "still on while it asks")
+        ctx.expect(model.isOnEverywhere(id), "still on while it asks")
         _ = try await ctx.visibleControl("modal.button.Yes, continue", in: w, "Yes, continue")
         _ = ctx.capture(w, "adblocker-change-question")
       }
@@ -310,7 +310,7 @@ extension UISuites {
         await E2EInput.click(at: NSPoint(x: none.midX, y: none.midY), in: w)
         try await ctx.waitUntil("None is the ad blocker", timeout: 5) { system.currentAdBlocker == ExtensionDefaults.off }
         try await ctx.waitUntil("the chooser closed", timeout: 3) { env.modals.modal == nil }
-        ctx.expectEqual(model.scope(of: id, in: system.currentWorkspaceID), .disabled, "the extension is off")
+        ctx.expect(!model.isActive(id, in: system.currentWorkspaceID), "the extension is off")
         _ = ctx.capture(w, "adblocker-after-none")
       }
     }

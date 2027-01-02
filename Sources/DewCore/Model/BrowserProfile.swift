@@ -1,9 +1,10 @@
 import Foundation
 
 /// A profile: a named set of cookies and sign-ins that workspaces are assigned to.
-/// Workspaces on the same profile share its cookies, site data, favorites and the
-/// sign-ins of its extensions; workspaces on another profile don't see them. History, saved passwords (Dew Keychain)
-/// and the installed extensions are the same in every profile (`ProfilesPreferencesView` says so).
+/// Workspaces on the same profile share its cookies, site data, favorites, the sign-ins of its extensions, and which
+/// extensions are on and pinned (`BrowserLibrary.extensionStates`); workspaces on another profile don't see them. History
+/// and saved passwords (Dew Keychain) are the same in every profile (`ProfilesPreferences` says so); an extension is
+/// installed once, for every profile to turn on.
 ///
 /// Personal is built in (`personalID`): the shared Chromium profile every workspace used before profiles, which can be
 /// renamed and recoloured but not deleted. Every other profile is a separate persistent Chromium profile keyed by its

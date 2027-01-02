@@ -31,13 +31,10 @@ final class DashlaneSuites: E2ESuiteProvider {
         // Dew's side (real-profile runs: why Dashlane may be off in a workspace). No names, URLs or ids.
         if let extensions = E2ECommandDriver.system?.extensions {
           let model = extensions.model
-          let scope: String
-          switch model.scope(of: dashlane.id, in: UUID(uuidString: t.ws)) {
-          case .global: scope = "all workspaces"
-          case .workspace: scope = "this workspace only"
-          case .disabled: scope = "not active here (\(model.settings.workspaceActiveIDs.values.filter { $0.contains(dashlane.id) }.count) other workspace(s))"
-          }
-          ctx.log("Dew: Dashlane scope \(scope); default password manager: \(extensions.currentPasswordManager == dashlane.id ? "Dashlane" : extensions.currentPasswordManager == ExtensionDefaults.builtIn ? "Dew Keychain" : "another")")
+          let profile = model.profile(of: UUID(uuidString: t.ws))
+          let scope = model.isOn(dashlane.id, inProfile: profile)
+            ? "on in this workspace's profile" : "off in this workspace's profile (on in \(model.onProfiles(dashlane.id).count) other profile(s))"
+          ctx.log("Dew: Dashlane \(scope); default password manager: \(extensions.currentPasswordManager == dashlane.id ? "Dashlane" : extensions.currentPasswordManager == ExtensionDefaults.builtIn ? "Dew Keychain" : "another")")
           await ctx.engine.extensions.refresh()
           ctx.log("Chrome: Dashlane enabled=\(ctx.engine.extensions.installed.first { $0.id == dashlane.id }?.isEnabled ?? false) unpacked=\(dashlane.isUnpacked)")
         }
@@ -93,9 +90,10 @@ final class DashlaneSuites: E2ESuiteProvider {
         let (d, w) = try await ctx.shell()
         await ctx.sleep(3)
         let saved = model.settings
+        let savedStates = model.profileStates
         ctx.onCleanup {
-          model.replaceSettings(saved)
-          await model.syncChromeEnabledState(for: extensions.currentWorkspaceID)
+          model.replaceSettings(saved, states: savedStates)
+          await model.syncChromeEnabledState()
         }
         @MainActor func dashlaneEnabled() async -> Bool {
           await ctx.engine.extensions.refresh()
@@ -111,14 +109,12 @@ final class DashlaneSuites: E2ESuiteProvider {
           let other = try await ctx.workspace(d, "DashlaneOther", tree: [("o", [])])
           let home = try await ctx.workspace(d, "DashlaneHome", tree: [("p", [])], urls: [try ctx.fixture("/passwords/login.html")])
           let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "workspace uuid")
-          // What the install prompt's main button does ("Only <workspace>").
-          model.move(dashlane.id, to: .workspace(homeID), from: homeID)
-          // What launch and every install run.
-          extensions.activateDefaultsEverywhere()
-          await model.syncChromeEnabledState(for: extensions.currentWorkspaceID)
+          // What the install prompt's "Only <profile>" does: on in home's profile.
+          model.setOn(dashlane.id, true, inProfiles: [model.profile(of: homeID)])
+          await model.syncChromeEnabledState()
           try await ctx.clickRow(d, w, home["p"])
           let br = try await ctx.readyBrowser(d, w, home["p"])
-          ctx.log("\(label): scope \(model.scope(of: dashlane.id, in: homeID)), classified before the trip \(await classified(br))")
+          ctx.log("\(label): on in home's profile \(model.isActive(dashlane.id, in: homeID)), classified before the trip \(await classified(br))")
           await d.e2eSelectWorkspace(id: other.ws)
           let disabled = await ctx.poll(timeout: 5, interval: 0.2) { await !dashlaneEnabled() }
           await d.e2eSelectWorkspace(id: home.ws)

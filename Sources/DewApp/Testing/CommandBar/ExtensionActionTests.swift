@@ -27,7 +27,7 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("probe in the extensions model", timeout: 10) { model.info(probe.id) != nil }
       let workspace = try ctx.unwrap(extensions.currentWorkspaceID, "current workspace")
       try ctx.require(model.isActive(probe.id, in: workspace), "probe active in this workspace at the start",
-                      "scope \(model.scope(of: probe.id, in: workspace))")
+                      "state \(model.state(probe.id, inProfile: model.profile(of: workspace)))")
       model.setPinned(probe.id, in: workspace, pinned: true)
       let buttonID = "extension.pinned.\(workspace.uuidString).\(probe.id)"
       let badgeID = "extension.badge.\(workspace.uuidString).\(probe.id)"
