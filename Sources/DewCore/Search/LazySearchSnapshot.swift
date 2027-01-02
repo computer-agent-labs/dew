@@ -240,6 +240,9 @@ public struct LazySearchSnapshot: Sendable {
   /// Ranked domains for inline autocompletion.
   public private(set) var domains: [String] = []
   public private(set) var domainSet: Set<String> = []
+  /// The names in the first 400 `domains`, best site first, with their site: each part of the address but its ending
+  /// ("calendar" and "google" in calendar.google.com), lowercased. A typo of one is read as that site (`LazySearchFuzzy`).
+  public private(set) var siteNames: (names: [String], sites: [String]) = ([], [])
   /// Catalog app IDs matched by `domains` (precomputed off-main with `domains` so typing skips rescanning every domain).
   public private(set) var domainAppIDs: Set<String>?
 
@@ -690,6 +693,19 @@ public struct LazySearchSnapshot: Sendable {
     domains = precomputedDomains
       ?? LazySearchRanking.rankDomains(history: LazySearchRanking.domainInputs(from: history), defaults: LazySearchRanking.defaultDomains, now: now)
     domainSet = precomputed?.domainSet ?? Set(domains)
+    siteNames = Self.siteNames(domains)
+  }
+
+  /// `siteNames` for `domains`.
+  static func siteNames(_ domains: [String]) -> (names: [String], sites: [String]) {
+    var names: [String] = [], sites: [String] = []
+    for domain in domains.prefix(400) {
+      for name in domain.lowercased().split(separator: ".").dropLast() where name != "www" {
+        names.append(String(name))
+        sites.append(domain)
+      }
+    }
+    return (names, sites)
   }
 
   /// `tabByID`, `tabEntryIndex`, `tabCandidates` and their tokens, from the snapshot's values (`buildIndexes`).

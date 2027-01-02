@@ -75,6 +75,10 @@ public enum LazySearchSettings {
     let setting: DewSetting
     let titleWords: [String]
     let otherWords: [String]
+    /// The words a typo may be read as (`looseRows`): the title's, and the others', but never an action word (`actionWords`),
+    /// which the exact read leaves out too ("shop" isn't "show", nor "made" "mode").
+    let looseTitleWords: [String]
+    let looseOtherWords: [String]
     let reduces: Bool
   }
 
@@ -92,14 +96,29 @@ public enum LazySearchSettings {
     let alias = aliases[setting.key] ?? ""
     let otherWords = HelpCatalog.words("\(setting.section) \(alias) \(values.joined(separator: " "))")
     return IndexedSetting(order: order, setting: setting, titleWords: titleWords, otherWords: otherWords,
+                          looseTitleWords: titleWords.filter { !actionWords.contains($0) },
+                          looseOtherWords: otherWords.filter { !actionWords.contains($0) },
                           reduces: setting.title.lowercased().hasPrefix("reduce"))
   }
 
   /// The settings matching `text`, at most `limit`, best first (most of the title's own words).
   public static func rows(for text: String, env: CommandEnvironment, limit: Int = 2) -> [Row] {
+    rows(for: text, env: env, limit: limit, loose: false)
+  }
+
+  /// The settings `text` names with a typo or two ("dakr mode", "animatons": `LazySearchFuzzy`), read as the words
+  /// they're near, for when none matches as typed (`rows(for:)`). Only for 1 to 4 words: a setting's name is short, and
+  /// a pasted paragraph isn't read loosely.
+  public static func looseRows(for text: String, env: CommandEnvironment, limit: Int = 2) -> [Row] {
+    let count = text.split(whereSeparator: \.isWhitespace).count
+    guard (1...4).contains(count) else { return [] }
+    return rows(for: text, env: env, limit: limit, loose: true)
+  }
+
+  private static func rows(for text: String, env: CommandEnvironment, limit: Int, loose: Bool) -> [Row] {
     let typed = HelpCatalog.words(text)
-    let words = typed.filter { !actionWords.contains($0) }
-    guard !words.isEmpty, words.joined().count >= 3 else { return [] }
+    let typedWords = typed.filter { !actionWords.contains($0) }
+    guard !typedWords.isEmpty, typedWords.joined().count >= 3 else { return [] }
     // "on" and "off" are among Help's stop words: read them from the text as typed.
     let raw = text.lowercased().split { !$0.isLetter }.map(String.init)
     func says(_ wanted: Set<String>) -> Bool { raw.contains(where: wanted.contains) }
@@ -110,6 +129,20 @@ public enum LazySearchSettings {
       let otherWords = entry.otherWords
       func has(_ pool: [String], _ word: String) -> Bool {
         pool.contains { $0 == word || (word.count >= 3 && $0.hasPrefix(word)) }
+      }
+      // Loose: a word that isn't one of the setting's is read as the one it's a typo or two off: of the title, or of its
+      // other words by two neighbors swapped (`LazySearchFuzzy.Reach`). The first with neither passes the setting over.
+      var words = typedWords
+      if loose {
+        var changed = false
+        var unmatched = false
+        for (index, word) in typedWords.enumerated() where !(has(titleWords, word) || has(otherWords, word)) {
+          guard let near = LazySearchFuzzy.nearest(word, in: entry.looseTitleWords)
+                  ?? LazySearchFuzzy.nearest(word, in: entry.looseOtherWords, reach: .swap) else { unmatched = true; break }
+          words[index] = near
+          changed = true
+        }
+        guard changed, !unmatched else { continue }
       }
       guard words.allSatisfy({ has(titleWords, $0) || has(otherWords, $0) }) else { continue }
       // Not a switch this account doesn't have (`DewSettings.isHidden`).

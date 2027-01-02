@@ -208,6 +208,31 @@ public enum LazySearchScoring {
     return base + min(20, max(0, priority) * 5)
   }
 
+  /// A command whose words are what's typed with a typo or two ("dakr mode", "splt screen"), for when no command
+  /// matches exactly (`LazySearchFuzzy`), with 1 to 4 words typed: every typed word is one of its words, its start (the
+  /// last one typed), or within a letter or two of a title word (of a keyword: two neighbors swapped). Under every exact
+  /// match.
+  public static func looseCommandScore(titleTokens: SearchTokens, keywordTokens: SearchTokens, query: Query, priority: Int) -> Int {
+    let terms = query.terms
+    // A typo of a command's name is short: a pasted paragraph isn't read loosely.
+    guard (1...4).contains(terms.count), terms.contains(where: { $0.count >= 4 }) else { return 0 }
+    let title = titleTokens.tokens, keywords = keywordTokens.tokens
+    var loose = false
+    for (index, term) in terms.enumerated() {
+      let last = index == terms.count - 1
+      if title.contains(term) || keywords.contains(term) || (last && (title.contains { $0.hasPrefix(term) } || keywords.contains { $0.hasPrefix(term) })) {
+        continue
+      }
+      // A typo reaches a word of the title; a keyword only by two neighbors swapped (`LazySearchFuzzy.Reach`).
+      guard title.contains(where: { LazySearchFuzzy.near(term, $0) }) || keywords.contains(where: { LazySearchFuzzy.near(term, $0, reach: .swap) })
+      else { return 0 }
+      loose = true
+    }
+    guard loose else { return 0 }
+    let inTitle = terms.allSatisfy { term in title.contains { $0 == term || LazySearchFuzzy.near(term, $0) || $0.hasPrefix(term) } }
+    return (inTitle ? 460 : 440) + min(20, max(0, priority) * 5)
+  }
+
   // MARK: Workspaces
 
   public static func workspaceScore(title: String, query: String) -> Int {
