@@ -405,6 +405,8 @@ final class AutofillSuites: E2ESuiteProvider {
         let authenticator = CountingAuthenticator()
         let original = passwords.authenticator
         passwords.authenticator = authenticator
+        // The lists share one unlock with fills for the app's run here: one an earlier test opened would answer the fill.
+        passwords.managerUnlock.lock()
         ctx.onCleanup {
           passwords.authenticator = original
           for card in autofill.controller.allCards() { autofill.delete(card) }
