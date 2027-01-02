@@ -3281,35 +3281,50 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
         }
 
-        try await ctx.step("the chip: Adds to all profiles; its menu picks one or several, never none") {
-          let chip = try await ctx.visibleControl("unpacked.profile", in: w, "Adds to all profiles")
-          let point = NSPoint(x: chip.midX, y: chip.midY)
-          @MainActor func menu() throws -> [DewMenuEntry] { try ctx.unwrap(DewBackgroundMenus.items(at: point, in: w), "the chip's menu") }
-          @MainActor func ticks() throws -> [Bool] { try menu().map(\.checked) }
+        // An anchor's view is the probe placed inside the control it tags.
+        @MainActor func picker(_ id: String) -> WorkspaceSettings.ProfileButton? {
+          E2EViewFrames.tagged("unpacked.profiles.\(id)", in: w)?.view.superview as? WorkspaceSettings.ProfileButton
+        }
+        @MainActor func says(_ id: String) -> String? { picker(id).flatMap { $0.isHidden ? nil : $0.accessibilityLabel() } }
+        @MainActor func menu(_ id: String) async throws -> [DewMenuEntry] {
+          let frame = try await ctx.visibleControl("unpacked.profiles.\(id)", in: w, "its profiles")
+          return try ctx.unwrap(DewBackgroundMenus.items(at: NSPoint(x: frame.midX, y: frame.midY), in: w), "its menu")
+        }
+
+        try await ctx.step("each row's picker: All profiles; its menu picks one or several for that row only, never none") {
           ctx.expect(offer.items.allSatisfy { $0.ext.profiles.isEmpty }, "they land in every profile")
+          ctx.expect(says(tool.id) == "All profiles" && says(gone.id) == "All profiles", "both rows say All profiles",
+                     "\(says(tool.id) ?? "none"), \(says(gone.id) ?? "none")")
           let profiles = app.library.profiles
-          ctx.expectEqual(try menu().map(\.title), ["All profiles"] + profiles.map(\.name), "All profiles, then each")
-          ctx.expect(try ticks().allSatisfy { $0 }, "every one ticked")
-          // Each but Personal unticked: Personal alone is left, and it can't be unticked. The chip reads the page again
-          // after each pick, as the menu closes.
+          ctx.expectEqual(try await menu(tool.id).map(\.title), ["All profiles"] + profiles.map(\.name), "All profiles, then each")
+          ctx.expect(try await menu(tool.id).allSatisfy(\.checked), "every one ticked")
+          // Each but Personal unticked on the first row: Personal alone is left there, and it can't be unticked. The row
+          // reads the page again after each pick, as the menu closes.
           var left = Set(profiles.map(\.id))
           for other in profiles where !other.isPersonal {
-            try ctx.unwrap(try menu().first { $0.title == other.name }, other.name).pick()
+            try ctx.unwrap(try await menu(tool.id).first { $0.title == other.name }, other.name).pick()
             left.remove(other.id)
             let expected = [false] + profiles.map { left.contains($0.id) }
-            try await ctx.waitUntil("\(other.name) unticked", timeout: 5) { (try? ticks()) == expected }
+            try await ctx.waitUntil("\(other.name) unticked", timeout: 5) { (try? await menu(tool.id).map(\.checked)) == expected }
           }
-          ctx.expect(offer.items.allSatisfy { $0.ext.profiles == [BrowserProfile.personalID] }, "Personal only")
-          ctx.expect(try menu().first { $0.title == app.library.personalProfile.name }?.enabled == false,
-                     "the last one ticked can't be unticked")
-          try ctx.unwrap(try menu().first { $0.title == "All profiles" }, "All profiles").pick()
+          let personal = app.library.personalProfile.name
+          try await ctx.waitUntil("the first row says \(personal)", timeout: 5) { says(tool.id) == personal }
+          ctx.expect(offer.items.first { $0.id == tool.id }?.ext.profiles == [BrowserProfile.personalID], "Personal only")
+          // A pick on one row leaves the other alone.
+          ctx.expect(offer.items.first { $0.id == gone.id }?.ext.profiles.isEmpty == true && says(gone.id) == "All profiles",
+                     "the other row still lands in every profile")
+          ctx.expect(try await menu(tool.id).first { $0.title == personal }?.enabled == false, "the last one ticked can't be unticked")
+          try ctx.unwrap(try await menu(tool.id).first { $0.title == "All profiles" }, "All profiles").pick()
           ctx.expect(offer.items.allSatisfy { $0.ext.profiles.isEmpty }, "All profiles again")
-          try await ctx.waitUntil("every one ticked again", timeout: 5) { (try? ticks())?.allSatisfy { $0 } == true }
-          // Only Work, then Work deleted: the page says all profiles, and Add (next) lands them there.
-          extensions.setUnpackedProfiles([work.id], for: Set(offer.items.map(\.id)))
-          ctx.expect(offer.items.allSatisfy { $0.ext.profiles == [work.id] }, "\(work.name) only")
+          try await ctx.waitUntil("All profiles again on the first row", timeout: 5) { says(tool.id) == "All profiles" }
+          // Only Work, then Work deleted: Personal is left alone, the row has no picker, and Add (next) lands it
+          // everywhere.
+          extensions.setUnpackedProfiles([work.id], for: [tool.id])
+          try await ctx.waitUntil("the first row says \(work.name)", timeout: 5) { says(tool.id) == work.name }
           app.actions.deleteProfile(work.id)
-          ctx.expectEqual(UnpackedProfileMenu.sharedTarget(offer, profiles: model.profileIDs), [], "\(work.name) deleted: all profiles")
+          try await ctx.waitUntil("one profile: no picker", timeout: 5) { says(tool.id) == nil && says(gone.id) == nil }
+          ctx.expect(offer.items.first { $0.id == tool.id }?.ext.landing(among: model.profileIDs).profiles.isEmpty == true,
+                     "\(work.name) deleted: all profiles")
         }
 
         try await ctx.step("Add loads the folder: same id, on in every profile, quietly") {
@@ -3324,6 +3339,27 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(extensions.unpackedRecord.entries.first { $0.id == tool.id }?.addedByDew == true, "remembered as Dew's to remove")
           try await UISuites().windowAtRest(ctx, "unpacked extension added settled", in: w)
           ctx.capture(w, "unpacked-page-added")
+        }
+
+        try await ctx.step("an added row says where it's on now, and its picker turns it on or off as Settings › Profiles does") {
+          // A new profile starts with Personal's extensions: on there too.
+          let side = app.actions.createProfile(name: "E2E Folders Side \(Int.random(in: 1000...9999))")
+          ctx.onCleanup { if app.library.profile(withID: side.id) != nil { app.actions.deleteProfile(side.id) } }
+          try await ctx.waitUntil("the added row says All profiles", timeout: 5) { says(tool.id) == "All profiles" }
+          // Turned off in the new profile elsewhere (the panel, Settings): the row follows.
+          model.setOn(tool.id, false, inProfiles: [side.id])
+          let personal = app.library.personalProfile.name
+          try await ctx.waitUntil("the added row says \(personal)", timeout: 5) { says(tool.id) == personal }
+          // Its menu is Settings › Profiles': the new profile picked, on there again.
+          try ctx.unwrap(try await menu(tool.id).first { $0.title == side.name }, side.name).pick()
+          try await ctx.waitUntil("on in \(side.name) again, All profiles", timeout: 5) {
+            model.isOn(tool.id, inProfile: side.id) && says(tool.id) == "All profiles"
+          }
+          // The row not added yet still says where Add would land it.
+          ctx.expect(says(gone.id) == "All profiles", "the other row: All profiles")
+          try await UISuites().windowAtRest(ctx, "unpacked extension added, two profiles settled", in: w)
+          ctx.capture(w, "unpacked-page-added-profiles")
+          app.actions.deleteProfile(side.id)
         }
 
         try await ctx.step("a folder gone since the import: its row says so, nothing added") {

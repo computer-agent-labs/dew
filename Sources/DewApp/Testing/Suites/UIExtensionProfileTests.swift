@@ -419,6 +419,22 @@ extension UISuites {
         return zone.contains(NSPoint(x: tile.midX, y: tile.midY))
       }
       try await ctx.waitUntil("the panel has the probe on in Personal", timeout: 5) { inPanel("on") }
+      // The panel's profile row: the profile's badge and "<name> profile ⌄", the badge on the sections' edge (its
+      // padding out past it); its section just "On".
+      @MainActor func panelProfile() -> HeaderWordButton? {
+        E2EViewFrames.tagged("extensions.profile", in: w)?.view.superview as? HeaderWordButton
+      }
+      let personalName = app.library.personalProfile.name
+      try await ctx.waitUntil("the panel says \(personalName) profile", timeout: 5) { panelProfile()?.title == "\(personalName) profile" }
+      let tilesEdge = model.installed.compactMap { E2EViewFrames.frame("extension.tile.\($0.id)", in: w)?.minX }.min()
+      if let button = panelProfile(), let tilesEdge, let frame = E2EViewFrames.frame("extensions.profile", in: w) {
+        ctx.expect(button.profile?.id == personal, "its badge is Personal's")
+        ctx.expect(abs(frame.minX + 7 - tilesEdge) < 0.5, "its badge on the tiles' left edge", "button \(frame.minX), tiles \(tilesEdge)")
+      } else {
+        ctx.expect(false, "the panel's profile row and its tiles")
+      }
+      ctx.expectEqual(ExtensionsManager.ProfileRow.title("Client profile"), "Client profile", "no second \"profile\"")
+      ctx.expect(E2EViewFrames.frame("extension.sectionTitle.On", in: w) != nil, "its section says On")
 
       env.modals.present(.accountPreferences(.profiles))
       let pickerID = "extensionProfilesPicker.\(probe.id)"
@@ -461,6 +477,8 @@ extension UISuites {
       ctx.expect(inPanel("on"), "still On in the panel on Personal")
       extensions.managerProfileID = work.id
       try await ctx.waitUntil("Off in the panel on \(work.name)", timeout: 5) { inPanel("off") }
+      ctx.expect(panelProfile()?.title == "\(work.name) profile" && panelProfile()?.profile?.id == work.id,
+                 "the panel says \(work.name) profile, with its badge", panelProfile()?.title)
 
       // Each profile's row counts its extensions.
       let count = model.installed.filter { model.isOn($0.id, inProfile: work.id) }.count

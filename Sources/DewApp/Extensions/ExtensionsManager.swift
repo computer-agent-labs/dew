@@ -13,8 +13,8 @@ protocol ExtensionsListHoverable: NSView {
 }
 
 /// The right panel's "Extensions" (Extensions/Views/ExtensionsManager.swift's `ExtensionsManager`, ⌥E): the header
-/// (✕ · Extensions ⓘ · +), the profile it shows ("In <profile>", a menu of the others with several), the info nudge,
-/// Passwords and the ad blocker on the grids' first two columns, then the drop zones "On in <profile>" / "Off" with
+/// (✕ · Extensions ⓘ · +), the profile it shows ("Personal profile", a menu of the others with several), the info
+/// nudge, Passwords and the ad blocker on the grids' first two columns, then the drop zones "On" / "Off" with
 /// draggable tiles about three a row, their pins and menus. Extensions are per profile: every workspace on a profile has
 /// the same ones. "+" opens a menu: the Chrome Web Store, or Load unpacked…. With nothing installed (once the engine has
 /// listed), a line and the Web Store take the sections' place. 15 pt in, 10 pt apart; the nudge comes and goes on an
@@ -248,8 +248,9 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     let overflow = max(0, hh + ph + Self.bodyTop + (showInfo ? nh : 0) - bounds.height)
     let top = -(overflow / 2).rounded()
     header.frame = CGRect(x: 0, y: top, width: bounds.width, height: hh)
-    // "In <profile>" right under the header: which profile the sections below are (none with one profile).
-    profileRow.frame = CGRect(x: inset, y: top + hh, width: innerWidth, height: ph)
+    // "<profile> profile" right under the header: which profile the sections below are (none with one profile). Across
+    // the panel: its button's hover plate hangs out past the sections' edge.
+    profileRow.frame = CGRect(x: 0, y: top + hh, width: bounds.width, height: ph)
     var y = top + hh + ph
     LayerMotion.set(nudge, frame: CGRect(x: inset, y: y + Self.bodyTop, width: innerWidth, height: nh), animation: animation)
     // A plain layout pass leaves a running fade alone; the nudge hides once it has faded out.
@@ -404,9 +405,11 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
 
   // MARK: Profile
 
-  /// "In <profile>" (`ExtensionsManager.profileRow`): which profile's extensions show, centered, as a header row's list
-  /// button (`HeaderWordButton`, design rule K1). Its ⌄ opens a menu of the profiles, a tick by the one shown (the page in
-  /// front's: back to it, the pick forgotten). With one profile there is nothing to tell apart: no row.
+  /// "<profile> profile" (`ExtensionsManager.profileRow`): which profile's extensions show, as a header row's list button
+  /// (`HeaderWordButton`, design rule K1) led by the profile's badge. The badge's left edge on the sections' and tiles'
+  /// (design rule S5): the button's padding and hover plate hang out past it; a long name is cut inside the panel. Its ⌄
+  /// opens a menu of the profiles, a tick by the one shown (the page in front's: back to it, the pick forgotten). With
+  /// one profile there is nothing to tell apart: no row.
   final class ProfileRow: NSView {
     private let app: AppState
     private weak var system: ExtensionsSystem?
@@ -420,7 +423,10 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       addSubview(button)
       button.action = { [weak self] in self?.openMenu() }
       observation = StateObservation(value: { [weak system] in
-        system.map { "\($0.profileName($0.shownProfileID))|\($0.profiles.count)" }
+        system.map { system in
+          let shown = system.profiles.first { $0.id == system.shownProfileID }
+          return "\(system.profileName(system.shownProfileID))|\(shown.map { "\($0.color)|\($0.initial)" } ?? "")|\(system.profiles.count)"
+        }
       }, changed: { [weak self] _ in self?.refresh() })
       refresh()
     }
@@ -432,11 +438,17 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
 
     private func refresh() {
       guard let system else { return }
-      button.title = "In \(system.profileName(system.shownProfileID))"
+      button.title = Self.title(system.profileName(system.shownProfileID))
+      button.profile = system.profiles.first { $0.id == system.shownProfileID }
       button.opensList = shows
       isHidden = !shows
       needsLayout = true
       superview?.needsLayout = true
+    }
+
+    /// "Personal profile"; a name that already ends in "profile" as it is.
+    static func title(_ name: String) -> String {
+      name.lowercased().hasSuffix("profile") ? name : "\(name) profile"
     }
 
     /// Only with two or more profiles.
@@ -446,8 +458,10 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
     override func layout() {
       super.layout()
       button.levels = app.palette.levels
-      let width = min(bounds.width, button.intrinsicContentSize.width)
-      button.frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: 0, width: width, height: HeaderWordButton.height)
+      // Across the panel (`ExtensionsManager.layoutBody`): the badge at the sections' inset, the padding out past it.
+      let pads: CGFloat = 7
+      let width = min(max(0, bounds.width - 2 * (ExtensionsManager.inset - pads)), button.intrinsicContentSize.width)
+      button.frame = CGRect(x: ExtensionsManager.inset - pads, y: 0, width: width, height: HeaderWordButton.height)
     }
 
     private func openMenu() {
@@ -679,8 +693,8 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
 
   // MARK: Sections
 
-  /// The sections (`sections`): Passwords and the ad blocker on the grids' first two columns (`DefaultsRow`), "On in
-  /// <profile>" and "Off" (or, empty, a 60 pt drop area), for the profile the manager shows (`ProfileRow`). The tiles' columns come from the sections' width (`tileColumns`). Drag a tile to another zone to
+  /// The sections (`sections`): Passwords and the ad blocker on the grids' first two columns (`DefaultsRow`), "On" and
+  /// "Off" (or, empty, a 60 pt drop area), for the profile the manager shows (`ProfileRow`). The tiles' columns come from the sections' width (`tileColumns`). Drag a tile to another zone to
   /// move it; ⌘-hovering a section shows its shortcut.
   final class Sections: NSView {
     private let app: AppState
@@ -780,7 +794,8 @@ final class ExtensionsManager: NSView, SidePanelBandHeader {
       }
 
       let names = system.namesProfiles
-      let onTitle = SectionTitle(app: app, title: names ? "On in \(name)" : "On")
+      // The profile's name is in the row above (`ProfileRow`).
+      let onTitle = SectionTitle(app: app, title: "On")
       let onZone = DropZone(app: app, target: .on, color: app.palette.accent, isEmpty: on.isEmpty, idleText: "Drag an extension here",
                             dropText: names ? "Turn on in \(name)" : "Turn on", content: grid(on, isOn: true, profileID: profileID))
       let onGroup = SectionGroup([onTitle, onZone], spacing: ExtensionsManager.titleGap)

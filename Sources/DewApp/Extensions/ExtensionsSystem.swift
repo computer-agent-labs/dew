@@ -417,7 +417,7 @@ final class ExtensionsSystem {
   }
 
   /// The profiles menu, one for every place that picks where an extension is on (a tile's Profiles submenu, Settings ›
-  /// Profiles' Extensions list, the folders page): "All profiles", ticked when every profile is, a divider, then each
+  /// Profiles' Extensions list, the folders page's rows): "All profiles", ticked when every profile is, a divider, then each
   /// profile, ticked where `ticked` has it. `keepsOne`: the last ticked profile can't be unticked.
   static func profilesMenu(_ profiles: [BrowserProfile], ticked: Set<UUID>, keepsOne: Bool = false, all: @escaping @MainActor () -> Void,
                            pick: @escaping @MainActor (_ profile: UUID, _ wasTicked: Bool) -> Void) -> [DewMenuItem] {
@@ -444,7 +444,11 @@ final class ExtensionsSystem {
   /// Where an extension is on, in words (Settings › Profiles' Extensions list): "All profiles", the profiles' names, or
   /// "Off"; with its one profile when it's in one only.
   func profilesSummary(for id: String) -> (text: String, profile: BrowserProfile?) {
-    let on = profiles.filter { model.isOn(id, inProfile: $0.id) }
+    profilesSummary(of: profiles.filter { model.isOn(id, inProfile: $0.id) })
+  }
+
+  /// `on` (some of `profiles`), in words: "All profiles", their names, "Off" for none; with its one profile when it's one.
+  func profilesSummary(of on: [BrowserProfile]) -> (text: String, profile: BrowserProfile?) {
     if on.isEmpty { return ("Off", nil) }
     if on.count == profiles.count { return ("All profiles", nil) }
     if on.count == 1 { return (on[0].name, on[0]) }

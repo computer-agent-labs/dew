@@ -6,9 +6,10 @@ import DewCore
 
 /// Screenshots of the extensions UI as E2E captures, light then dark, at 2x on the host's Retina screen when the run asks
 /// for it (`DEW_E2E_PIXEL_2X=1`, design rule P1): the Extensions panel (`UIScenarios` `extensions`: one profile, then with
-/// a second profile, "Work", in Personal and in Work), Workspace Settings (and in Work, and the toast for one off in the
-/// page's profile), the install prompt, the page of extensions from folders and its profiles menu, a tile's Profiles
-/// menu, and Settings › Profiles with its Extensions list (a row's profiles menu open, and with enough extensions to
+/// a second profile, "Work", in Personal and in Work, its profile menu, and a long profile name), Workspace Settings (and
+/// in Work, and the toast for one off in the page's profile), the install prompt, the page of extensions from folders
+/// (from two Chrome profiles, from one, a row's profiles menu, a row added, and at the narrowest window with a row in two
+/// profiles and in one with a long name), a tile's Profiles menu, and Settings › Profiles with its Extensions list (a row's profiles menu open, and with enough extensions to
 /// scroll, at its top and its end); with one profile also the panel's On drop area under a dragged tile, Workspace
 /// Settings with some on and with none on, its + menu, the folders page and Settings › Profiles. A menu is shot from the
 /// screen, its titles logged: a window's capture leaves menus out. Each shot starts
@@ -37,18 +38,33 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
             try? await ctx.waitUntil("no toast left from the shot before", timeout: 10) { app.toasts.toasts.isEmpty }
             await ctx.sleep(1)
           }
-          /// The page of extensions from folders, with two from Chrome; then closed and forgotten.
-          @MainActor func showFolders() {
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-unpacked", isDirectory: true)
-            system.recordUnpacked([
-              ImportedExtension(id: "kmgnfhlkbjpacbgcjimjhmkdlgmepcfo", name: "Fixture Dev Tool", manifest: #"{"permissions":["tabs"]}"#,
-                                folder: folder.appendingPathComponent("dev-tool")).landingEverywhere(),
-              ImportedExtension(id: "lcbmlnhaonmckfjnbgkbjmkphanmoeid", name: "Reading Ruler", manifest: "{}", isEnabled: false,
-                                folder: folder.appendingPathComponent("ruler")).landingEverywhere(),
-            ], browser: "Chrome")
+          /// The page of extensions from folders, with two from Chrome (their folders made, so Add can load one), in
+          /// every profile or each in its own (`lands`); then closed and forgotten.
+          let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-unpacked", isDirectory: true)
+          let devTool = "kmgnfhlkbjpacbgcjimjhmkdlgmepcfo", ruler = "lcbmlnhaonmckfjnbgkbjmkphanmoeid"
+          @MainActor func showFolders(_ lands: [UUID?] = [nil, nil]) {
+            for name in ["dev-tool", "ruler"] {
+              let dir = folder.appendingPathComponent(name)
+              try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+              try? #"{"manifest_version":3,"name":"\#(name)","version":"1.0"}"#.write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+            }
+            let found = [
+              ImportedExtension(id: devTool, name: "Fixture Dev Tool", manifest: #"{"permissions":["tabs"]}"#, folder: folder.appendingPathComponent("dev-tool")),
+              ImportedExtension(id: ruler, name: "Reading Ruler", manifest: "{}", isEnabled: false, folder: folder.appendingPathComponent("ruler")),
+            ]
+            system.recordUnpacked(zip(found, lands).map { ext, profile in profile.map(ext.landing(in:)) ?? ext.landingEverywhere() }, browser: "Chrome")
             system.openUnpackedExtensionsPage()
           }
+          /// A folders page row's picker.
+          @MainActor func rowPicker(_ id: String) -> WorkspaceSettings.ProfileButton? {
+            find(WorkspaceSettings.ProfileButton.self) { $0.accessibilityIdentifier() == "unpacked.profiles.\(id)" }
+          }
           @MainActor func closeFolders() {
+            let offer = system.unpackedOfferForPage()
+            for item in offer.items where item.state == .added && offer.canTurnOff(item.id) {
+              let id = offer.installedID(of: item.id)
+              Task { try? await system.model.uninstall(id) }
+            }
             if let tab = app.commandSystem?.env.context.tabs.first(where: { DewPage.page($0.url) == .unpackedExtensions }) {
               app.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
             }
@@ -110,6 +126,19 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
           await settle()
           shoot("panel-work")
           system.managerProfileID = nil
+          await settle()
+          if let button = find(HeaderWordButton.self, { $0.accessibilityIdentifier() == "extensions.profile" }) {
+            await shootMenu("panel-menu") { button.action?() }
+          } else {
+            ctx.log("panel-menu\(suffix): no profile row")
+          }
+          // A long profile name: cut inside the panel.
+          let long = app.actions.createProfile(name: "Weekend Photography and Family Archive Projects")
+          system.managerProfileID = long.id
+          await settle()
+          shoot("panel-long")
+          system.managerProfileID = nil
+          app.actions.deleteProfile(long.id)
           app.actions.deleteProfile(work.id)
           await UIScenarios.Scenario.extensions.reset(app: app)
 
@@ -168,15 +197,36 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
           shoot("install")
           app.commandSystem?.env.modals.dismiss()
 
+          // From two Chrome profiles: one came from Personal, one from Work.
+          showFolders([personal, second.id])
+          await settle()
+          shoot("folders-two")
+          closeFolders()
+          // From one: All profiles, a row's menu, then the first added.
           showFolders()
           await settle()
           shoot("folders")
-          // "Adds to all profiles": its menu, every profile ticked.
-          if let chip = find(UnpackedProfileMenu.self).flatMap({ Self.views(of: HeaderWordButton.self, in: $0).first }) {
-            await shootMenu("folders-menu") { chip.action?() }
+          if let picker = rowPicker(devTool) {
+            await shootMenu("folders-menu") { picker.action?() }
           } else {
-            ctx.log("folders-menu\(suffix): no chip")
+            ctx.log("folders-menu\(suffix): no row picker")
           }
+          let offer = system.unpackedOfferForPage()
+          await offer.toggle(devTool)
+          _ = await ctx.poll(timeout: 10) { offer.items.first { $0.id == devTool }?.state == .added }
+          await settle()
+          shoot("folders-added")
+          // A long profile name and a row in two profiles, at the narrowest window.
+          let longName = app.actions.createProfile(name: "Weekend Photography and Family Archive Projects")
+          system.setUnpackedProfiles([personal, second.id], for: [ruler])
+          w.setContentSize(NSSize(width: Metrics.windowMinSize.width, height: 800))
+          await settle()
+          shoot("folders-narrow")
+          system.setUnpackedProfiles([longName.id], for: [ruler])
+          await settle()
+          shoot("folders-narrow-long")
+          w.setContentSize(NSSize(width: 1280, height: 800))
+          app.actions.deleteProfile(longName.id)
           closeFolders()
 
           // The panel, and a tile's Profiles menu: Dark Reader, on in every profile.

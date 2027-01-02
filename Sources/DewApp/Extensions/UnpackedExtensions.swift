@@ -60,18 +60,47 @@ extension ExtensionsSystem {
     model.setOn(id, false, inProfiles: all.filter { !on.contains($0) })
   }
 
-  /// The profiles they're added to (empty: every profile): rows not added yet land there; ones Dew added move there.
+  /// The profiles they're added to (empty: every profile), for rows not in Dew yet (saved). One in Dew is on where
+  /// Settings › Profiles and the panel say, and changed as there (`unpackedProfiles`).
   func setUnpackedProfiles(_ profiles: Set<UUID>, for ids: Set<String>) {
     let offer = unpackedOfferForPage()
     offer.setProfiles(profiles, for: ids)
     for item in offer.items where ids.contains(item.id) {
-      if let i = unpackedRecord.entries.firstIndex(where: { $0.id == item.id }) {
-        unpackedRecord.entries[i].profiles = Array(item.ext.profiles)
-        unpackedRecord.entries[i].onProfiles = Array(item.ext.onProfiles)
-      }
-      if item.state == .added, offer.canTurnOff(item.id) { land(offer.installedID(of: item.id), as: item.ext) }
+      guard let i = unpackedRecord.entries.firstIndex(where: { $0.id == item.id }) else { continue }
+      unpackedRecord.entries[i].profiles = Array(item.ext.profiles)
+      unpackedRecord.entries[i].onProfiles = Array(item.ext.onProfiles)
     }
     unpackedStore.save(unpackedRecord)
+  }
+
+  /// A folders page row's profiles: its picker's words and menu (nil with one profile: everything is Personal's).
+  /// - In Dew (added, whoever added it): where it's on now, read and changed as Settings › Profiles does
+  ///   (`profilesSummary`, `profilesMenu(for:)`), so the page never says other than Settings and the panel.
+  /// - Not yet: where Add lands it (`ImportedExtension.landing(among:)`): "All profiles" or the profiles it came for.
+  ///   A pick changes that row's only, never to none (`setUnpackedProfiles`). Held while it's being added or taken out.
+  // Design exception K20 (X30): an added one's on and off in each profile on its row too, read and changed as Settings ›
+  // Profiles does, so the page never contradicts it (2027-01-01).
+  func unpackedProfiles(_ item: ImportFolderExtensions.Item, offer: ImportFolderExtensions) -> UnpackedProfiles? {
+    guard namesProfiles else { return nil }
+    if item.state == .added {
+      let id = offer.installedID(of: item.id)
+      let shown = profilesSummary(for: id)
+      return UnpackedProfiles(text: shown.text, profile: shown.profile, enabled: true) { [weak self] in self?.profilesMenu(for: id) ?? [] }
+    }
+    let all = profiles.map(\.id)
+    let lands = item.ext.landing(among: all).profiles
+    let ticked = lands.isEmpty ? Set(all) : lands
+    let shown = profilesSummary(of: profiles.filter { ticked.contains($0.id) })
+    let id = item.id
+    return UnpackedProfiles(text: shown.text, profile: shown.profile, enabled: !item.state.isBusy) { [weak self] in
+      guard let self else { return [] }
+      return Self.profilesMenu(self.profiles, ticked: ticked, keepsOne: true,
+                               all: { [weak self] in self?.setUnpackedProfiles([], for: [id]) },
+                               pick: { [weak self] profile, on in
+                                 let next = on ? ticked.subtracting([profile]) : ticked.union([profile])
+                                 self?.setUnpackedProfiles(next.count == all.count ? [] : next, for: [id])
+                               })
+    }
   }
 
   /// Opens the page (the one open in this workspace, if there is one).
@@ -88,6 +117,15 @@ extension ExtensionsSystem {
     unpackedStore.save(unpackedRecord)
     openUnpackedExtensionsPage()
   }
+}
+
+/// A folders page row's picker (`ExtensionsSystem.unpackedProfiles`): its words (with the profile's badge when it's
+/// one), whether it takes clicks, and its menu.
+struct UnpackedProfiles {
+  var text: String
+  var profile: BrowserProfile?
+  var enabled: Bool
+  var menu: @MainActor () -> [DewMenuItem]
 }
 
 extension String {

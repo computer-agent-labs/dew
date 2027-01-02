@@ -69,14 +69,15 @@ public struct BrowserImportApplier {
     summary.succeeded = payload.succeeded
     summary.failures = payload.failures
     // Extensions are per profile: with several source profiles, each one's land in its Dew profile (one made for it,
-    // or one of its name already here; Personal otherwise). The only source profile's, and any from a folder, land in
-    // every profile. Each one's own data goes to that Dew profile's Chromium profile, where its copy runs.
+    // or one of its name already here; Personal otherwise), from the Web Store or a folder alike (one in two source
+    // profiles lands in both: `ImportedExtension.merging`). The only source profile's land in every profile. Each one's
+    // own data goes to that Dew profile's Chromium profile, where its copy runs.
     let extensionProfile = profile ?? target.profileName.flatMap {
       Self.existingDewProfile(source: $0, browser: payload.browser, in: library)
     } ?? library.personalProfile
     let dataProfile: String? = if case .isolated(let id) = extensionProfile.engineProfile { id } else { nil }
     summary.extensions = payload.extensions.map { ext in
-      var ext = target.isOnlyProfile || ext.isFromFolder ? ext.landingEverywhere() : ext.landing(in: extensionProfile.id)
+      var ext = target.isOnlyProfile ? ext.landingEverywhere() : ext.landing(in: extensionProfile.id)
       for i in ext.data.indices { ext.data[i].isolatedProfileID = dataProfile }
       return ext
     }

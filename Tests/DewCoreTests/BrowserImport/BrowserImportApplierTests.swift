@@ -191,13 +191,27 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(only.extensions.map(\.profiles), [[], []], "every profile")
     XCTAssertEqual(only.extensions.map(\.isEnabled), [true, false], "one off there comes over off")
 
-    // One from a folder does too, from any of several source profiles; its data still goes to that one's Dew profile.
+    // One from a folder lands as a Web Store one does. From several source profiles: in the one it came from, or in
+    // both when two have it, on where it was on; its data goes to that source's Dew profile.
     var folder = ImportedExtension(id: "g", name: "G", folder: URL(fileURLWithPath: "/dev/g"))
     folder.data = [ImportedExtensionData(folder: URL(fileURLWithPath: "/staged/g"), stores: ["Local Extension Settings/g"])]
     payload.extensions = [folder]
     let fromFolder = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
-    XCTAssertEqual(fromFolder.extensions.first?.profiles, [])
+    XCTAssertEqual(fromFolder.extensions.first?.profiles, [workID])
+    XCTAssertEqual(fromFolder.extensions.first?.onProfiles, [workID])
     XCTAssertEqual(fromFolder.extensions.first?.data.map(\.profile), [.isolated(id: workID.uuidString)])
+    var offInPersonal = folder
+    offInPersonal.isEnabled = false
+    payload.extensions = [offInPersonal]
+    let folderInPersonal = try await applier.apply(payload, into: .personal)
+    let both = ImportedExtension.merging(folderInPersonal.extensions, fromFolder.extensions)
+    XCTAssertEqual(both.first?.profiles, [personalID, workID], "found in two: starts on both")
+    XCTAssertEqual(both.first?.onProfiles, [workID], "on only where it was on")
+    // From the only source profile: every profile, off everywhere when it was off there.
+    payload.extensions = [folder, ImportedExtension(id: "h", name: "H", isEnabled: false, folder: URL(fileURLWithPath: "/dev/h"))]
+    let folderOnly = try await applier.apply(payload, into: BrowserImportTarget(isOnlyProfile: true))
+    XCTAssertEqual(folderOnly.extensions.map(\.profiles), [[], []], "every profile")
+    XCTAssertEqual(folderOnly.extensions.map(\.isEnabled), [true, false])
   }
 
   /// Several profiles' results: one profile's cookies coming in doesn't hide another's declined Keychain or cancel; a
