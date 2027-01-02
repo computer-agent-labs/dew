@@ -928,6 +928,10 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     let back = try XCTUnwrap(b.library.workspaces.first { $0.id == reading.id })
     XCTAssertEqual(Set(back.tabs.map(\.id)), [stays.id, movesIn.id, movesLater.id])
     XCTAssertEqual(stopped.count, 2, "nothing to stop on the way back")
+    XCTAssertNil(back.archivedTimestamp)
+    XCTAssertFalse(b.live.state.hasPending)
+    BrowserActions(library: b.library, preferences: b.preferences, effects: RecordingEffects()).goToWorkspace(back)
+    XCTAssertTrue(b.library.currentWorkspace === back, "it opens again")
     XCTAssertEqual(b.library.tab(withID: other.id)?.workspace?.id, work.id)
   }
 

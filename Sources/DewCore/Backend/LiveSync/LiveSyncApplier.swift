@@ -304,6 +304,8 @@ public struct LiveSyncApplier {
             library.onWorkspaceLeft?(workspace.id)
           }
         } else {
+          // (`goToWorkspace` refuses one that still has it.)
+          if workspace.archivedTimestamp != nil { workspace.archivedTimestamp = nil }
           library.removeFromArchivedWorkspaces(workspace)
           if !library.workspaces.contains(workspace) {
             let key = workspace.sortKey
