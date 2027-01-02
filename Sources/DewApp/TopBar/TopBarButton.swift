@@ -115,7 +115,6 @@ final class TopBarButton: NSView {
     keyTitle = title
     keyTitles = (title, widest)
     keyApp = app
-    layer?.masksToBounds = false
     let face = EmbossedCard(app: app)
     face.cornerRadius = Metrics.dewAgentKeyCornerRadius
     face.stepsUp = false
@@ -519,6 +518,9 @@ final class TopBarButton: NSView {
       plate.isHidden = true
     }
     if let keyFace {
+      // Unclipped, here: the mark sticks out past the key's corner (`placeAgentsMark`), and setting the layer's corner
+      // radius (`usesPlateStyle`, set after `makeKey`) has AppKit turn clipsToBounds back on.
+      if clipsToBounds { clipsToBounds = false }
       // On the row's middle, with the traffic lights, the sidebar toggle and Lazy Search.
       let face = CGRect(x: 0, y: (bounds.height - Metrics.dewAgentKeyHeight) / 2, width: bounds.width, height: Metrics.dewAgentKeyHeight)
       keyFace.frame = face
@@ -578,6 +580,10 @@ final class TopBarButton: NSView {
   }
 
   // MARK: Hover and click
+
+  /// Within its bounds: once the button doesn't clip (Ask Dew's key), AppKit's own covers the whole window, and what asks
+  /// it whether the pointer is on the button (`HoverMoves`, `ModalHoverGate`) would hear yes anywhere.
+  override var visibleRect: NSRect { super.visibleRect.intersection(bounds) }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
