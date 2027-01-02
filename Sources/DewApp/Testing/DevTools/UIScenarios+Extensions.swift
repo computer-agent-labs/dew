@@ -32,7 +32,7 @@ extension UIScenarios {
     case .extwssettings:
       ws?.liveState.editingAttribute = .settings
     case .extunpacked:
-      // `dew://unpacked-extensions` with two from folders, its "Adds to all profiles" chip over them.
+      // `dew://unpacked-extensions` with two from folders, each row's picker saying "All profiles" with several profiles.
       guard let extensions = app.extensions else { break }
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-unpacked", isDirectory: true)
       extensions.recordUnpacked([

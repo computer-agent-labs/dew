@@ -3197,8 +3197,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
       }
 
       // The other browser's extensions from folders (its "Load unpacked"): the import lists one row for them, which opens
-      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every profile: "Adds to all profiles", a
-      // menu to pick one or several, never none), a folder gone since says why, Remove takes it out; the Extensions
+      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every profile: each row's picker says
+      // "All profiles", its menu picks one or several for that row, never none; once added, it says where it's on now and
+      // changes it as Settings › Profiles does), a folder gone since says why, Remove takes it out; the Extensions
       // manager has a row back to the page.
       s.test("import: extensions from folders wait on their own page; Add loads the same folder, Remove takes it out", timeout: 150,
              requires: [.shellDriver, .commandDriver, .realEngine]) { ctx in
