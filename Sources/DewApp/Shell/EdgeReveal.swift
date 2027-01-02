@@ -7,8 +7,9 @@ import DewCore
 ///
 /// Sidebar: pointer within 1 pt of the left edge → reveal after it rests 50 ms (re-armed on every move) or 0.5 s at
 /// most (the panel over the page, `SidebarContainer`); leaving the revealed panel hides it after 0.1 s; > 200 pt left of the window or outside top/right/bottom hides
-/// immediately. Top bar: pointer at the top edge → reveal after 40 ms; leaving the bar hides after 0.2 s (0.3 s on notched
-/// screens). Canceled delays never fire (a `try? Task.sleep` would wake on the cancel and run the action anyway).
+/// immediately. Where no move comes (the Dock or another display took the pointer), the pointer itself is read, and
+/// counts once it rests at the screen's edge or past it on another display (`readCanReveal`). Top bar: pointer at the top edge → reveal after
+/// 40 ms; leaving the bar hides after 0.2 s (0.3 s on notched screens). Canceled delays never fire (a `try? Task.sleep` would wake on the cancel and run the action anyway).
 ///
 /// With the workspace row on (Settings › Advanced › Experimental), other things reveal the hidden sidebar too, each with a
 /// *lease* (`acquire` / `release`; holding ⌘ slides the real sidebar in, in
@@ -58,9 +59,11 @@ final class EdgeRevealController {
   /// app's window or the menu bar sends no move. E2E launches post moves without moving the hardware cursor
   /// (`E2EInput`), so they use the last move instead (nil).
   private func livePointer(in window: NSWindow) -> NSPoint? {
-    Self.syntheticInput ? nil : window.convertPoint(fromScreen: NSEvent.mouseLocation)
+    Self.usesLivePointer ? window.convertPoint(fromScreen: NSEvent.mouseLocation) : nil
   }
-  private static let syntheticInput = TestLaunch.isE2E()
+  /// Off in E2E launches, whose posted moves leave the hardware cursor where it was; a test that moves the real cursor
+  /// turns it on.
+  static var usesLivePointer = !TestLaunch.isE2E()
   /// The window macOS slides the title bar down in, in full screen (its class is AppKit's own, private; renamed, nothing
   /// matches and the edge only misses those moves again, as before).
   private static func isFullScreenTitleBar(_ window: NSWindow) -> Bool {
@@ -76,6 +79,8 @@ final class EdgeRevealController {
 
   /// The window closed: its monitor goes.
   func uninstall() {
+    liveCheck?.cancel()
+    liveCheck = nil
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     stoplightIsland?.dismiss()
@@ -114,6 +119,7 @@ final class EdgeRevealController {
       lastMove = p
       guard layout.leftPanelFloatingEnabled || revealedByHover || restWork != nil || maxTask != nil else { return }
       handleSidebar(x: p.x, yFromTop: window.frame.height - p.y, size: window.frame.size)
+      armLiveCheck(at: p, size: window.frame.size)
       return
     }
     let p = event.locationInWindow
@@ -135,8 +141,11 @@ final class EdgeRevealController {
         if restWork != nil || maxTask != nil || revealedByHover, let now = livePointer(in: window) ?? lastMove {
           handleSidebar(x: now.x, yFromTop: size.height - now.y, size: size)
         }
+        // Exits come in a drag too: a held button is someone's drag, never a push onto the edge.
+        if NSEvent.pressedMouseButtons == 0, let now = livePointer(in: window) { armLiveCheck(at: now, size: size) }
       } else {
         handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)
+        armLiveCheck(at: p, size: size)
       }
     }
     if needsTopBar { handleTopBar(yFromTop: size.height - p.y, size: size) }
@@ -227,6 +236,96 @@ final class EdgeRevealController {
   static func pastScreenEdge(window: NSRect, screen: NSRect, sidebarOnRight: Bool) -> CGFloat {
     let past = sidebarOnRight ? window.maxX - screen.maxX : screen.minX - window.minX
     return past > 0 && past <= pastScreenEdgeReach ? past : 0
+  }
+
+  // MARK: Live pointer (moves that never come)
+
+  /// Where macOS hands the pointer's moves to something else, Dew hears nothing more: the Dock on the sidebar's side
+  /// can take them at the screen's edge, and the pointer can go on past that edge onto another display, without a move
+  /// to Dew; the hidden sidebar then never comes in. So a while after the last event that came near the sidebar's edge,
+  /// the pointer itself is read. Hidden, a read counts only in those two places (`readCanReveal`), and only once the
+  /// pointer rests there: two reads 50 ms apart within 2 pt of each other; then it counts as a move there, by the same
+  /// rules (in at the edge or up to 200 pt past it). Elsewhere past the window (the Dock's icons, another app's window,
+  /// another Dew window) only real moves count, as before, and a pointer passing through reveals nothing. Out, a read
+  /// counts anywhere: 200 pt past or beside the window hides it. Never with a mouse button held (someone's drag), and
+  /// left and right sidebars only: a strip's edge is the menu bar's or a bottom Dock's, where the pointer goes for other
+  /// things. A pointer that stays still is read every 0.5 s, not every 50 ms.
+  private var liveCheck: DispatchWorkItem?
+  /// The read before, to tell a resting pointer from one going past (nil after a real move).
+  private var lastRead: NSPoint?
+  /// Reads in a row that found the pointer where it was.
+  private var stillReads = 0
+  private static let liveCheckDelay = DispatchTimeInterval.milliseconds(100)
+  private static let liveRereadDelay = DispatchTimeInterval.milliseconds(50)
+  private static let liveSlowDelay = DispatchTimeInterval.milliseconds(500)
+  /// Still for this many reads in a row: read slowly until it moves.
+  private static let liveStillReads = 6
+  /// How far in from the edge an event sets off the reads (a quick flick's last move lands well short of the edge).
+  private static let liveApproach: CGFloat = 200
+  /// Resting this close to the edge keeps the pointer read, for the push onto the edge that sends no move.
+  private static let liveNear: CGFloat = 24
+  /// Two reads this close count as the pointer at rest.
+  private static let liveStill: CGFloat = 2
+
+  private func armLiveCheck(at p: NSPoint, size: CGSize, near: CGFloat = liveApproach, fromRead: Bool = false) {
+    liveCheck?.cancel()
+    liveCheck = nil
+    if !fromRead {
+      lastRead = nil
+      stillReads = 0
+    }
+    guard Self.usesLivePointer, layout.leftPanelFloatingEnabled, leases.isEmpty,
+          layout.sidebarPlacement != .top, layout.sidebarPlacement != .bottom else { return }
+    let x = ShellGeometry.inFromSidebarEdge(p.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
+    // Hidden, near the edge; or out by the edge with the pointer off the window, where its moves may not come.
+    let approaching = !layout.showLeftPanel && p.y >= 0 && p.y <= size.height && x >= -200 && x <= near
+    let away = revealedByHover && !NSRect(origin: .zero, size: size).contains(p)
+    guard approaching || away else { return }
+    let delay = !fromRead ? Self.liveCheckDelay : stillReads >= Self.liveStillReads ? Self.liveSlowDelay : Self.liveRereadDelay
+    let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.checkLivePointer() } }
+    liveCheck = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  private func checkLivePointer() {
+    liveCheck = nil
+    guard let window, window.isKeyWindow,
+          !(app.sidebar.isDragging || layout.isDraggingSidebarItem || app.sidebar.dividerDragging),
+          let p = livePointer(in: window) else { return }
+    let size = window.frame.size
+    // A button held: someone's drag. Nothing counts, and nothing an earlier read set going goes on; reads go on slowly,
+    // so letting go at the edge still counts.
+    if NSEvent.pressedMouseButtons != 0 {
+      lastRead = nil
+      stillReads = Self.liveStillReads
+      if !layout.showLeftPanel { cancelSidebarTimers() }
+      armLiveCheck(at: p, size: size, near: Self.liveNear, fromRead: true)
+      return
+    }
+    let resting = lastRead.map { abs($0.x - p.x) <= Self.liveStill && abs($0.y - p.y) <= Self.liveStill } ?? false
+    lastRead = p
+    stillReads = resting ? stillReads + 1 : 0
+    // Out, a read can take it in at once; hidden, it counts only resting at the screen's edge or past it on another
+    // display, and any other read calls off a reveal an earlier read set going (the first read comes after a real
+    // move's own rest has run). Not moved since the last move or read that counted: nothing new.
+    let counts = layout.showLeftPanel || (resting && readCanReveal(window.convertPoint(toScreen: p)))
+    if !counts { cancelSidebarTimers() }
+    if counts && p != lastMove {
+      lastMove = p
+      handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)
+    }
+    armLiveCheck(at: p, size: size, near: Self.liveNear, fromRead: true)
+  }
+
+  /// Where a read may bring the hidden sidebar in (`global`, in screen points): at the edge of the screen it's on, on
+  /// the sidebar's side, where the Dock on that side takes the moves; or past the window's screen on that side, on
+  /// another display, which takes them on.
+  private func readCanReveal(_ global: NSPoint) -> Bool {
+    guard let window, let own = window.screen?.frame,
+          let under = NSScreen.screens.first(where: { NSMouseInRect(global, $0.frame, false) })?.frame else { return false }
+    let onRight = layout.sidebarOnRight
+    if under == own { return onRight ? global.x >= under.maxX - 2 : global.x <= under.minX + 1 }
+    return onRight ? global.x >= own.maxX : global.x < own.minX
   }
 
   private func reveal() {
