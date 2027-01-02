@@ -109,7 +109,7 @@ final class DashlaneSuites: E2ESuiteProvider {
           let other = try await ctx.workspace(d, "DashlaneOther", tree: [("o", [])])
           let home = try await ctx.workspace(d, "DashlaneHome", tree: [("p", [])], urls: [try ctx.fixture("/passwords/login.html")])
           let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "workspace uuid")
-          // What the install prompt's main button does ("Only <profile>"): on in home's profile.
+          // What the install prompt's "Only <profile>" does: on in home's profile.
           model.setOn(dashlane.id, true, inProfiles: [model.profile(of: homeID)])
           await model.syncChromeEnabledState()
           try await ctx.clickRow(d, w, home["p"])

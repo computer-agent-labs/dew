@@ -171,12 +171,26 @@ final class ImportFolderExtensionsTests: XCTestCase {
     XCTAssertEqual(loader.removed, ["other"])
   }
 
-  func testSetProfileRetargetsWhereTheyLand() {
-    let profile = UUID()
+  func testSetProfilesRetargetsWhereTheyLand() {
+    let personal = UUID(), work = UUID(), school = UUID()
     let offer = ImportFolderExtensions(extensions: [ext("tool"), ext("off", on: false)], loader: FakeLoader())
-    offer.setProfile(profile, for: ["tool", "off"])
-    XCTAssertEqual(offer.items.map(\.ext.profiles), [[profile], [profile]])
-    XCTAssertEqual(offer.items.map(\.ext.onProfiles), [[profile], []], "off there: off here")
+    XCTAssertEqual(offer.items.map(\.ext.profiles), [[], []], "every profile until one is picked")
+    // `afterWorkDeleted`: where Add lands them once Work is deleted (`landing(among:)`, what the page says too): the
+    // profiles left, or every profile when none is; off there stays off.
+    let cases: [(String, Set<UUID>, on: [Set<UUID>], afterWorkDeleted: (Set<UUID>, on: [Set<UUID>]))] = [
+      ("one", [work], on: [[work], []], afterWorkDeleted: ([], on: [[], []])),
+      ("several", [work, school], on: [[work, school], []], afterWorkDeleted: ([school], on: [[school], []])),
+      ("all profiles again", [], on: [[], []], afterWorkDeleted: ([], on: [[], []])),
+    ]
+    for (label, profiles, on, afterWorkDeleted) in cases {
+      offer.setProfiles(profiles, for: ["tool", "off"])
+      XCTAssertEqual(offer.items.map(\.ext.profiles), [profiles, profiles], label)
+      XCTAssertEqual(offer.items.map(\.ext.onProfiles), on, "\(label): off there, off here")
+      let landed = offer.items.map { $0.ext.landing(among: [personal, school]) }
+      XCTAssertEqual(landed.map(\.profiles), [afterWorkDeleted.0, afterWorkDeleted.0], "\(label), Work deleted")
+      XCTAssertEqual(landed.map(\.onProfiles), afterWorkDeleted.on, "\(label), Work deleted: off there, off here")
+      XCTAssertEqual(landed.map(\.isEnabled), [true, false], "\(label), Work deleted: on or off as it came")
+    }
   }
 
   func testATakeOutChromeRefusedKeepsItAdded() async {

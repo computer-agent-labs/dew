@@ -54,15 +54,16 @@ extension ExtensionsSystem {
   /// On in the profiles `ext` came for (off in the others), or in every profile when it names none.
   private func land(_ id: String, as ext: ImportedExtension) {
     let all = model.profileIDs
+    let ext = ext.landing(among: all)
     let on = ext.profiles.isEmpty ? (ext.isEnabled ? all : []) : all.filter(ext.onProfiles.contains)
     model.setOn(id, true, inProfiles: on)
     model.setOn(id, false, inProfiles: all.filter { !on.contains($0) })
   }
 
-  /// The profile they're added to: rows not added yet land there; ones Dew added move there.
-  func setUnpackedProfile(_ profile: UUID, for ids: Set<String>) {
+  /// The profiles they're added to (empty: every profile): rows not added yet land there; ones Dew added move there.
+  func setUnpackedProfiles(_ profiles: Set<UUID>, for ids: Set<String>) {
     let offer = unpackedOfferForPage()
-    offer.setProfile(profile, for: ids)
+    offer.setProfiles(profiles, for: ids)
     for item in offer.items where ids.contains(item.id) {
       if let i = unpackedRecord.entries.firstIndex(where: { $0.id == item.id }) {
         unpackedRecord.entries[i].profiles = Array(item.ext.profiles)

@@ -383,5 +383,100 @@ extension UISuites {
       }
       ctx.expect(extensions.popup == nil, "no popup opens")
     }
+
+    s.test("profiles: Settings › Profiles lists each extension and where it's on, and counts each profile's; a pick there turns it on or off in that profile, and the Extensions panel follows",
+           timeout: 120, requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      let model = extensions.model
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("Dew lists the probe", timeout: 10) { model.info(probe.id) != nil }
+      let savedSettings = model.settings, savedStates = model.profileStates
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let work = app.actions.createProfile(name: "E2E Settings Work \(Int.random(in: 1000...9999))")
+      ctx.onCleanup {
+        env.modals.dismiss()
+        extensions.managerProfileID = nil
+        panel.showing = wasShowing
+        panel.sideViewType = wasType
+        model.replaceSettings(savedSettings, states: savedStates)
+        await model.syncChromeEnabledState()
+        if app.library.profile(withID: work.id) != nil { app.actions.deleteProfile(work.id) }
+      }
+      let personal = BrowserProfile.personalID
+      model.setOn(probe.id, true, inProfiles: [personal])
+      model.setOn(probe.id, false, inProfiles: [work.id])
+      // The panel on Personal, under Settings.
+      extensions.managerProfileID = personal
+      panel.sideViewType = .extensions
+      panel.showing = true
+      @MainActor func inPanel(_ section: String) -> Bool {
+        guard let tile = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w),
+              let zone = E2EViewFrames.frame("extension.section.\(section)", in: w) else { return false }
+        return zone.contains(NSPoint(x: tile.midX, y: tile.midY))
+      }
+      try await ctx.waitUntil("the panel has the probe on in Personal", timeout: 5) { inPanel("on") }
+
+      env.modals.present(.accountPreferences(.profiles))
+      let pickerID = "extensionProfilesPicker.\(probe.id)"
+      // An anchor's view is the probe placed inside the control it tags.
+      @MainActor func tagged(_ id: String) -> NSView? { E2EViewFrames.tagged(id, in: w).map { $0.view.superview ?? $0.view } }
+      @MainActor func shown() -> String? { (tagged(pickerID) as? WorkspaceSettings.ProfileButton)?.accessibilityLabel() }
+      try await ctx.waitUntil("Settings › Profiles lists the probe, on in Personal", timeout: 5) {
+        E2EViewFrames.frame("preferences.profiles.extension.\(probe.name)", in: w) != nil && shown() == app.library.personalProfile.name
+      }
+      // The default password manager and ad blocker are on everywhere: no picker.
+      for id in [model.settings.defaultPasswordManager, model.settings.defaultAdBlocker] where model.info(id) != nil {
+        ctx.expect(E2EViewFrames.frame("extensionProfilesPicker.\(id)", in: w) == nil, "\(model.info(id)?.name ?? id): no picker")
+      }
+      @MainActor func menu() async throws -> [DewMenuEntry] {
+        let picker = try await ctx.visibleControl(pickerID, in: w, "the probe's profiles")
+        return try ctx.unwrap(DewBackgroundMenus.items(at: NSPoint(x: picker.midX, y: picker.midY), in: w), "its menu")
+      }
+      @MainActor func pick(_ title: String) async throws {
+        try ctx.unwrap(try await menu().first { $0.title == title }, "\(title) in its menu").pick()
+      }
+      let titles = try await menu()
+      ctx.expectEqual(titles.map(\.title), ["All profiles"] + app.library.profiles.map(\.name), "All profiles, then each profile")
+      ctx.expectEqual(titles.map(\.checked), [false] + app.library.profiles.map(\.isPersonal), "Personal ticked")
+      _ = ctx.capture(w, "preferences-profiles-extensions")
+
+      // Personal unticked: off everywhere, and the panel moves it to Off.
+      try await pick(app.library.personalProfile.name)
+      try await ctx.waitUntil("Off, in Settings and in the panel", timeout: 5) { shown() == "Off" && inPanel("off") }
+      ctx.expect(!model.isOn(probe.id, inProfile: personal), "off in Personal")
+      // All profiles: on in each, and back in the panel's On.
+      try await pick("All profiles")
+      try await ctx.waitUntil("All profiles, and On in the panel", timeout: 5) { shown() == "All profiles" && inPanel("on") }
+      ctx.expect(model.isOn(probe.id, inProfile: work.id), "on in \(work.name) too")
+      // Picked again while it's on everywhere: nothing changes.
+      try await pick("All profiles")
+      ctx.expect(model.isOn(probe.id, inProfile: personal) && model.isOn(probe.id, inProfile: work.id), "still on in both")
+      // Work unticked: Personal only, the panel (on Personal) keeps it on; the panel on Work has it off.
+      try await pick(work.name)
+      try await ctx.waitUntil("Personal only", timeout: 5) { shown() == app.library.personalProfile.name }
+      ctx.expect(inPanel("on"), "still On in the panel on Personal")
+      extensions.managerProfileID = work.id
+      try await ctx.waitUntil("Off in the panel on \(work.name)", timeout: 5) { inPanel("off") }
+
+      // Each profile's row counts its extensions.
+      let count = model.installed.filter { model.isOn($0.id, inProfile: work.id) }.count
+      let rowText = tagged("preferences.profiles.row.\(work.name)").map(Self.allText) ?? []
+      let counted = count == 0 ? "No extensions" : "\(count) \(count == 1 ? "extension" : "extensions")"
+      ctx.expect(rowText.contains { $0.hasSuffix(counted) }, "\(work.name)'s row counts \(count)",
+                 "\(rowText)")
+
+      // With Personal alone: no list.
+      app.actions.deleteProfile(work.id)
+      try await ctx.waitUntil("one profile: no Extensions list", timeout: 5) { E2EViewFrames.frame(pickerID, in: w) == nil }
+    }
+  }
+
+  /// Every label's words under `view`.
+  @MainActor static func allText(_ view: NSView) -> [String] {
+    ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(allText)
   }
 }

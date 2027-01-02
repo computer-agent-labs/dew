@@ -32,15 +32,14 @@ extension UIScenarios {
     case .extwssettings:
       ws?.liveState.editingAttribute = .settings
     case .extunpacked:
-      // `dew://unpacked-extensions` with two from folders, its "Adds to <Profile>" chip over them.
+      // `dew://unpacked-extensions` with two from folders, its "Adds to all profiles" chip over them.
       guard let extensions = app.extensions else { break }
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-unpacked", isDirectory: true)
-      let personal = BrowserProfile.personalID
       extensions.recordUnpacked([
         ImportedExtension(id: "kmgnfhlkbjpacbgcjimjhmkdlgmepcfo", name: "Fixture Dev Tool", manifest: #"{"permissions":["tabs"]}"#,
-                          folder: folder.appendingPathComponent("dev-tool")).landing(in: personal),
+                          folder: folder.appendingPathComponent("dev-tool")).landingEverywhere(),
         ImportedExtension(id: "lcbmlnhaonmckfjnbgkbjmkphanmoeid", name: "Reading Ruler", manifest: "{}", isEnabled: false,
-                          folder: folder.appendingPathComponent("ruler")).landing(in: personal),
+                          folder: folder.appendingPathComponent("ruler")).landingEverywhere(),
       ], browser: "Chrome")
       extensions.openUnpackedExtensionsPage()
     default:

@@ -416,6 +416,41 @@ final class ExtensionsSystem {
     profiles.first { $0.id == id }?.name ?? BrowserProfile.personalName
   }
 
+  /// The profiles menu, one for every place that picks where an extension is on (a tile's Profiles submenu, Settings ›
+  /// Profiles' Extensions list, the folders page): "All profiles", ticked when every profile is, a divider, then each
+  /// profile, ticked where `ticked` has it. `keepsOne`: the last ticked profile can't be unticked.
+  static func profilesMenu(_ profiles: [BrowserProfile], ticked: Set<UUID>, keepsOne: Bool = false, all: @escaping @MainActor () -> Void,
+                           pick: @escaping @MainActor (_ profile: UUID, _ wasTicked: Bool) -> Void) -> [DewMenuItem] {
+    let allTicked = profiles.allSatisfy { ticked.contains($0.id) }
+    let lone = keepsOne && profiles.filter { ticked.contains($0.id) }.count == 1
+    return [.button("All profiles", checked: allTicked, action: all), .divider] + profiles.map { profile in
+      let on = ticked.contains(profile.id)
+      return .button(profile.name, checked: on, enabled: !(on && lone)) { pick(profile.id, on) }
+    }
+  }
+
+  /// `profilesMenu` for an installed extension: a pick turns it on or off in that profile, "All profiles" on in every
+  /// one (already on everywhere, nothing changes). The default password manager / ad blocker asks to change it instead
+  /// of turning off (`disable`).
+  func profilesMenu(for id: String) -> [DewMenuItem] {
+    let profiles = profiles
+    return Self.profilesMenu(profiles, ticked: Set(profiles.map(\.id).filter { model.isOn(id, inProfile: $0) }),
+                             all: { [weak self] in self?.model.setOn(id, true, inProfiles: profiles.map(\.id)) },
+                             pick: { [weak self] profile, on in
+                               if on { self?.disable(id, inProfile: profile) } else { self?.model.setOn(id, true, inProfiles: [profile]) }
+                             })
+  }
+
+  /// Where an extension is on, in words (Settings › Profiles' Extensions list): "All profiles", the profiles' names, or
+  /// "Off"; with its one profile when it's in one only.
+  func profilesSummary(for id: String) -> (text: String, profile: BrowserProfile?) {
+    let on = profiles.filter { model.isOn(id, inProfile: $0.id) }
+    if on.isEmpty { return ("Off", nil) }
+    if on.count == profiles.count { return ("All profiles", nil) }
+    if on.count == 1 { return (on[0].name, on[0]) }
+    return (on.map(\.name).formatted(.list(type: .and)), nil)
+  }
+
   // MARK: Action state (chrome.action setIcon / setBadgeText / setBadgeBackgroundColor / setBadgeTextColor / setTitle)
 
   /// What an extension's button shows on a page: its live action state, with the icon decoded.
@@ -1138,7 +1173,7 @@ final class ExtensionsSystem {
                 ModalButton(title: "OK", style: .cancelAction) { [env] in env.modals.dismiss() }]), large: false))
   }
 
-  /// "Add to <profile>" / "Add to all profiles" (or "Add", with one profile) / "Cancel".
+  /// "All profiles" / "Only <profile>" (or "Add", with one profile) / "Cancel".
   func answerInstall(_ target: ExtensionInstallTarget?) {
     guard let request = pendingInstall else { return }
     // An outside agent's click or Return accepts nothing: the prompt stays up for the person (`OutsideAgentAccess`).

@@ -7,9 +7,11 @@ import DewCore
 /// Screenshots of the extensions UI as E2E captures, light then dark, at 2x on the host's Retina screen when the run asks
 /// for it (`DEW_E2E_PIXEL_2X=1`, design rule P1): the Extensions panel (`UIScenarios` `extensions`: one profile, then with
 /// a second profile, "Work", in Personal and in Work), Workspace Settings (and in Work, and the toast for one off in the
-/// page's profile), the install prompt, the page of extensions from folders, and Settings › Profiles; with one profile
-/// also the panel's On drop area under a dragged tile, Workspace Settings with some on and with none on, its + menu (the
-/// screen, its titles logged: a window's capture leaves menus out) and the folders page. Each shot starts
+/// page's profile), the install prompt, the page of extensions from folders and its profiles menu, a tile's Profiles
+/// menu, and Settings › Profiles with its Extensions list (a row's profiles menu open, and with enough extensions to
+/// scroll, at its top and its end); with one profile also the panel's On drop area under a dragged tile, Workspace
+/// Settings with some on and with none on, its + menu, the folders page and Settings › Profiles. A menu is shot from the
+/// screen, its titles logged: a window's capture leaves menus out. Each shot starts
 /// with no toast left from the one before, and the main window grabbed once it stops changing (a `pixel/` name: a single
 /// grab can catch a frame from before the modal's backdrop showed). Explicit: run it with `--mock` for the mock engine's
 /// extensions.
@@ -40,9 +42,9 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-ui-unpacked", isDirectory: true)
             system.recordUnpacked([
               ImportedExtension(id: "kmgnfhlkbjpacbgcjimjhmkdlgmepcfo", name: "Fixture Dev Tool", manifest: #"{"permissions":["tabs"]}"#,
-                                folder: folder.appendingPathComponent("dev-tool")).landing(in: personal),
+                                folder: folder.appendingPathComponent("dev-tool")).landingEverywhere(),
               ImportedExtension(id: "lcbmlnhaonmckfjnbgkbjmkphanmoeid", name: "Reading Ruler", manifest: "{}", isEnabled: false,
-                                folder: folder.appendingPathComponent("ruler")).landing(in: personal),
+                                folder: folder.appendingPathComponent("ruler")).landingEverywhere(),
             ], browser: "Chrome")
             system.openUnpackedExtensionsPage()
           }
@@ -59,6 +61,26 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
             for (i, other) in NSApp.windows.filter({ $0 !== w && $0.isVisible && $0.frame.width > 40 }).enumerated() {
               ctx.capture(other, "\(name)\(suffix)-\(String(describing: type(of: other)))-\(i)")
             }
+          }
+          /// The menu `open` pops up, from the screen, its titles logged.
+          @MainActor func shootMenu(_ name: String, open: () -> Void) async {
+            guard let screen = w.screen ?? NSScreen.main else { return }
+            let titles = await Self.menuTitles(ctx, open: open) { _ = ctx.captureScreen(screen, name + suffix) }
+            ctx.log("\(name)\(suffix): \(titles ?? ["no menu"])")
+          }
+          /// Settings › Profiles over the panel's extensions (`UIScenarios` `scenario`).
+          @MainActor func showProfiles(_ scenario: UIScenarios.Scenario) async {
+            await scenario.perform(app: app, window: w)
+            app.rightPanel.showing = false
+            await UIScenarios.Scenario.prefsprofiles.perform(app: app, window: w)
+          }
+          @MainActor func closeProfiles(_ scenario: UIScenarios.Scenario) async {
+            await UIScenarios.Scenario.prefsprofiles.reset(app: app)
+            await scenario.reset(app: app)
+          }
+          /// The first view of type `T` in any window.
+          @MainActor func find<T: NSView>(_ type: T.Type, _ match: (T) -> Bool = { _ in true }) -> T? {
+            NSApp.windows.flatMap { Self.views(of: type, in: $0.contentView) }.first(where: match)
           }
 
           // The panel with one profile; then with Work too (the extension pinned in Personal only), in each.
@@ -114,6 +136,11 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
           await settle()
           shoot("one-folders")
           closeFolders()
+          // One profile: no Extensions list, no counts.
+          await showProfiles(.extensions)
+          await settle()
+          shoot("one-profiles")
+          await closeProfiles(.extensions)
 
           // The rest with Work there too.
           let second = app.actions.createProfile(name: "Work")
@@ -144,12 +171,52 @@ final class ExtensionScreensSuites: E2ESuiteProvider {
           showFolders()
           await settle()
           shoot("folders")
+          // "Adds to all profiles": its menu, every profile ticked.
+          if let chip = find(UnpackedProfileMenu.self).flatMap({ Self.views(of: HeaderWordButton.self, in: $0).first }) {
+            await shootMenu("folders-menu") { chip.action?() }
+          } else {
+            ctx.log("folders-menu\(suffix): no chip")
+          }
           closeFolders()
 
-          await UIScenarios.Scenario.prefsprofiles.perform(app: app, window: w)
+          // The panel, and a tile's Profiles menu: Dark Reader, on in every profile.
+          await UIScenarios.Scenario.extensions.perform(app: app, window: w)
+          await settle()
+          if let tile = E2EViewFrames.tagged("extension.tile.\(pinned)", in: w)?.view.superview {
+            await shootMenu("tile-profiles-menu") {
+              Menus.menu(system.profilesMenu(for: pinned)).popUp(positioning: nil, at: NSPoint(x: tile.bounds.midX, y: tile.bounds.maxY), in: tile)
+            }
+          } else {
+            ctx.log("tile-profiles-menu\(suffix): no Dark Reader tile")
+          }
+          await UIScenarios.Scenario.extensions.reset(app: app)
+
+          // Settings › Profiles: each extension where it's on (Grammarly in Work only, Honey in Personal only), and a
+          // row's menu.
+          await showProfiles(.extensions)
+          system.model.setOn("kbfnbcaeplbcioakkpcpgfkobkghlhen", false, inProfiles: [personal])
           await settle()
           shoot("profiles")
-          await UIScenarios.Scenario.prefsprofiles.reset(app: app)
+          let honey = "bmnlcjabgnpnenekpadlanbbkooimhnj"
+          if let picker = find(WorkspaceSettings.ProfileButton.self, { $0.accessibilityIdentifier() == "extensionProfilesPicker.\(honey)" }) {
+            await shootMenu("profiles-menu") { picker.action?() }
+          } else {
+            ctx.log("profiles-menu\(suffix): no Honey row")
+          }
+          await closeProfiles(.extensions)
+          // Enough to scroll: the page at its top, then at its end.
+          await showProfiles(.extensionsscroll)
+          await settle()
+          shoot("profiles-many")
+          if let page = find(ProfilesPage.self), let scroll = page.subviews.first as? NSScrollView, let column = scroll.documentView {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, column.frame.height - scroll.contentView.bounds.height)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            await ctx.sleep(0.5)
+            shoot("profiles-many-end")
+          } else {
+            ctx.log("profiles-many-end\(suffix): no page to scroll")
+          }
+          await closeProfiles(.extensionsscroll)
           app.actions.deleteProfile(second.id)
         }
       }

@@ -1882,7 +1882,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     needsLayout = true
   }
 
-  /// `ExtensionTileMenu`: with several profiles, a Profiles submenu turns it on or off in each.
+  /// `ExtensionTileMenu`: with several profiles, a Profiles submenu turns it on or off in each (`profilesMenu`).
   // Pointer action: extension-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     let model = system.model
@@ -1906,17 +1906,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
       let pinned = model.isPinned(info.id, inProfile: profileID)
       items.append(.button("Pin to top bar", checked: pinned) { model.setPinned(info.id, inProfile: profileID, pinned: !pinned) })
     }
-    if profiles.count > 1 {
-      var each: [DewMenuItem] = profiles.map { profile in
-        let on = model.isOn(info.id, inProfile: profile.id)
-        return .button(profile.name, checked: on) {
-          if on { system.disable(info.id, inProfile: profile.id) } else { model.setOn(info.id, true, inProfiles: [profile.id]) }
-        }
-      }
-      each.append(.divider)
-      each.append(.button("Turn on in all profiles") { model.setOn(info.id, true, inProfiles: profiles.map(\.id)) })
-      items.append(.menu("Profiles", each))
-    }
+    if profiles.count > 1 { items.append(.menu("Profiles", system.profilesMenu(for: info.id))) }
     // An extension the person loaded from a folder, not a password manager: agents may debug it while this is on
     // (`AgentDebugExtensions`). The person's alone: a click from `dew` is refused.
     if model.canLetAgentsDebug(info.id) {

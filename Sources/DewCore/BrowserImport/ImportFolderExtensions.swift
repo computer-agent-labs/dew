@@ -120,11 +120,12 @@ public final class ImportFolderExtensions {
     if dropped { didChange() } // no longer Dew's: saved, so a copy loaded again another way is never taken out
   }
 
-  /// Where these land, from now on: on (as they were in the other browser) in `profile` only.
-  public func setProfile(_ profile: UUID, for ids: Set<String>) {
+  /// Where these land, from now on: on (as they were in the other browser) in `profiles` only, or in every profile
+  /// when it's empty.
+  public func setProfiles(_ profiles: Set<UUID>, for ids: Set<String>) {
     for i in items.indices where ids.contains(items[i].id) {
-      items[i].ext.profiles = [profile]
-      items[i].ext.onProfiles = items[i].ext.isEnabled ? [profile] : []
+      items[i].ext.profiles = profiles
+      items[i].ext.onProfiles = items[i].ext.isEnabled ? profiles : []
     }
   }
 

@@ -1007,8 +1007,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     private var chevronWidth: CGFloat { chevron.bounds.width > 0 ? chevron.bounds.width : 9 }
 
+    /// The badge's room: none when it shows words alone (`show(words:)`).
+    private var badgeRoom: CGFloat { badge.isHidden ? 0 : 16 + 5 }
+
     override var fittingSize: NSSize {
-      NSSize(width: 7 + 16 + 5 + wordsWidth + 5 + chevronWidth + 7, height: 16 + 6)
+      NSSize(width: 7 + badgeRoom + wordsWidth + 5 + chevronWidth + 7, height: 16 + 6)
     }
 
     func show(_ profile: BrowserProfile, appearance: NSAppearance, scale: CGFloat) {
@@ -1016,10 +1019,24 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       badge.backgroundColor = color.cgColor(in: appearance)
       initial.stringValue = profile.initial
       letterColor = NSColor.white.readable(on: color)  // color: words on the profile's own color
-      name.stringValue = profile.name
+      badge.isHidden = false
+      initial.isHidden = false
+      showWords(profile.name, appearance: appearance, scale: scale)
+    }
+
+    /// Words with no profile's badge: an extension's profiles in Settings › Profiles ("All profiles", "Personal and
+    /// Work", "Off").
+    func show(words: String, appearance: NSAppearance, scale: CGFloat) {
+      badge.isHidden = true
+      initial.isHidden = true
+      showWords(words, appearance: appearance, scale: scale)
+    }
+
+    private func showWords(_ words: String, appearance: NSAppearance, scale: CGFloat) {
+      name.stringValue = words
       name.textColor = hovering ? .textPrimary : .textSecondary
       fadePieces()
-      setAccessibilityLabel(profile.name)
+      setAccessibilityLabel(words)
       if let image = SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .textSecondary, appearance: appearance,
                                        scale: scale) {
         image.apply(to: chevron)
@@ -1049,8 +1066,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       let iss = initial.intrinsicContentSize
       initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
       let ns = name.intrinsicContentSize
-      name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
-      let slot = CGRect(x: badge.frame.maxX + 5 + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
+      let wordsX = 7 + badgeRoom
+      name.place(text: CGRect(x: wordsX, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
+      let slot = CGRect(x: wordsX + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
       if let chevronSymbol {
         // Centered, on a pixel (`Rendered.origin`).
         chevron.frame = CGRect(origin: chevronSymbol.origin(centeredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)

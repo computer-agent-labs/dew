@@ -504,8 +504,8 @@ final class ModalGlyphButton: NSView {
 
 // MARK: - Prompts
 
-/// `ExtensionInstallPromptView`: "Install <name>". Extensions are per profile: only the current page's profile, all
-/// profiles, or cancel, in one row (design rule K3); with Personal alone, "Add" or cancel.
+/// `ExtensionInstallPromptView`: "Install <name>". Extensions are per profile: all profiles (the main button, Return),
+/// only the current page's profile, or cancel, in one row (design rule K3); with Personal alone, "Add" or cancel.
 @MainActor
 enum ExtensionInstallPrompt {
   static func card(app: AppState, system: ExtensionsSystem, name: String, icon: IconSpec) -> NSView {
@@ -528,8 +528,8 @@ enum ExtensionInstallPrompt {
                            only: String) -> PromptCard {
     PromptCard(app: app, title: "Install \(name)", iconSpec: icon, text: "This will install the extension from the Chrome Web Store.",
                buttons: [
-                 PromptCard.Button(title: only, role: .mainAction) { [weak system] in system?.answerInstall(.profiles([profile])) },
-                 PromptCard.Button(title: "All profiles", role: .secondaryAction) { [weak system] in system?.answerInstall(.everywhere) },
+                 PromptCard.Button(title: "All profiles", role: .mainAction) { [weak system] in system?.answerInstall(.everywhere) },
+                 PromptCard.Button(title: only, role: .secondaryAction) { [weak system] in system?.answerInstall(.profiles([profile])) },
                  PromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
                ], keyRowAlways: false, identifier: "modal.dialog")
   }

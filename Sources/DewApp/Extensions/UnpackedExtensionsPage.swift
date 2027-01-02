@@ -150,13 +150,14 @@ final class UnpackedExtensionsPage: NSView {
     }
     // With Personal alone, no chip and no row's target: everything lands there.
     let names = system.namesProfiles
-    let shared = UnpackedProfileMenu.sharedTarget(offer)
+    let profileIDs = system.profiles.map(\.id)
+    let shared = UnpackedProfileMenu.sharedTarget(offer, profiles: profileIDs)
     profile.isHidden = items.isEmpty || shared == nil || !names
     if let shared, names { profile.update(target: shared, ids: Set(ids), prefix: "Adds to") }
     for (k, item) in items.enumerated() {
       let browser = system.unpackedRecord.entries.first { $0.id == item.id }?.browser
       rows[k].update(item: item, offer: offer, browser: browser, open: expanded.contains(item.id), last: k == items.count - 1,
-                     profile: shared == nil && names ? item.ext.profiles : nil)
+                     profile: shared == nil && names ? UnpackedProfileMenu.target(item.ext.landing(among: profileIDs).profiles, profiles: profileIDs) : nil)
     }
     let none = items.isEmpty
     empty.isHidden = !none
@@ -843,9 +844,10 @@ final class UnpackedLink: NSView {
   }
 }
 
-/// "Adds to Personal ⌄" (`UnpackedExtensionsPageView.profileMenu`): where Add lands each extension, as a header row's
-/// list button (`HeaderWordButton`, design rule K1). With several profiles its ⌄ opens a menu of them (a tick by the one
-/// they land in), and a pick lands the ids there only (`setUnpackedProfile`). With one profile the page shows none.
+/// "Adds to all profiles ⌄" (`UnpackedExtensionsPageView.profileMenu`): where Add lands each extension, as a header
+/// row's list button (`HeaderWordButton`, design rule K1). With several profiles its ⌄ opens the profiles menu
+/// (`ExtensionsSystem.profilesMenu`): "All profiles", or one or several ticked, never none (`setUnpackedProfiles`). With
+/// one profile the page shows none.
 @MainActor
 final class UnpackedProfileMenu: NSView {
   private weak var app: AppState?
@@ -860,6 +862,7 @@ final class UnpackedProfileMenu: NSView {
     super.init(frame: .zero)
     addSubview(button)
     button.action = { [weak self] in self?.openMenu() }
+    button.opensMenu { [weak self] in self?.menuItems ?? [] }
   }
 
   @available(*, unavailable)
@@ -868,17 +871,23 @@ final class UnpackedProfileMenu: NSView {
   override var isFlipped: Bool { true }
 
 
-  /// Where every row lands, when they all land in the same profiles (else each row says its own).
-  static func sharedTarget(_ offer: ImportFolderExtensions) -> Set<UUID>? {
-    let targets = Set(offer.items.map(\.ext.profiles))
+  /// Where every row lands, when they all land in the same profiles (else each row says its own); empty: all of them.
+  static func sharedTarget(_ offer: ImportFolderExtensions, profiles: [UUID]) -> Set<UUID>? {
+    let targets = Set(offer.items.map { target($0.ext.landing(among: profiles).profiles, profiles: profiles) })
     return targets.count == 1 ? targets.first : nil
   }
 
-  /// The profiles a row lands in, by name, as Add lands it (`expectImportedInstall`): the ones it came for, or every
-  /// profile when it names none.
+  /// The profiles a row lands in (`ImportedExtension.landing(among:)`, as Add lands it), or every profile (empty) when
+  /// that's all of them.
+  static func target(_ landsIn: Set<UUID>, profiles: [UUID]) -> Set<UUID> {
+    let named = landsIn.intersection(profiles)
+    return named.isEmpty || named.count == profiles.count ? [] : named
+  }
+
+  /// Where a row lands, in words: "all profiles" or the profiles' names.
   private func targetName(_ profiles: Set<UUID>) -> String {
     let all = system?.profiles ?? []
-    if profiles.isEmpty || Set(all.map(\.id)).isSubset(of: profiles) { return "every profile" }
+    if profiles.isEmpty { return "all profiles" }
     return all.filter { profiles.contains($0.id) }.map(\.name).formatted(.list(type: .and))
   }
 
@@ -898,13 +907,22 @@ final class UnpackedProfileMenu: NSView {
     button.frame = bounds
   }
 
-  private func openMenu() {
-    guard let system, system.namesProfiles else { return }
-    let current: UUID? = target.count == 1 ? target.first : nil
+  private var menuItems: [DewMenuItem] {
+    guard let system, system.namesProfiles else { return [] }
+    let all = system.profiles.map(\.id)
+    let ticked = target.isEmpty ? Set(all) : target
     let ids = ids
-    let items: [DewMenuItem] = system.profiles.map { other in
-      .button(other.name, checked: other.id == current) { [weak system] in system?.setUnpackedProfile(other.id, for: ids) }
-    }
+    return ExtensionsSystem.profilesMenu(system.profiles, ticked: ticked, keepsOne: true,
+                                         all: { [weak system] in system?.setUnpackedProfiles([], for: ids) },
+                                         pick: { [weak system] profile, on in
+                                           let next = on ? ticked.subtracting([profile]) : ticked.union([profile])
+                                           system?.setUnpackedProfiles(Self.target(next, profiles: all), for: ids)
+                                         })
+  }
+
+  private func openMenu() {
+    let items = menuItems
+    guard !items.isEmpty else { return }
     button.listShown = true
     Menus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: button.bounds.maxY + 2), in: button)
     button.listShown = false

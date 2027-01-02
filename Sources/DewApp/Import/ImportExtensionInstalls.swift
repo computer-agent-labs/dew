@@ -274,6 +274,7 @@ extension ExtensionsSystem {
       model.expectInstall(ext.id, target: .everywhere)
       return true
     }
+    let ext = ext.landing(among: model.profileIDs)
     let target: ExtensionInstallTarget
     if ext.profiles.isEmpty {
       target = ext.isEnabled ? .everywhere : .off

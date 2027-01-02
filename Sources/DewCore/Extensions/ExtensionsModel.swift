@@ -1146,6 +1146,9 @@ public final class ExtensionsModel {
     if withdrawnInstalls.remove(id) != nil { cancelExpectedInstall(id) }
   }
 
+  /// Where `id` lands once installed, while its install is expected (`expectInstall`).
+  public func expectedTarget(_ id: String) -> ExtensionInstallTarget? { pendingTargets[id] }
+
   /// An expected install that won't happen (declined, or it failed): a later install of it is an ordinary one.
   public func cancelExpectedInstall(_ id: String) {
     pendingTargets[id] = nil

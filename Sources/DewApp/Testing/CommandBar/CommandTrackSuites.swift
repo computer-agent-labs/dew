@@ -3197,8 +3197,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
       }
 
       // The other browser's extensions from folders (its "Load unpacked"): the import lists one row for them, which opens
-      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in the profile it came for), a folder gone
-      // since says why, Remove takes it out; the Extensions manager has a row back to the page.
+      // `dew://unpacked-extensions`; Add loads the same folder (same id, on in every profile: "Adds to all profiles", a
+      // menu to pick one or several, never none), a folder gone since says why, Remove takes it out; the Extensions
+      // manager has a row back to the page.
       s.test("import: extensions from folders wait on their own page; Add loads the same folder, Remove takes it out", timeout: 150,
              requires: [.shellDriver, .commandDriver, .realEngine]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
@@ -3216,7 +3217,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let store = E2EScriptedWebStore()
         importer.webStore = store
         let recordBefore = extensions.unpackedRecord
+        // A second profile: the page says where Add lands them.
+        let work = app.actions.createProfile(name: "E2E Folders Work \(Int.random(in: 1000...9999))")
         ctx.onCleanup {
+          if app.library.profile(withID: work.id) != nil { app.actions.deleteProfile(work.id) }
           importer.locator = originalLocator
           importer.webStore = nil
           model.cancelExpectedInstall(FixtureChromeHome.extensionID)
@@ -3277,14 +3281,45 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
         }
 
-        try await ctx.step("Add loads the folder: same id, on in the profile it came for, quietly") {
+        try await ctx.step("the chip: Adds to all profiles; its menu picks one or several, never none") {
+          let chip = try await ctx.visibleControl("unpacked.profile", in: w, "Adds to all profiles")
+          let point = NSPoint(x: chip.midX, y: chip.midY)
+          @MainActor func menu() throws -> [DewMenuEntry] { try ctx.unwrap(DewBackgroundMenus.items(at: point, in: w), "the chip's menu") }
+          @MainActor func ticks() throws -> [Bool] { try menu().map(\.checked) }
+          ctx.expect(offer.items.allSatisfy { $0.ext.profiles.isEmpty }, "they land in every profile")
+          let profiles = app.library.profiles
+          ctx.expectEqual(try menu().map(\.title), ["All profiles"] + profiles.map(\.name), "All profiles, then each")
+          ctx.expect(try ticks().allSatisfy { $0 }, "every one ticked")
+          // Each but Personal unticked: Personal alone is left, and it can't be unticked. The chip reads the page again
+          // after each pick, as the menu closes.
+          var left = Set(profiles.map(\.id))
+          for other in profiles where !other.isPersonal {
+            try ctx.unwrap(try menu().first { $0.title == other.name }, other.name).pick()
+            left.remove(other.id)
+            let expected = [false] + profiles.map { left.contains($0.id) }
+            try await ctx.waitUntil("\(other.name) unticked", timeout: 5) { (try? ticks()) == expected }
+          }
+          ctx.expect(offer.items.allSatisfy { $0.ext.profiles == [BrowserProfile.personalID] }, "Personal only")
+          ctx.expect(try menu().first { $0.title == app.library.personalProfile.name }?.enabled == false,
+                     "the last one ticked can't be unticked")
+          try ctx.unwrap(try menu().first { $0.title == "All profiles" }, "All profiles").pick()
+          ctx.expect(offer.items.allSatisfy { $0.ext.profiles.isEmpty }, "All profiles again")
+          try await ctx.waitUntil("every one ticked again", timeout: 5) { (try? ticks())?.allSatisfy { $0 } == true }
+          // Only Work, then Work deleted: the page says all profiles, and Add (next) lands them there.
+          extensions.setUnpackedProfiles([work.id], for: Set(offer.items.map(\.id)))
+          ctx.expect(offer.items.allSatisfy { $0.ext.profiles == [work.id] }, "\(work.name) only")
+          app.actions.deleteProfile(work.id)
+          ctx.expectEqual(UnpackedProfileMenu.sharedTarget(offer, profiles: model.profileIDs), [], "\(work.name) deleted: all profiles")
+        }
+
+        try await ctx.step("Add loads the folder: same id, on in every profile, quietly") {
           let add = try await ctx.visibleControl("unpacked.add.\(tool.id)", in: w, "Fixture Dev Tool's Add")
           await E2EInput.click(at: NSPoint(x: add.midX, y: add.midY), in: w)
           try await ctx.waitUntil("added", timeout: 30) { offer.items.first?.state == .added }
           ctx.expect(model.info(tool.id) != nil, "in Dew under its id")
           ctx.expect(model.isActive(tool.id, in: app.currentWorkspace?.id), "on here")
-          // Extensions are per profile: it lands in the profile its browser profile maps to (the import's: Personal here).
-          ctx.expect(model.onProfiles(tool.id).contains(model.profile(of: app.currentWorkspace?.id)), "on in this workspace's profile")
+          // The only source profile's, then picked for a profile deleted since: on in every profile.
+          ctx.expectEqual(Set(model.onProfiles(tool.id)), Set(model.profileIDs), "on in every profile")
           ctx.expect(model.newlyInstalledID != tool.id, "no \"New extension!\" for it")
           ctx.expect(extensions.unpackedRecord.entries.first { $0.id == tool.id }?.addedByDew == true, "remembered as Dew's to remove")
           try await UISuites().windowAtRest(ctx, "unpacked extension added settled", in: w)

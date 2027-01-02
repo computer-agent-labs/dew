@@ -421,7 +421,8 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .cookies: return "Stay signed in to your sites in Dew."
     case .passwords: return "Saved to Dew Keychain, filled in for you."
     case .bookmarks: return "On your shelves, folders and all."
-    case .extensions: return "Added from the Chrome Web Store, on in the profiles they came from."
+    // Where they land depends on how many profiles come over (every profile from one; each one's own from several).
+    case .extensions: return "Added from the Chrome Web Store."
     }
   }
 
@@ -569,8 +570,8 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   public var isEnabled: Bool
   /// The Dew profiles it came for: each source profile's (`BrowserImportApplier`), merged across a browser's profiles
   /// (`merging(_:)`). Extensions are per profile: it lands on in `onProfiles` and off in Dew's other
-  /// profiles. Empty before an import applies it (and in pending installs from earlier builds): `isEnabled` decides, on
-  /// in every profile or off.
+  /// profiles. Empty: every profile (an import's only source profile, one from a folder, one before an import applies
+  /// it, and pending installs from earlier builds), and `isEnabled` decides, on in every profile or off.
   public var profiles: Set<UUID> = []
   /// Those of `profiles` it was on in.
   public var onProfiles: Set<UUID> = []
@@ -600,6 +601,27 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
     var ext = self
     ext.profiles = [profile]
     ext.onProfiles = isEnabled ? [profile] : []
+    return ext
+  }
+
+  /// In every Dew profile: on everywhere if it was on in the source profile, else off everywhere.
+  public func landingEverywhere() -> ImportedExtension {
+    var ext = self
+    ext.profiles = []
+    ext.onProfiles = []
+    return ext
+  }
+
+  /// Where it lands among Dew's `profiles` now, as the folders page names it and Add and an import's install land it:
+  /// the profiles it came for that still exist, or every profile when each has been deleted since (on everywhere if it
+  /// was on there, else off everywhere).
+  public func landing(among profiles: [UUID]) -> ImportedExtension {
+    guard !self.profiles.isEmpty else { return self }
+    let kept = self.profiles.intersection(profiles)
+    if kept.isEmpty { return landingEverywhere() }
+    var ext = self
+    ext.profiles = kept
+    ext.onProfiles = onProfiles.intersection(kept)
     return ext
   }
 

@@ -184,6 +184,20 @@ final class BrowserImportApplierTests: XCTestCase {
     extensionsOnly.extensions = [ImportedExtension(id: "d", name: "D")]
     let school = try await applier.apply(extensionsOnly, into: BrowserImportTarget(profileName: "School"))
     XCTAssertEqual(school.extensions.first?.onProfiles, [personalID])
+
+    // The only source profile's land in every profile (none named), on there if they were on.
+    payload.extensions = [ImportedExtension(id: "e", name: "E"), ImportedExtension(id: "f", name: "F", isEnabled: false)]
+    let only = try await applier.apply(payload, into: BrowserImportTarget(isOnlyProfile: true))
+    XCTAssertEqual(only.extensions.map(\.profiles), [[], []], "every profile")
+    XCTAssertEqual(only.extensions.map(\.isEnabled), [true, false], "one off there comes over off")
+
+    // One from a folder does too, from any of several source profiles; its data still goes to that one's Dew profile.
+    var folder = ImportedExtension(id: "g", name: "G", folder: URL(fileURLWithPath: "/dev/g"))
+    folder.data = [ImportedExtensionData(folder: URL(fileURLWithPath: "/staged/g"), stores: ["Local Extension Settings/g"])]
+    payload.extensions = [folder]
+    let fromFolder = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"))
+    XCTAssertEqual(fromFolder.extensions.first?.profiles, [])
+    XCTAssertEqual(fromFolder.extensions.first?.data.map(\.profile), [.isolated(id: workID.uuidString)])
   }
 
   /// Several profiles' results: one profile's cookies coming in doesn't hide another's declined Keychain or cancel; a

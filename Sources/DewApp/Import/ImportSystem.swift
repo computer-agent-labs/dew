@@ -1055,7 +1055,9 @@ final class ImportSystem {
       // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
       // browser's default profile goes into Personal (unticked: nothing does); each other into a Dew profile of its name.
       let profiles: [ImportProfile?] = flow.includedProfiles.isEmpty ? [flow.profile] : flow.includedProfiles
-      let targets = profiles.map { profile in BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name) }
+      let targets = profiles.map { profile in
+        BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name, isOnlyProfile: profiles.count == 1)
+      }
       flow.progress?.total = types.count * profiles.count
       let payloads = await Task.detached(priority: .userInitiated) { () -> [BrowserImportPayload] in
         // One shared Keychain lookup across every profile: a "no" isn't asked again, yet later profiles whose encrypted
@@ -1246,10 +1248,13 @@ final class ImportSystem {
   private func startExtensions(_ flow: ImportFlow, summary: BrowserImportSummary) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
-    // Installed already: on in the profiles they came for, where they were on (nothing is turned off).
+    // Installed already: on in the profiles they came for (every profile when they name none), where they were on
+    // (nothing is turned off).
     if let model = commands.extensions?.model {
-      for ext in summary.extensions where installed.contains(ext.id) && !ext.onProfiles.isEmpty {
-        model.setOn(ext.id, true, inProfiles: model.profileIDs.filter(ext.onProfiles.contains))
+      for ext in summary.extensions where installed.contains(ext.id) {
+        let ext = ext.landing(among: model.profileIDs)
+        let on = ext.profiles.isEmpty ? (ext.isEnabled ? model.profileIDs : []) : model.profileIDs.filter(ext.onProfiles.contains)
+        if !on.isEmpty { model.setOn(ext.id, true, inProfiles: on) }
       }
     }
     // Ones from folders wait for the person on `dew://unpacked-extensions` (recorded for it); the store's install by
