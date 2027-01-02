@@ -191,6 +191,8 @@ public enum DewEngineBootstrap {
   @MainActor public static func setEngineLogSizeLimitForTesting(_ bytes: Int) { DewEngineCore.setLogSizeLimitForTesting(bytes) }
   /// Tests: how many layout changes of an adopted Chrome window the engine follows per second (default 10).
   @MainActor public static func setForeignLayoutBurstLimitForTesting(_ limit: Int) { DewEngineCore.setForeignLayoutBurstLimitForTesting(limit) }
+  /// Tests: while on, a page Chromium named "New Tab" gets no other name from it (its own comes back late).
+  @MainActor public static func setHoldsNewTabNameForTesting(_ holds: Bool) { DewEngineCore.setHoldsNewTabNameForTesting(holds) }
   /// The app's notification center delegate (its own notifications'), shared with Chromium's on an engine with patch
   /// 0038 (`EngineOptions.systemNotifications`). It must answer `-dew_addChromiumNotificationDelegate:` and
   /// `-dew_removeChromiumNotificationDelegate:` and pass on the responses for Chromium's notifications. Set before `start`.

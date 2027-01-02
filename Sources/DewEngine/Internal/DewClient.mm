@@ -716,6 +716,7 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
       if (b.isClosed) {
         return;
       }
+      [b restoreDocumentTitle];  // "New Tab" by now, and the app keeps the name the page has as it goes
       const bool taken = [b.delegate browser:b pageLostItsExtension:extension];
       Log("tab %ld: its extension unloaded: %s", (long)b.handleIdentifier, taken ? "the app took the page away" : "opens about:blank");
       if (!taken) {

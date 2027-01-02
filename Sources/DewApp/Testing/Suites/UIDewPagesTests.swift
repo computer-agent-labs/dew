@@ -959,6 +959,59 @@ extension UISuites {
       await loaded("the favorite, back where its extension is on: a click loads it", favorite, ext.page)
     }
 
+    // Chromium names an extension's page "New Tab" as the extension goes, and gives its own name back a moment later. The
+    // page is freed or closed under its own name however late that comes: held back here, it never does.
+    s.test("dew pages: an extension's own page keeps its name as the extension goes, with a title or without one",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine, .commandDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(E2ECommandDriver.system?.extensions, "extensions system")
+      let look = app.colorScheme
+      app.colorScheme = .light
+      ctx.onCleanup {
+        DewEngineBootstrap.setHoldsNewTabNameForTesting(false)
+        app.colorScheme = look
+      }
+      try ctx.require(app.actions.favoritePlacesLeft >= 1, "a free favorite place")
+
+      for (place, way, titled) in [
+        ("pinned", "reloads", true), ("pinned", "reloads", false), ("pinned", "is turned off", true), ("pinned", "is removed", true),
+        ("favorite", "reloads", true), ("favorite", "is turned off", false), ("ordinary", "reloads", true), ("ordinary", "is removed", false),
+      ] {
+        let what = "\(place), \(titled ? "titled" : "untitled"), its extension \(way)"
+        let ext = try await Self.ownPagesExtension(ctx)
+        let own = titled ? ext.page : ext.page.deletingLastPathComponent().appendingPathComponent("untitled.html")
+        let tree = try await ctx.workspace(d, "Own name", tree: [("page", []), ("other", [])])
+        let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap(app.library.tab(withID:)), "tab")
+        try await ctx.clickRow(d, w, tree["page"])
+        let b = try await ctx.readyBrowser(d, w, tree["page"])
+        app.runtime.navigate(tab, to: own)
+        let name = titled ? "Own page" : own.absoluteString
+        try await ctx.waitUntil("\(what): its page, named \(name)", timeout: 15) {
+          b.state.documentURL == own && !b.state.isLoading && tab.titleForTabRow == name
+        }
+        if place == "pinned" { app.actions.togglePin(tab, notify: false) }
+        if place == "favorite" { ctx.expect(app.actions.makeFavorite(tab), "\(what): a favorite") }
+
+        DewEngineBootstrap.setHoldsNewTabNameForTesting(true)
+        switch way {
+        case "is turned off": try await ctx.engine.extensions.setEnabled(ext.id, enabled: false)
+        case "is removed": try await system.model.uninstall(ext.id)
+        default: _ = try? await ctx.js(b, "(setTimeout(() => chrome.runtime.reload(), 0), true)")
+        }
+        let gone = await ctx.poll(timeout: 8) { !tab.liveState.hasBrowser }
+        DewEngineBootstrap.setHoldsNewTabNameForTesting(false)
+        ctx.expect(gone && (app.library.tab(withID: tab.id) == nil) == (place == "ordinary"), "\(what): \(place == "ordinary" ? "closed" : "freed")")
+        ctx.expect(tab.titleForTabRow == name && tab.url == own, "\(what): its name and address stay", "'\(tab.titleForTabRow)'")
+        if way == "reloads", place != "ordinary" {
+          await ctx.sleep(1)  // the row's own animation, for the capture
+          ctx.capture(w, "extension-page-name-\(place)-\(titled ? "titled" : "untitled")")
+        }
+        if tab.isFavorite { app.actions.unfavorite(tab) }
+        if tab.pinned { app.actions.togglePin(tab, notify: false) }
+      }
+    }
+
     // The rest of what an extension shows, as it goes: its popup and its side panel close, as in Chrome. A page of its own
     // closes too when it was freed in place, and when another extension has the New Tab page (Chromium sends the page
     // to that extension's instead).
@@ -1360,7 +1413,7 @@ extension UISuites {
     }
   }
 
-  /// An unpacked extension with a page of its own, uninstalled at the end. It opens the page again as it starts when the
+  /// An unpacked extension with a page of its own (and `untitled.html`, which has no title), uninstalled at the end. It opens the page again as it starts when the
   /// page asked for that (`reopen` in its storage). `adding`: manifest keys on top.
   @MainActor
   static func ownPagesExtension(_ ctx: E2EContext, adding: [String: Any] = [:]) async throws -> (id: String, page: URL) {
@@ -1374,6 +1427,7 @@ extension UISuites {
     for (name, text) in [
       "sw.js": reopen,
       "page.html": "<!doctype html><title>Own page</title><h1>Extension page</h1>",
+      "untitled.html": "<!doctype html><h1>Extension page</h1>",
     ] { try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
     let id = try await ctx.engine.extensions.loadUnpacked(at: folder)
     ctx.onCleanup {

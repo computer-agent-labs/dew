@@ -213,6 +213,8 @@ NS_SWIFT_UI_ACTOR
 + (void)setLogSizeLimitForTesting:(NSInteger)bytes;
 /// Tests: how many layout changes of an adopted Chrome window are followed per second (10).
 + (void)setForeignLayoutBurstLimitForTesting:(NSInteger)limit;
+/// Tests: while on, a page Chromium named "New Tab" gets no other name from it.
++ (void)setHoldsNewTabNameForTesting:(BOOL)holds;
 + (void)logLineForTesting:(NSString*)line;
 /// Writes `line` to dew-engine.log (no page addresses or titles in it).
 + (void)logLine:(NSString*)line;

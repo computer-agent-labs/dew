@@ -135,6 +135,10 @@ std::string dew::MediaSiteURL(NSURL* url) {
   DewSetForeignLayoutBurstLimit(limit);
 }
 
++ (void)setHoldsNewTabNameForTesting:(BOOL)holds {
+  DewSetHoldsNewTabName(holds);
+}
+
 - (void)browserActivated:(DewBrowser*)browser {
   NSString* key = ProfileKey(browser.profileKind, browser.profileIdentifier);
   DewBrowser* previous = CurrentBrowsers()[key];

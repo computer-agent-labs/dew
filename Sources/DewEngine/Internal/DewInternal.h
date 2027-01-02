@@ -791,6 +791,8 @@ BOOL DewManifestIsPossibleTheme(NSString* _Nullable manifest);
 /// Number of times a ghost window became key outside DewBrowser.activate (must stay 0).
 NSInteger DewUnintendedGhostKeyCount(void);
 void DewSetForeignLayoutBurstLimit(NSInteger limit);
+// Tests: while on, a page Chromium named "New Tab" gets no other name from it, as when the document's comes back late.
+void DewSetHoldsNewTabName(BOOL holds);
 NSInteger DewGhostWindowCount(void);
 BOOL DewIsGhostWindow(NSWindow* window);
 BOOL DewAnyHostWindowHoldingGhostMoves(void);
@@ -904,6 +906,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onBeforeClose;
 - (void)onAddressChange:(NSURL* _Nullable)url;
 - (void)onTitleChange:(NSString*)title;
+/// Names the page after the document still in it and tells the app at once: a load blocked on its way to the New Tab
+/// page has already named it "New Tab", and Chromium gives the document's name back only later.
+- (void)restoreDocumentTitle;
 - (void)onFaviconURLs:(NSArray<NSURL*>*)urls;
 - (void)onFullscreen:(BOOL)fullscreen;
 - (void)onLoadingProgress:(double)progress;

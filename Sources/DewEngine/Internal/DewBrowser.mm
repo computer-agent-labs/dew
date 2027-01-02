@@ -6404,7 +6404,17 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   [self notify:f];
 }
 
+/// Tests: a page Chromium named "New Tab" keeps that name (`DewSetHoldsNewTabName`).
+static BOOL g_holdsNewTabName = NO;
+
+void DewSetHoldsNewTabName(BOOL holds) {
+  g_holdsNewTabName = holds;
+}
+
 - (void)onTitleChange:(NSString*)title {
+  if (g_holdsNewTabName && [_title isEqualToString:@"New Tab"]) {
+    return;
+  }
   if ([title isEqualToString:_title]) {
     _titleURL = _url;
     return;
@@ -6412,6 +6422,34 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   _title = [title copy];
   _titleURL = _url;
   [self notify:DewStateFieldTitle];
+}
+
+- (void)restoreDocumentTitle {
+  class Visitor : public CefNavigationEntryVisitor {
+   public:
+    bool Visit(CefRefPtr<CefNavigationEntry> entry, bool, int, int) override {
+      url_ = ToURL(entry->GetURL());
+      // With no title of its own, its address: what Chromium reports for such a page.
+      title_ = ToNS(entry->GetTitle().empty() ? entry->GetDisplayURL() : entry->GetTitle());
+      return false;
+    }
+    NSURL* url_ = nil;
+    NSString* title_ = nil;
+
+   private:
+    IMPLEMENT_REFCOUNTING(Visitor);
+  };
+  if (!_cefBrowser || _closed) {
+    return;
+  }
+  CefRefPtr<Visitor> visitor = new Visitor();
+  _cefBrowser->GetHost()->GetNavigationEntries(visitor, true);  // the document's own entry only; synchronous
+  if (!visitor->title_.length) {
+    return;
+  }
+  _title = visitor->title_;
+  _titleURL = visitor->url_;
+  [self.delegate browser:self didChangeState:DewStateFieldTitle];  // now: `notify:` would come after the page is gone
 }
 
 - (void)onFaviconURLs:(NSArray<NSURL*>*)urls {
