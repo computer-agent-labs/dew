@@ -565,6 +565,7 @@ final class DewSyncSuites: E2ESuiteProvider {
 
       // Another Mac's delete drops only the Undo steps it breaks (DewSyncUndoDropTests.swift).
       Self.addUndoDropTests(s)
+      Self.addArchiveTests(s)
 
       s.test("sync format: an account on a newer format pauses this Mac's sync with one notice, sends nothing, and what waited goes up once it may sync again") { ctx in
         try await E2EDew.resetMock(ctx)

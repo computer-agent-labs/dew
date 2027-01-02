@@ -72,6 +72,8 @@ extension AppState {
     live.willRemoveWorkspaces = { [weak self] workspaces in
       self?.dropUndoSteps(removedPages: [], pageWorkspaces: [], deletedWorkspaces: Set(workspaces.map(\.id)))
     }
+    // The workspace is still here, so no Undo step breaks: undoing a close in it brings it back.
+    live.willArchivePages = { [weak self] pages in self?.actions.stopPages(pages) }
     live.didChangeWorkspaceProfiles = { [weak self] ids in
       guard let self else { return }
       for id in ids {
@@ -171,6 +173,8 @@ extension AppState {
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
     }
     updateNotificationMuting()
+    // A window on a workspace archived or deleted there leaves it first: refreshed on it, it would load its page again.
+    services.windows.validateWindows()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyNeedsReload {
       // Only pages added (too many to apply in place): Lazy Search goes on reading what it indexed until they're in.

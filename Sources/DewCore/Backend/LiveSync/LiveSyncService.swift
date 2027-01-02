@@ -58,9 +58,10 @@ public final class LiveSyncService: LiveSyncTap {
   /// The engine's cookies (nil: cookies don't sync).
   @ObservationIgnored public var cookies: LiveCookies?
 
-  /// Before pages or favorites leave the model; before workspaces do; whether a page has a document here.
+  /// Before pages or favorites leave the model; before workspaces do; before pages go to an archived workspace; whether a page has a document here.
   @ObservationIgnored public var willRemoveTabs: (@MainActor ([BrowserTab]) -> Void)?
   @ObservationIgnored public var willRemoveWorkspaces: (@MainActor ([Workspace]) -> Void)?
+  @ObservationIgnored public var willArchivePages: (@MainActor ([BrowserTab]) -> Void)?
   @ObservationIgnored public var isLoaded: (@MainActor (BrowserTab) -> Bool)?
   /// After applying the library changes, before any suspension for cookie I/O.
   @ObservationIgnored public var didChangeWorkspaceProfiles: (@MainActor (Set<UUID>) -> Void)?
@@ -529,6 +530,7 @@ public final class LiveSyncService: LiveSyncTap {
     asksJoin = nil
     willRemoveTabs = nil
     willRemoveWorkspaces = nil
+    willArchivePages = nil
     isLoaded = nil
     didChangeWorkspaceProfiles = nil
     didApply = nil
@@ -2584,6 +2586,7 @@ public final class LiveSyncService: LiveSyncTap {
     applier.siteSearchUnion = LiveSyncRecords.isSiteSearchFirstSync(ledger.state)
     if let willRemoveTabs { applier.willRemoveTabs = willRemoveTabs }
     if let willRemoveWorkspaces { applier.willRemoveWorkspaces = willRemoveWorkspaces }
+    if let willArchivePages { applier.willArchivePages = willArchivePages }
     if let isLoaded { applier.isLoaded = isLoaded }
     if let openAgentThread { applier.openAgentThread = openAgentThread }
     if let deleteAgentThread { applier.deleteAgentThread = deleteAgentThread }

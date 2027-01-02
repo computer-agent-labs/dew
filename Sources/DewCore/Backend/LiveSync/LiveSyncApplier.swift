@@ -44,6 +44,9 @@ public struct LiveSyncApplier {
   public var willRemoveTabs: ([BrowserTab]) -> Void = { _ in }
   /// Before workspaces leave the model (the app moves its windows off them).
   public var willRemoveWorkspaces: ([Workspace]) -> Void = { _ in }
+  /// Before pages open here go to an archived workspace: theirs archived on another Mac, or moved to one that is (the app
+  /// stops them). They're still found in the library by their ids.
+  public var willArchivePages: ([BrowserTab]) -> Void = { _ in }
   /// A page with a document here keeps its own URL, title and icon.
   public var isLoaded: (BrowserTab) -> Bool = { $0.isLoaded }
   /// The server has this record deleted (a tombstone this Mac took in): a bookmark row whose folder is gone for good
@@ -79,6 +82,7 @@ public struct LiveSyncApplier {
   public func apply(_ plan: LiveApplyPlan) -> (result: LiveApplyResult, summary: LiveSyncApplySummary) {
     var run = Run(applier: self, plan: plan)
     run.profiles()
+    run.stopArchivedPages()
     run.workspaces()
     run.folders()
     run.dividers()
@@ -132,14 +136,37 @@ public struct LiveSyncApplier {
 
     /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac, Agents, or the tour's
     /// Playground): nothing applies to it, its pages and folders included.
-    func isKept(_ ws: Workspace?) -> Bool {
+    func isKept(_ ws: Workspace?, detached: Set<String>? = nil) -> Bool {
       guard let ws else { return false }
-      return ws.isPrivate || ws.isAgents || ws.isPlayground || detached.contains(ws.id.uuidString)
+      return ws.isPrivate || ws.isAgents || ws.isPlayground || (detached ?? self.detached).contains(ws.id.uuidString)
         || library.liveSyncUnreadPrivate.contains(ws.id.uuidString)
     }
 
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
       (upsertsByCollection[collection] ?? []).sorted { $0.key < $1.key }
+    }
+
+    /// The pages of open workspaces that this plan leaves in an archived one, by where the page itself ends up: one moved
+    /// out of a workspace as it's archived goes on as it is.
+    func stopArchivedPages() {
+      var archived = Set(library.archivedWorkspaces.map(\.id)), detached = self.detached
+      for (key, f) in upsertsByCollection[LiveSyncRecords.workspace] ?? [] {
+        // Turned back from incognito by this plan: synced again (`workspaces`).
+        if f["incognito"] != nil, !LiveSyncRecords.isIncognitoStub(f) { detached.remove(key.id) }
+        guard let value = f["archived"], !LiveSyncRecords.isIncognitoStub(f), let id = UUID(uuidString: key.id),
+              Workspace.current(id) == id, !isKept(library.workspace(withID: id), detached: detached) else { continue }
+        if value.number != nil { archived.insert(id) } else { archived.remove(id) }
+      }
+      guard !archived.isEmpty else { return }
+      var moved: [UUID: UUID] = [:]
+      for (key, f) in upsertsByCollection[LiveSyncRecords.page] ?? [] {
+        guard let id = UUID(uuidString: key.id), let to = f["workspace"]?.uuid,
+              !isKept(library.workspace(withID: to), detached: detached) else { continue }
+        moved[id] = to
+      }
+      let pages = library.workspaces.filter { !isKept($0, detached: detached) }
+        .flatMap { ws in ws.tabs.filter { archived.contains(moved[$0.id] ?? ws.id) } }
+      if !pages.isEmpty { applier.willArchivePages(pages) }
     }
 
     func deletes(_ collection: String) -> [LiveRecordKey] {
@@ -281,6 +308,8 @@ public struct LiveSyncApplier {
             library.onWorkspaceLeft?(workspace.id)
           }
         } else {
+          // (`goToWorkspace` refuses one that still has it.)
+          if workspace.archivedTimestamp != nil { workspace.archivedTimestamp = nil }
           library.removeFromArchivedWorkspaces(workspace)
           if !library.workspaces.contains(workspace) {
             let key = workspace.sortKey

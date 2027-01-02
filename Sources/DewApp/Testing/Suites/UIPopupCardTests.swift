@@ -141,9 +141,11 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
       _ = try await ctx.workspace(d, "Other", tree: [("other", [])])
       let links = try ctx.fixture("/popup/links.html")
-      let t = try await ctx.workspace(d, "Reading", tree: [("first", []), ("second", [])], urls: [links, links])
+      let t = try await ctx.workspace(d, "Reading", tree: [("first", []), ("second", []), ("mini", [])],
+                                      urls: [links, links, try ctx.fixture("/nav/a.html")])
       let first = try ctx.unwrap(UUID(uuidString: t["first"]).flatMap(app.findTab), "the first page")
       let second = try ctx.unwrap(UUID(uuidString: t["second"]).flatMap(app.findTab), "the second page")
+      let mini = try ctx.unwrap(UUID(uuidString: t["mini"]).flatMap(app.findTab), "the mini-window's page")
       let ws = try ctx.unwrap(first.workspace, "their workspace")
       let keepOn = app.preferences.keepPeekOpen, pinnedOn = app.preferences.peekPinnedPageLinks
       app.preferences.keepPeekOpen = true
@@ -151,6 +153,7 @@ extension UISuites {
       var opened: [any BrowserHandle] = []
       ctx.onCleanup {
         for peek in opened + [first, second].compactMap({ app.runtime.livePeek(of: $0) }) { ctx.closeCard(peek, app) }
+        app.effects.miniWindows.close(tabID: mini.id)
         app.preferences.keepPeekOpen = keepOn
         app.preferences.peekPinnedPageLinks = pinnedOn
         if app.library.archivedWorkspaces.contains(ws) { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
@@ -212,6 +215,10 @@ extension UISuites {
         let shot = way.name.replacingOccurrences(of: ", ", with: "-").replacingOccurrences(of: " ", with: "-")
         await ctx.sleep(0.5)  // the card's opening
         ctx.capture(w, "workspace-peek-\(shot)-1-open")
+        // A page in a mini-window, after the page shown: it closes once that one has stopped, and refreshes the window.
+        app.effects.openMiniWindows(for: [mini], at: nil)
+        try await ctx.waitUntil("\(way.name): the mini-window", timeout: 8) { app.effects.miniWindows.isOpen(mini) && app.runtime.browser(for: mini) != nil }
+        try ctx.require(ws.tabs.firstIndex(of: second)! < ws.tabs.firstIndex(of: mini)!, "\(way.name): the page shown comes before the mini-window's")
         let steps = app.undoStack.actions.count
         way.go()
         try await ctx.waitUntil("\(way.name): its workspace left", timeout: 5) { !app.library.workspaces.contains(ws) }
@@ -222,6 +229,8 @@ extension UISuites {
         ctx.expectEqual(app.undoStack.actions.count, steps + 1, "\(way.name): one step to undo")
         await ctx.sleep(0.5)
         ctx.capture(w, "workspace-peek-\(shot)-2-gone")
+        let left = [("first", first), ("second", second), ("mini", mini)].filter { app.runtime.browser(for: $0.1) != nil }.map(\.0)
+        ctx.expect(left.isEmpty && !app.effects.miniWindows.isOpen(mini), "\(way.name): no page of it runs", "still running: \(left)")
         way.back()
         try await ctx.waitUntil("\(way.name): back on its page", timeout: 8) {
           app.library.workspaces.contains(ws) && (app.displayedPrimaryTab === second || app.displayedSecondaryTab === second)
