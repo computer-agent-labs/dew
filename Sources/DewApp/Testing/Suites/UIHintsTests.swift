@@ -273,34 +273,33 @@ extension UISuites {
       let savedAutoSync = sync.autoSync
       ctx.onCleanup {
         sync.setAutoSync(savedAutoSync, showNotification: false)
-        EncryptionOffer.forgetNudge(live: live, defaults: app.defaults)
-        app.encryptionNudgeChanged += 1
+        RecoveryCodeNudge.forget(live: live, defaults: app.defaults)
+        app.recoveryNudgeChanged += 1
       }
-      EncryptionOffer.forgetNudge(live: live, defaults: app.defaults)
-      let card = { E2EViewFrames.frame("sidebar.encryptionNudge", in: w) }
+      let card = { E2EViewFrames.frame("sidebar.recoveryNudge", in: w) }
 
-      // The tour runs, as it does once Set Up is done; then the turn-on-encryption nudge is due.
+      // The tour runs, as it does once Set Up is done; then the recovery code's nudge is due: this Mac made the key.
       ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "the tour starts")
       try await wait(ctx, hints, "the tour runs") { hints.isTourRunning }
-      try await E2EDew.mock(ctx, "POST", "/__mock/encrypted-sync-rollout", body: ["stage": "nudge"])
+      try await E2EDew.mock(ctx, "POST", "/__mock/encrypted-sync", body: ["email": "tips-nudge@example.com", "on": true])
       sync.setAutoSync([.session], showNotification: false)
       try await ctx.waitUntil("the nudge is due", timeout: 30, poll: 0.3) {
         await live.syncNow()
-        return live.encryption?.nudge == true
+        return RecoveryCodeNudge.shows(live: live, defaults: app.defaults)
       }
-      _ = await ctx.poll(timeout: 0.8) { app.showsEncryptionNudge || card() != nil }
-      ctx.expect(!app.showsEncryptionNudge && card() == nil, "no nudge while the tour runs")
+      _ = await ctx.poll(timeout: 0.8) { app.showsRecoveryNudge || card() != nil }
+      ctx.expect(!app.showsRecoveryNudge && card() == nil, "no nudge while the tour runs")
 
       // Tips off silences the tour: it shows nothing, so it holds nothing back. Back on, it holds the nudge again.
       app.setBoolPreference(.enableNudges, false)
-      try await ctx.waitUntil("the nudge, with Tips off", timeout: 5) { app.showsEncryptionNudge && card() != nil }
+      try await ctx.waitUntil("the nudge, with Tips off", timeout: 5) { app.showsRecoveryNudge && card() != nil }
       app.setBoolPreference(.enableNudges, true)
-      try await ctx.waitUntil("held again with Tips on", timeout: 5) { !app.showsEncryptionNudge && card() == nil }
+      try await ctx.waitUntil("held again with Tips on", timeout: 5) { !app.showsRecoveryNudge && card() == nil }
 
       // The tour is over: the nudge shows at once, with no relaunch.
       hints.send(.tourSkip)
       try await ctx.waitUntil("the nudge, once the tour is over", timeout: 5) {
-        !hints.isTourRunning && app.showsEncryptionNudge && card() != nil
+        !hints.isTourRunning && app.showsRecoveryNudge && card() != nil
       }
     }
 

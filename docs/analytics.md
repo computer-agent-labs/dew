@@ -100,7 +100,6 @@ the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog 
 | `card_filled` | Dew fills a saved card | Nothing |
 | `suggestion_answered` | You take or turn down one of Dew's suggestions | Dew's name for the suggestion, and taken, not now or never |
 | `tweak_added` | A tweak is kept | Page, command or rule |
-| `encryption_turned_on` | You turn on end-to-end encryption for your synced data | From Settings or the sidebar's card |
 | `encryption_finished` | A Mac finishes encrypting your synced data after it was turned on | How many seconds it took |
 | `sync_key_joined` | A Mac gets your encryption key | How: iCloud Keychain, another Mac's Allow or the recovery code |
 | `agent_active_day` | An outside agent uses Dew through the `dew` tool, once a day per agent | The agent (Claude Code, Codex…), or "app" for a terminal or script |

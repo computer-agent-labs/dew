@@ -402,7 +402,6 @@ final class Sidebar: NSView {
       _ = self?.app.services.updateCardAnswering
       _ = self?.app.crashNote
       _ = self?.app.showsRecoveryNudge
-      _ = self?.app.showsEncryptionNudge
       _ = self?.app.hints?.footerCard
     }, changed: { [weak self] _ in
       self?.updateNowPlaying()
@@ -1083,13 +1082,10 @@ final class Sidebar: NSView {
     let answer = app.updateCardState != .ready || (app.services.updateCardAnswering && app.showsUpdateCard)
     let note = answer ? nil : app.crashNote
     let version = note == nil && app.showsUpdateCard ? (app.readyUpdateVersion ?? "") : nil
-    // The recovery code's nudge (`RecoveryNudgeCard`): after the crash note and the update card, before a tip. The
-    // encryption nudge in the same place: it shows only while the account isn't encrypted, and the recovery code's only
-    // once it is.
-    // Both are the account's: none without a server (`app.backend` nil).
-    let nudge: RecoveryNudgeCard.Kind? = note != nil || version != nil || app.backend == nil ? nil
-      : app.showsRecoveryNudge ? .recoveryCode : app.showsEncryptionNudge ? .encryption : nil
-    let tip = note == nil && version == nil && nudge == nil ? app.hints?.footerCard.flatMap { card in
+    // The recovery code's nudge (`RecoveryNudgeCard`): after the crash note and the update card, before a tip.
+    // It's the account's: none without a server (`app.backend` nil).
+    let nudge = note == nil && version == nil && app.backend != nil && app.showsRecoveryNudge
+    let tip = note == nil && version == nil && !nudge ? app.hints?.footerCard.flatMap { card in
       card.windowNumber == app.window?.windowNumber ? card : nil
     } : nil
     let key: String?
@@ -1098,8 +1094,8 @@ final class Sidebar: NSView {
     } else if version != nil {
       // One card for every version: a newer build replacing the ready one changes it in place (`updateCardState`).
       key = "update"
-    } else if let nudge {
-      key = nudge == .recoveryCode ? "recoveryNudge" : "encryptionNudge"
+    } else if nudge {
+      key = "recoveryNudge"
     } else {
       key = tip.map { "tip:\($0.token)" }
     }
@@ -1127,8 +1123,8 @@ final class Sidebar: NSView {
       made = CrashNoteCard(app: app, note: note)
     } else if version != nil {
       made = UpdateReadyCard(app: app)
-    } else if let nudge {
-      made = RecoveryNudgeCard(app: app, kind: nudge)
+    } else if nudge {
+      made = RecoveryNudgeCard(app: app)
     } else {
       made = tipCard
     }

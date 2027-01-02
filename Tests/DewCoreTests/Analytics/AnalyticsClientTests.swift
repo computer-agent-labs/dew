@@ -553,7 +553,7 @@ final class AnalyticsClientTests: XCTestCase {
       .workspaceCreated(isPrivate: false), .workspaceDeleted, .workspaceArchived, .extensionInstalled, .extensionRemoved,
       .passwordSaved, .passwordFilled, .cardFilled, .suggestionAnswered(kind: "address-in-title-bar", answer: "taken"),
       .tweakAdded(kind: "page"), .agentActiveDay(agent: "claude-code"),
-      .encryptionTurnedOn(from: "settings"), .encryptionFinished(seconds: 40), .syncKeyJoined(method: "icloud"),
+      .encryptionFinished(seconds: 40), .syncKeyJoined(method: "icloud"),
       .updateNoWayUp(fromBuild: "200", floor: 280),
     ]
     XCTAssertEqual(Set(made.map(\.name)), Set(AnalyticsEvent.baseCatalog.map(\.name)), "the list and the events are the same")
