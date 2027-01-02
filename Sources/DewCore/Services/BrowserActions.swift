@@ -2390,10 +2390,17 @@ public final class BrowserActions {
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
   }
 
+  /// The pages `stopPages` is stopping: their window still shows their workspace, and what closes with one (a mini-window)
+  /// refreshes it, which would load a page stopped before it again (`BrowserWindows.syncVisibility`), with its Peek
+  /// (`TabRuntime.hasClosedPeek`).
+  @ObservationIgnored public private(set) var stoppingPages: Set<UUID> = []
+
   /// Pages whose workspace is archived (here, or on another Mac: `LiveSyncApplier.willArchivePages`) or deleted stop
   /// running, whatever they're doing, with their mini-windows, pop-ups and Peeks. `peeksComeBack`: a Peek opens again with
   /// its page once the workspace is back.
   public func stopPages(_ pages: [BrowserTab], peeksComeBack: Bool = true) {
+    stoppingPages = Set(pages.map(\.id))
+    defer { stoppingPages = [] }
     for tab in pages {
       fx.closePeekQuietly(of: tab, comesBack: peeksComeBack)
       fx.unload(tab)

@@ -33,9 +33,9 @@ extension DewSyncSuites {
       _ = try await ctx.workspace(d, "Spare", tree: [("spare", [])])
       let o = try await ctx.workspace(d, "Elsewhere", tree: [("elsewhere", [])])
       let elsewhere = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == o.ws }, "the other workspace")
-      let t = try await ctx.workspace(d, "Archived there", tree: [("site", []), ("mini", []), ("reading", [])],
-                                      urls: [try ctx.fixture("/popup/opener.html"), try ctx.fixture("/nav/a.html"),
-                                             try ctx.fixture("/popup/links.html")])
+      let t = try await ctx.workspace(d, "Archived there", tree: [("reading", []), ("site", []), ("mini", [])],
+                                      urls: [try ctx.fixture("/popup/links.html"), try ctx.fixture("/popup/opener.html"),
+                                             try ctx.fixture("/nav/a.html")])
       @MainActor func page(_ name: String) throws -> BrowserTab {
         try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
       }
@@ -116,6 +116,8 @@ extension DewSyncSuites {
 
       try await ctx.step("archived there while this window shows it: every page stops, with what's over it") {
         try ctx.require(loaded() == ["site", "mini", "reading"], "all three run", "\(loaded())")
+        // Stopped first: the mini-window closing after it refreshes this window, which still shows it.
+        try ctx.require(ws.tabs.firstIndex(of: reading)! < ws.tabs.firstIndex(of: mini)!, "the page shown comes before the mini-window's")
         let steps = app.undoStack.actions.count
         try await otherMac(archives: true)
         let server = try await rows()

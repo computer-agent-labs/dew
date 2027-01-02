@@ -933,6 +933,19 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     BrowserActions(library: b.library, preferences: b.preferences, effects: RecordingEffects()).goToWorkspace(back)
     XCTAssertTrue(b.library.currentWorkspace === back, "it opens again")
     XCTAssertEqual(b.library.tab(withID: other.id)?.workspace?.id, work.id)
+
+    // Turned back from incognito and archived before the other Mac synced: its pages there stop too.
+    reading.isPrivate = true
+    a.library.changeLog.touch(reading)
+    try await exchange()
+    XCTAssertEqual(stopped.count, 2, "incognito there: this Mac keeps its copy as it is")
+    reading.isPrivate = false
+    a.library.changeLog.touch(reading)
+    for tab in reading.tabs { a.library.changeLog.touch(tab) }
+    actions.archiveWorkspace(reading)
+    try await exchange()
+    XCTAssertEqual(stopped.dropFirst(2), [["Moves in", "Moves later", "Stays"]])
+    XCTAssertTrue(b.library.archivedWorkspaces.contains { $0.id == reading.id })
   }
 
   /// The archive reaches a Mac whose sync was off meanwhile: its first sync after stops the pages opened since.

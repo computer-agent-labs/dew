@@ -647,6 +647,8 @@ final class BrowserWindows {
     for entry in entries where !entry.app.isClosed {
       visible += entry.app.swipeWarmTabs.filter { tab in !visible.contains { $0 === tab } }
     }
+    let stopping = services.actions.stoppingPages
+    if !stopping.isEmpty { visible.removeAll { stopping.contains($0.id) } }
     for tab in visible {
       if runtime.browser(for: tab) == nil {
         SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }

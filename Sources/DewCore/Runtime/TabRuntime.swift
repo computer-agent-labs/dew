@@ -2470,7 +2470,7 @@ public final class TabRuntime {
 
   /// A Peek closed with `source`'s workspace waits to open again, the workspace being back.
   public func hasClosedPeek(toBringBackOver source: BrowserTab) -> Bool {
-    source.liveState.closedPeek != nil && !source.liveState.pendingDeletion
+    source.liveState.closedPeek != nil && !source.liveState.pendingDeletion && !actions.stoppingPages.contains(source.id)
       && source.workspace.map { library.workspaces.contains($0) } == true
   }
 
